@@ -12,6 +12,7 @@ from api_app.schemas import (
     FhirIngestRequest,
     FhirValidateRequest,
     ReviewDecisionRequest,
+    ReviewOpenedRequest,
     TextIngestRequest,
 )
 from api_app.services import BACKEND_ROOT, DATASET_SPLITS, load_claim_file
@@ -375,9 +376,38 @@ def record_review(payload: ReviewDecisionRequest, request: Request):
     return _service(request, "audit_service").record_review(decision)
 
 
+@v1_router.post("/reviews/opened", status_code=201, tags=["reviews"])
+def record_review_opened(payload: ReviewOpenedRequest, request: Request):
+    visit = payload.model_dump(mode="python")
+    header_actor = request.headers.get("X-Actor")
+    if header_actor is not None:
+        cleaned = header_actor.strip()
+        if not cleaned:
+            raise HTTPException(
+                status_code=422,
+                detail={"errors": ["X-Actor header must not be blank."]},
+            )
+        if len(cleaned) > MAX_ACTOR_LENGTH:
+            raise HTTPException(
+                status_code=422,
+                detail={"errors": [f"X-Actor header must be at most {MAX_ACTOR_LENGTH} characters."]},
+            )
+        visit["actor"] = cleaned
+    return _service(request, "audit_service").record_review_open(visit)
+
+
 @v1_router.get("/audit/events", tags=["audit"])
-def audit_events(request: Request, limit: int = Query(default=100, ge=1, le=500)):
-    return _service(request, "audit_service").recent_events(limit)
+def audit_events(
+    request: Request,
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+):
+    return _service(request, "audit_service").recent_events(limit, offset)
+
+
+@v1_router.get("/audit/export", tags=["audit"])
+def export_audit(request: Request):
+    return _service(request, "audit_service").export_chain()
 
 
 @v1_router.get("/audit/verify", tags=["audit"])

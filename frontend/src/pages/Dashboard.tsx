@@ -91,7 +91,7 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
     const controller = new AbortController();
     Promise.all([
       getIngestedClaims(undefined, controller.signal),
-      getAuditEvents(6, controller.signal),
+      getAuditEvents(6, 0, controller.signal),
     ]).then(([ingested, audit]) => {
       setClaims(datasetToClaimRows(ingested));
       setActivity(audit.events);

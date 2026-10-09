@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { getAuditEvents, verifyAudit, type BackendAuditEvent } from '../api/audit';
+import { getAuditEvents, getAuditExport, verifyAudit, type BackendAuditEvent } from '../api/audit';
 
 const AUDIT_EVENTS = [
   {
@@ -140,6 +140,7 @@ const RESULT_COLOR: Record<string, string> = {
 };
 
 type AuditEvent = {
+  index: number;
   id: string;
   time: string;
   date: string;
@@ -153,6 +154,13 @@ type AuditEvent = {
   detail: string;
   reason: string | null;
   note: string | null;
+  evidencePaths: string[];
+  affectedLineIds: string[];
+  resultHash: string | null;
+  rulesetHash: string | null;
+  confidence: number | null;
+  confidenceKind: string | null;
+  recommendation: string | null;
   prevHash: string;
   eventHash: string;
 };
@@ -163,34 +171,55 @@ function toAuditEvent(event: BackendAuditEvent): AuditEvent {
   const status = typeof payload.status === 'string' ? payload.status : '';
   const ruleId = typeof payload.rule_id === 'string' ? payload.rule_id : null;
   const ruleVersion = typeof payload.rule_version === 'string' ? payload.rule_version : null;
+  const evidencePaths = Array.isArray(payload.evidence_paths)
+    ? payload.evidence_paths.filter((path): path is string => typeof path === 'string')
+    : [];
+  const affectedLineIds = Array.isArray(payload.affected_line_ids)
+    ? payload.affected_line_ids.filter((lineId): lineId is string => typeof lineId === 'string')
+    : [];
+  const recommendation = typeof payload.recommendation === 'string' ? payload.recommendation : null;
+  const confidence = typeof payload.confidence === 'number' ? payload.confidence : null;
+  const confidenceKind = typeof payload.confidence_kind === 'string' ? payload.confidence_kind : null;
   const eventName = event.event_type === 'rule_execution'
     ? 'RULE_EVALUATED'
     : event.event_type === 'human_decision'
       ? 'REVIEW_ACTION'
       : event.event_type === 'ai_decision'
         ? 'AI_EXPLANATION'
-        : event.event_type.toUpperCase();
+        : event.event_type === 'review_opened'
+          ? 'REVIEW_OPENED'
+          : event.event_type.toUpperCase();
   const detail = event.event_type === 'rule_execution'
-    ? `Rule ${ruleId || 'unknown'} evaluated → ${status.replaceAll('_', ' ')}`
+    ? `Rule ${ruleId || 'unknown'} evaluated → ${status.replaceAll('_', ' ')} · ${evidencePaths.length} evidence paths`
     : event.event_type === 'human_decision'
       ? `Review action: ${String(payload.action || 'decision recorded').replaceAll('_', ' ')}`
-      : `${String(payload.provider || 'AI')} explanation recorded`;
+      : event.event_type === 'review_opened'
+        ? 'Claim review opened'
+        : recommendation || `${String(payload.provider || 'AI')} explanation recorded`;
 
   return {
+    index: event.index,
     id: `AUD-${event.index}`,
     time: Number.isNaN(timestamp.getTime()) ? '—' : timestamp.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
     date: Number.isNaN(timestamp.getTime()) ? '—' : timestamp.toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' }),
     event: eventName,
-    actor: event.actor,
-    actorType: event.actor === 'system' ? 'system' : 'human',
+    actor: event.actor === 'ai' ? 'AI' : event.actor,
+    actorType: event.actor === 'system' || event.actor === 'ai' ? 'system' : 'human',
     claimId: event.claim_id || null,
-    runId: null,
+    runId: typeof payload.run_id === 'string' ? payload.run_id : null,
     ruleId,
     ruleVersion,
     detail,
     reason: null,
     note: null,
-    prevHash: 'Unavailable from minimized audit response',
+    evidencePaths,
+    affectedLineIds,
+    resultHash: typeof payload.result_hash === 'string' ? payload.result_hash : null,
+    rulesetHash: typeof payload.ruleset_hash === 'string' ? payload.ruleset_hash : null,
+    confidence,
+    confidenceKind,
+    recommendation,
+    prevHash: event.prev_hash,
     eventHash: event.entry_hash,
   };
 }
@@ -205,35 +234,87 @@ export default function AuditTrail() {
   const [filterEvent, setFilterEvent] = useState('');
   const [verifying, setVerifying] = useState(false);
   const [verified, setVerified] = useState<boolean | null>(null);
+  const [firstBrokenIndex, setFirstBrokenIndex] = useState<number | null>(null);
+  const [verificationError, setVerificationError] = useState<string | null>(null);
+  const [totalCount, setTotalCount] = useState(0);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [exporting, setExporting] = useState(false);
 
   useEffect(() => {
     const controller = new AbortController();
     setLoading(true);
     setLoadError(null);
-    Promise.all([getAuditEvents(500, controller.signal), verifyAudit(controller.signal)])
-      .then(([audit, verification]) => {
-        setEvents(audit.events.map(toAuditEvent));
-        setVerified(verification.valid);
-        setLoading(false);
-      })
-      .catch((cause: unknown) => {
-        if (cause instanceof DOMException && cause.name === 'AbortError') return;
+    Promise.allSettled([
+      getAuditEvents(100, 0, controller.signal),
+      verifyAudit(controller.signal),
+    ]).then(([auditResult, verificationResult]) => {
+      if (controller.signal.aborted) return;
+      if (auditResult.status === 'fulfilled') {
+        setEvents(auditResult.value.events.map(toAuditEvent));
+        setTotalCount(auditResult.value.total_count);
+      } else {
         setLoadError('The audit history could not be loaded.');
-        setLoading(false);
-      });
+      }
+      if (verificationResult.status === 'fulfilled') {
+        setVerified(verificationResult.value.valid);
+        setFirstBrokenIndex(verificationResult.value.first_broken_index);
+        setVerificationError(null);
+      } else {
+        setVerified(null);
+        setFirstBrokenIndex(null);
+        setVerificationError('Audit chain verification could not be completed.');
+      }
+      setLoading(false);
+    });
 
     return () => controller.abort();
   }, []);
 
   const handleVerify = async () => {
     setVerifying(true);
+    setVerificationError(null);
     try {
       const result = await verifyAudit();
       setVerified(result.valid);
+      setFirstBrokenIndex(result.first_broken_index);
+      setVerificationError(null);
     } catch {
-      setVerified(false);
+      setVerified(null);
+      setFirstBrokenIndex(null);
+      setVerificationError('Audit chain verification could not be completed.');
     } finally {
       setVerifying(false);
+    }
+  };
+
+  const handleLoadOlder = async () => {
+    setLoadingMore(true);
+    try {
+      const page = await getAuditEvents(100, events.length);
+      setEvents(current => [...current, ...page.events.map(toAuditEvent)]);
+      setTotalCount(page.total_count);
+    } catch {
+      setLoadError('Older audit events could not be loaded.');
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
+  const handleExport = async () => {
+    setExporting(true);
+    try {
+      const chain = await getAuditExport();
+      const file = new Blob([JSON.stringify(chain, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(file);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'claimguard-audit-chain.json';
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 0);
+    } catch {
+      setLoadError('The full audit chain could not be exported.');
+    } finally {
+      setExporting(false);
     }
   };
 
@@ -261,13 +342,18 @@ export default function AuditTrail() {
         </div>
         <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
           {/* Chain integrity indicator */}
-          {verified && !verifying && (
+          {verified === true && !verifying && (
             <div className="chain-verified">
               <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
                 <circle cx="6" cy="6" r="5" fill="var(--status-pass)"/>
                 <path d="M3.5 6l2 2 3-4" stroke="var(--card-bg)" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round"/>
               </svg>
               Audit chain verified
+            </div>
+          )}
+          {verified === false && !verifying && (
+            <div role="alert" style={{ color: 'var(--status-fail)', fontSize: '0.8125rem', fontWeight: 600 }}>
+              Audit chain integrity failed{firstBrokenIndex === null ? '.' : ` at entry ${firstBrokenIndex}.`}
             </div>
           )}
           <button
@@ -303,14 +389,15 @@ export default function AuditTrail() {
               </>
             )}
           </button>
-          <button style={{
+          <button onClick={handleExport} disabled={exporting} style={{
             background: 'var(--card-bg)',
             border: '1px solid var(--border)',
             borderRadius: 7,
             padding: '7px 14px',
             fontSize: '0.8125rem',
             color: 'var(--text-secondary)',
-            cursor: 'pointer',
+            cursor: exporting ? 'wait' : 'pointer',
+            opacity: exporting ? 0.7 : 1,
             fontFamily: 'inherit',
             fontWeight: 500,
             display: 'flex',
@@ -321,10 +408,15 @@ export default function AuditTrail() {
               <path d="M7 2v7M4 6l3 3 3-3" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round"/>
               <path d="M2 11h10" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round"/>
             </svg>
-            Export
+            {exporting ? 'Exporting…' : 'Export JSON'}
           </button>
         </div>
       </div>
+      {(loadError || verificationError) && (
+        <div role="alert" style={{ marginBottom: 16, padding: '10px 14px', border: '1px solid var(--status-fail-border)', borderRadius: 6, background: 'var(--status-fail-bg)', color: 'var(--status-fail)', fontSize: '0.8125rem' }}>
+          {loadError || verificationError}
+        </div>
+      )}
 
       {/* Filters */}
       <div style={{ display: 'flex', gap: 10, marginBottom: 20, alignItems: 'center' }}>
@@ -401,7 +493,7 @@ export default function AuditTrail() {
         )}
 
         <div style={{ marginLeft: 'auto', fontSize: '0.8125rem', color: 'var(--text-tertiary)' }}>
-          {filtered.length} events
+          {filtered.length} of {totalCount} events
         </div>
       </div>
 
@@ -410,6 +502,19 @@ export default function AuditTrail() {
         {filtered.map((event, i) => {
           const cfg = EVENT_CONFIG[event.event] || EVENT_CONFIG.CLAIM_RECEIVED;
           const isExpanded = expandedEvent === event.id;
+          const integrityLabel = verified === true
+            ? 'Verified'
+            : verified === false && firstBrokenIndex !== null
+              ? event.index === firstBrokenIndex
+                ? 'Broken at this entry'
+                : event.index < firstBrokenIndex
+                  ? 'Before broken entry'
+                  : 'After broken entry'
+              : 'Not verified';
+          const integrityColor = verified === true
+            || (verified === false && firstBrokenIndex !== null && event.index < firstBrokenIndex)
+            ? 'var(--status-pass)'
+            : 'var(--status-fail)';
 
           return (
             <div key={event.id} className="audit-event" style={{ display: 'flex', gap: 16, position: 'relative' }}>
@@ -550,6 +655,8 @@ export default function AuditTrail() {
                           { label: 'Claim ID', value: event.claimId || '–', mono: true },
                           { label: 'Run ID', value: event.runId || '–', mono: true },
                           { label: 'Rule / version', value: event.ruleId ? `${event.ruleId} · ${event.ruleVersion}` : '–', mono: true },
+                          { label: 'Confidence', value: event.confidence == null ? 'Not probabilistic' : event.confidence.toFixed(2) },
+                          { label: 'Confidence kind', value: event.confidenceKind || '–' },
                         ].map(f => (
                           <div key={f.label}>
                             <div style={{ fontSize: '0.6875rem', fontWeight: 600, color: 'var(--text-tertiary)', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 3 }}>
@@ -566,6 +673,28 @@ export default function AuditTrail() {
                           </div>
                         ))}
                       </div>
+
+                      {event.recommendation && (
+                        <div style={{ marginBottom: 12 }}>
+                          <div style={{ fontSize: '0.6875rem', fontWeight: 600, color: 'var(--text-tertiary)', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 4 }}>AI recommendation</div>
+                          <div style={{ fontSize: '0.8125rem', color: 'var(--text-primary)' }}>{event.recommendation}</div>
+                        </div>
+                      )}
+
+                      {event.evidencePaths.length > 0 && (
+                        <div style={{ marginBottom: 12 }}>
+                          <div style={{ fontSize: '0.6875rem', fontWeight: 600, color: 'var(--text-tertiary)', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 4 }}>Evidence paths</div>
+                          <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.75rem', color: 'var(--text-primary)', overflowWrap: 'anywhere' }}>{event.evidencePaths.join(' · ')}</div>
+                          {event.affectedLineIds.length > 0 && <div style={{ marginTop: 4, fontSize: '0.75rem', color: 'var(--text-secondary)' }}>Affected lines: {event.affectedLineIds.join(', ')}</div>}
+                        </div>
+                      )}
+
+                      {(event.resultHash || event.rulesetHash) && (
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 12, marginBottom: 12 }}>
+                          {event.resultHash && <div><div style={{ fontSize: '0.6875rem', fontWeight: 600, color: 'var(--text-tertiary)', textTransform: 'uppercase', marginBottom: 3 }}>Result hash</div><div style={{ fontSize: '0.6875rem', color: 'var(--text-secondary)', wordBreak: 'break-all' }}>{event.resultHash}</div></div>}
+                          {event.rulesetHash && <div><div style={{ fontSize: '0.6875rem', fontWeight: 600, color: 'var(--text-tertiary)', textTransform: 'uppercase', marginBottom: 3 }}>Ruleset hash</div><div style={{ fontSize: '0.6875rem', color: 'var(--text-secondary)', wordBreak: 'break-all' }}>{event.rulesetHash}</div></div>}
+                        </div>
+                      )}
 
                       {event.reason && (
                         <div style={{ marginBottom: 12 }}>
@@ -589,8 +718,10 @@ export default function AuditTrail() {
                           </svg>
                           <span style={{ fontSize: '0.6875rem', fontWeight: 700, color: 'var(--accent-ink)', textTransform: 'uppercase', letterSpacing: '0.08em' }}>Hash chain</span>
                           <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 5 }}>
-                            <div style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--status-pass)' }} />
-                            <span style={{ fontSize: '0.6875rem', fontWeight: 600, color: 'var(--status-pass-ink)' }}>Verified</span>
+                            <div style={{ width: 6, height: 6, borderRadius: '50%', background: integrityColor }} />
+                            <span style={{ fontSize: '0.6875rem', fontWeight: 600, color: integrityColor }}>
+                              {integrityLabel}
+                            </span>
                           </div>
                         </div>
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -614,10 +745,31 @@ export default function AuditTrail() {
         })}
       </div>
 
-      {filtered.length === 0 && (
+      {loading && (
+        <div style={{ textAlign: 'center', padding: '64px 24px', color: 'var(--text-tertiary)' }}>
+          Loading audit events…
+        </div>
+      )}
+      {!loading && filtered.length === 0 && (
         <div style={{ textAlign: 'center', padding: '64px 24px' }}>
           <div style={{ fontSize: '0.9375rem', fontWeight: 600, color: 'var(--text-primary)', marginBottom: 8 }}>No audit events found</div>
           <div style={{ fontSize: '0.875rem', color: 'var(--text-tertiary)' }}>Try adjusting your filters</div>
+        </div>
+      )}
+      {events.length < totalCount && (
+        <div style={{ display: 'flex', justifyContent: 'center', padding: '24px 0' }}>
+          <button type="button" onClick={handleLoadOlder} disabled={loadingMore} style={{
+            background: 'var(--card-bg)',
+            border: '1px solid var(--border)',
+            borderRadius: 7,
+            padding: '8px 16px',
+            color: 'var(--text-secondary)',
+            fontSize: '0.8125rem',
+            cursor: loadingMore ? 'wait' : 'pointer',
+            fontFamily: 'inherit',
+          }}>
+            {loadingMore ? 'Loading…' : 'Load older events'}
+          </button>
         </div>
       )}
     </div>

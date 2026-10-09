@@ -126,6 +126,7 @@ class AuditLogger:
         finding_hash: str,
         fallback_used: bool,
         explanation: str | None = None,
+        recommendation: str | None = None,
         assessment=None
     ) -> AuditEntry:
         payload = {
@@ -134,10 +135,14 @@ class AuditLogger:
         }
         if explanation is not None:
             payload["explanation"] = explanation
+        if recommendation is not None:
+            payload["recommendation"] = recommendation
         if assessment:
             payload["assessment"] = {
                 k: assessment.get(k) for k in
                 ("explanation_source", "evidence_completeness", "explanation_grounding",
-                "review_priority", "escalate", "escalation_reasons")
+                "review_priority", "escalate", "escalation_reasons", "confidence", "confidence_kind")
             }
+            payload["confidence"] = assessment.get("confidence")
+            payload["confidence_kind"] = assessment.get("confidence_kind")
         return self.log("ai_decision", claim_id, "ai", payload)

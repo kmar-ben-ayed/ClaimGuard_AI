@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Sentinel from '../components/Sentinel';
 import type { SentinelState } from '../components/Sentinel';
 import {
@@ -14,6 +14,7 @@ import {
   type ReviewEvidence,
   getIngestedClaim,
 } from '../api/claims';
+import { recordReviewOpened } from '../api/audit';
 
 interface ClaimReviewProps {
   claimId: string;
@@ -130,6 +131,7 @@ const CATEGORY_COLORS: Record<string, string> = {
 };
 
 export default function ClaimReview({ claimId, onNavigate }: ClaimReviewProps) {
+  const recordedReviewOpens = useRef(new Set<string>());
   const [rules, setRules] = useState<Rule[]>([]);
   const [claim, setClaim] = useState<BackendClaim | null>(null);
   const [selectedRule, setSelectedRule] = useState<Rule>(RULES[0]);
@@ -143,6 +145,7 @@ export default function ClaimReview({ claimId, onNavigate }: ClaimReviewProps) {
   const [aiLoading, setAiLoading] = useState(false);
   const [reviewSubmitting, setReviewSubmitting] = useState(false);
   const [reviewError, setReviewError] = useState<string | null>(null);
+  const [auditError, setAuditError] = useState<string | null>(null);
   const [reviewAction, setReviewAction] = useState<string | null>(null);
   const [reviewNote, setReviewNote] = useState('');
   const [reviewReason, setReviewReason] = useState('');
@@ -165,6 +168,7 @@ export default function ClaimReview({ claimId, onNavigate }: ClaimReviewProps) {
     const controller = new AbortController();
     setLoading(true);
     setLoadError(null);
+    setAuditError(null);
     getIngestedClaim(claimId, controller.signal)
       .catch((cause: unknown) => {
         if (cause instanceof Error && 'status' in cause && (cause as { status?: number }).status === 404) {
@@ -185,6 +189,12 @@ export default function ClaimReview({ claimId, onNavigate }: ClaimReviewProps) {
         }
         setClaim(selectedClaim);
         setRules(result);
+        if (!recordedReviewOpens.current.has(claimId)) {
+          recordedReviewOpens.current.add(claimId);
+          void recordReviewOpened(claimId, crypto.randomUUID()).catch(() => {
+            setAuditError('This review visit could not be recorded in the audit trail.');
+          });
+        }
         setSelectedRule(
           result.find((rule) => rule.status === 'FAIL')
           || result.find((rule) => rule.status === 'UNABLE_TO_ASSESS')
@@ -623,6 +633,12 @@ export default function ClaimReview({ claimId, onNavigate }: ClaimReviewProps) {
           </button>
         </div>
       </div>
+
+      {auditError && (
+        <div role="alert" style={{ padding: '8px 24px', background: 'var(--status-fail-bg)', color: 'var(--status-fail)', fontSize: '0.8125rem' }}>
+          {auditError}
+        </div>
+      )}
 
       {/* 3-panel layout */}
       <div className={`claim-review-panels${claimContextOpen ? '' : ' context-collapsed'}${inspectorOpen ? '' : ' inspector-closed'}`}>

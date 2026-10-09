@@ -17,7 +17,9 @@ Errors always have the shape `{"error": "...", "code": "..."}`.
 | POST | `/fhir/export` | `{claim}` -> FHIR Bundle |
 | POST | `/explanations` | `{claim, rule_id, provider: "mock"|"openai"}` |
 | POST | `/reviews` | Record human decision (201) |
-| GET | `/audit/events?limit=` | Recent audit events (allow-listed fields) |
+| POST | `/reviews/opened` | Record a review visit `{claim_id, actor, visit_id, opened_at}` (201) |
+| GET | `/audit/events?limit=&offset=` | Paginated recent audit events (allow-listed fields, including chain hashes) |
+| GET | `/audit/export` | Export the complete audit chain with integrity status |
 | GET | `/audit/verify` | `{valid, first_broken_index}` |
 
 Review body: `claim_id, rule_id (R001-R015), action (confirm_issue | dismiss_with_reason | request_information | mark_corrected_for_recheck), actor, reason, created_at, original_status`.

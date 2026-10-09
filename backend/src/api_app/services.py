@@ -220,6 +220,9 @@ def load_claim_file(path: Path) -> list[dict[str, Any]]:
 class ClaimService:
     def __init__(self, rules_config: dict[str, Any], claim_schema: dict[str, Any], audit_logger: AuditLogger):
         self.rules_config = rules_config
+        self.ruleset_hash = hashlib.sha256(
+            json.dumps(rules_config, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        ).hexdigest()
         self.claim_schema = claim_schema
         self.audit_logger = audit_logger
 
@@ -238,6 +241,7 @@ class ClaimService:
         claims: list[dict[str, Any]],
         *,
         record_audit: bool = True,
+        run_id: str | None = None,
     ) -> list[dict[str, Any]]:
         for claim in claims:
             self.validate_claim(claim)
@@ -254,10 +258,27 @@ class ClaimService:
             events = []
             for evaluation in evaluations:
                 for result in evaluation["results"]:
+                    result_hash = hashlib.sha256(
+                        json.dumps(result, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+                    ).hexdigest()
                     payload = {
                         "evaluation_id": evaluation["evaluation_id"],
                         "rule_id": result["rule_id"],
                         "rule_version": result["rule_version"],
+                        "ruleset_hash": self.ruleset_hash,
+                        "result_hash": result_hash,
+                        "evidence_paths": [
+                            item["path"]
+                            for item in result.get("evidence", [])
+                            if (
+                                isinstance(item, dict)
+                                and isinstance(item.get("path"), str)
+                                and not {"invoice_number", "patient_id"}.intersection(
+                                    item["path"].strip("/").split("/")
+                                )
+                            )
+                        ],
+                        "affected_line_ids": result.get("affected_line_ids", []),
                         "status": result["status"],
                         "severity": result["severity"],
                         "requires_human_review": result["requires_human_review"],
@@ -265,6 +286,8 @@ class ClaimService:
                         "confidence_kind": result.get("confidence_kind"),
                         "method": result.get("method"),
                     }
+                    if run_id is not None:
+                        payload["run_id"] = run_id
                     events.append(("rule_execution", evaluation["claim_id"], "system", payload))
             try:
                 self.audit_logger.log_batch(events)
@@ -516,7 +539,9 @@ class ExplanationService:
         try:
             self.audit_logger.log_ai_decision(
                 claim["claim_id"], rule_id, provider_label, finding_hash, fallback_used,
-                explanation=explanation.get("explanation"), assessment=quality
+                explanation=explanation.get("explanation"),
+                recommendation=explanation.get("recommendation"),
+                assessment=quality,
             )
         except AuditWriteError as error:
             raise ApiProblem(503, "audit_unavailable", "Could not safely record the explanation") from error
@@ -542,18 +567,36 @@ class AuditService:
             raise ApiProblem(503, "audit_unavailable", "Could not safely record the review decision") from error
         return {"audit_index": entry.index, "entry_hash": entry.entry_hash}
 
-    def recent_events(self, limit: int) -> dict[str, Any]:
+    def record_review_open(self, visit: dict[str, Any]) -> dict[str, Any]:
+        try:
+            entry = self.logger.log(
+                "review_opened",
+                visit["claim_id"],
+                visit["actor"],
+                {
+                    "visit_id": visit["visit_id"],
+                    "opened_at": visit["opened_at"].isoformat(),
+                },
+            )
+        except AuditWriteError as error:
+            raise ApiProblem(503, "audit_unavailable", "Could not safely record the review visit") from error
+        return {"audit_index": entry.index, "entry_hash": entry.entry_hash}
+
+    def recent_events(self, limit: int, offset: int = 0) -> dict[str, Any]:
         try:
             entries = self.store.all_entries()
         except (OSError, ValueError, TypeError, KeyError) as error:
             raise ApiProblem(503, "audit_integrity_error", "Audit history could not be read") from error
         allowed_fields = {
-            "rule_execution": ("evaluation_id", "rule_id", "rule_version", "status", "severity", "requires_human_review", "confidence", "confidence_kind", "method"),
-            "ai_decision": ("rule_id", "provider", "fallback_used", "finding_hash", "explanation", "assessment"),
+            "rule_execution": ("evaluation_id", "run_id", "rule_id", "rule_version", "ruleset_hash", "result_hash", "evidence_paths", "affected_line_ids", "status", "severity", "requires_human_review", "confidence", "confidence_kind", "method"),
+            "ai_decision": ("rule_id", "provider", "fallback_used", "finding_hash", "explanation", "recommendation", "confidence", "confidence_kind", "assessment"),
             "human_decision": ("rule_id", "action", "original_status", "decision_timestamp"),
+            "review_opened": ("visit_id", "opened_at"),
         }
         recent = []
-        for entry in reversed(entries[-limit:]):
+        page_end = max(len(entries) - offset, 0)
+        page_start = max(page_end - limit, 0)
+        for entry in reversed(entries[page_start:page_end]):
             fields = allowed_fields.get(entry.event_type, ())
             payload = {key: entry.payload[key] for key in fields if key in entry.payload}
             if entry.event_type == "human_decision":
@@ -565,6 +608,20 @@ class AuditService:
                 "claim_id": entry.claim_id,
                 "actor": entry.actor,
                 "payload": payload,
-                "entry_hash": entry.entry_hash,  
+                "prev_hash": entry.prev_hash,
+                "entry_hash": entry.entry_hash,
             })
-        return {"total_count": len(entries), "events": recent}
+        return {"total_count": len(entries), "offset": offset, "events": recent}
+
+    def export_chain(self) -> dict[str, Any]:
+        try:
+            entries = self.store.all_entries()
+            valid, first_broken_index = verify_chain(entries)
+        except (OSError, ValueError, TypeError, KeyError) as error:
+            raise ApiProblem(503, "audit_integrity_error", "Audit history could not be read") from error
+        return {
+            "format": "claimguard-audit-chain-v1",
+            "entry_count": len(entries),
+            "integrity": {"valid": valid, "first_broken_index": first_broken_index},
+            "entries": [entry.as_dict() for entry in entries],
+        }

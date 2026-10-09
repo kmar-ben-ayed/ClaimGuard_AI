@@ -46,6 +46,12 @@ class ApiRouteTests(unittest.TestCase):
 
         events = self.client.get("/api/v1/audit/events").json()
         self.assertEqual(events["total_count"], self.rule_count)
+        self.assertIn("confidence", events["events"][0]["payload"])
+        self.assertIn("confidence_kind", events["events"][0]["payload"])
+        self.assertIn("evidence_paths", events["events"][0]["payload"])
+        self.assertEqual(len(events["events"][0]["payload"]["result_hash"]), 64)
+        self.assertEqual(len(events["events"][0]["payload"]["ruleset_hash"]), 64)
+        self.assertIn("prev_hash", events["events"][0])
         self.assertNotIn("invoice_number", json.dumps(events))
         self.assertNotIn("patient_id", json.dumps(events))
 
@@ -244,7 +250,11 @@ class ApiRouteTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["cited_rule_ids"], ["R001"])
         self.assertEqual(response.json()["provider"], "mock")
-        self.assertEqual(self.client.get("/api/v1/audit/events").json()["total_count"], 1)
+        event = self.client.get("/api/v1/audit/events").json()["events"][0]
+        self.assertEqual(event["event_type"], "ai_decision")
+        self.assertEqual(event["payload"]["recommendation"], response.json()["recommendation"])
+        self.assertIn("confidence", event["payload"])
+        self.assertIn("confidence_kind", event["payload"])
 
     def test_explanation_rejects_rule_outside_engine_catalogue(self):
         response = self.client.post(
@@ -272,6 +282,64 @@ class ApiRouteTests(unittest.TestCase):
             "valid": True,
             "first_broken_index": None,
         })
+
+    def test_review_opened_is_recorded_with_validated_actor(self):
+        response = self.client.post(
+            "/api/v1/reviews/opened",
+            headers={"X-Actor": "reviewer-1"},
+            json={
+                "claim_id": "CG-TEST",
+                "actor": "ignored-body-actor",
+                "visit_id": "visit-1",
+                "opened_at": "2026-10-01T12:00:00Z",
+            },
+        )
+        self.assertEqual(response.status_code, 201)
+        event = self.client.get("/api/v1/audit/events").json()["events"][0]
+        self.assertEqual(event["event_type"], "review_opened")
+        self.assertEqual(event["actor"], "reviewer-1")
+        self.assertEqual(event["payload"]["visit_id"], "visit-1")
+        self.assertTrue(self.client.get("/api/v1/audit/verify").json()["valid"])
+        self.assertEqual(
+            self.client.post(
+                "/api/v1/reviews/opened",
+                headers={"X-Actor": " "},
+                json={
+                    "claim_id": "CG-TEST",
+                    "actor": "reviewer-1",
+                    "visit_id": "visit-2",
+                    "opened_at": "2026-10-01T12:00:00Z",
+                },
+            ).status_code,
+            422,
+        )
+
+    def test_audit_events_paginate_and_export_full_chain(self):
+        for visit_id in ("visit-1", "visit-2", "visit-3"):
+            response = self.client.post(
+                "/api/v1/reviews/opened",
+                json={
+                    "claim_id": "CG-TEST",
+                    "actor": "reviewer-1",
+                    "visit_id": visit_id,
+                    "opened_at": "2026-10-01T12:00:00Z",
+                },
+            )
+            self.assertEqual(response.status_code, 201)
+
+        newest = self.client.get("/api/v1/audit/events?limit=2&offset=0").json()
+        older = self.client.get("/api/v1/audit/events?limit=2&offset=2").json()
+        self.assertEqual(newest["total_count"], 3)
+        self.assertEqual([event["index"] for event in newest["events"]], [2, 1])
+        self.assertEqual([event["index"] for event in older["events"]], [0])
+        self.assertEqual(newest["events"][1]["prev_hash"], older["events"][0]["entry_hash"])
+
+        exported = self.client.get("/api/v1/audit/export")
+        self.assertEqual(exported.status_code, 200)
+        self.assertEqual(exported.json()["format"], "claimguard-audit-chain-v1")
+        self.assertEqual(exported.json()["entry_count"], 3)
+        self.assertTrue(exported.json()["integrity"]["valid"])
+        self.assertEqual(len(exported.json()["entries"]), 3)
 
     def test_audit_history_survives_app_restart(self):
         response = self.client.post("/api/v1/claims/evaluate", json={"claim": self.claim})
@@ -301,6 +369,9 @@ class ApiRouteTests(unittest.TestCase):
         self.assertEqual(verification.status_code, 200)
         self.assertFalse(verification.json()["valid"])
         self.assertEqual(verification.json()["first_broken_index"], 0)
+        exported = self.client.get("/api/v1/audit/export").json()
+        self.assertFalse(exported["integrity"]["valid"])
+        self.assertEqual(exported["integrity"]["first_broken_index"], 0)
         self.assertEqual(self.client.get("/api/v1/audit/events").status_code, 200)
 
     def test_rejects_oversized_request(self):

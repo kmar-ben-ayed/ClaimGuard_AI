@@ -23,6 +23,12 @@ def money(v):return Decimal(str(v)).quantize(Decimal('.01'),rounding=ROUND_HALF_
 def empty(v):return v is None or (isinstance(v,str) and not v.strip())
 def config(root):
     return {n:json.loads((Path(root)/'rules'/f'{n}.json').read_text(encoding='utf-8')) for n in ['rules','policies','services']}
+def reload_generated_rules():
+    import importlib
+    module_name = f'{__package__}.generated.rules'
+    importlib.invalidate_caches()
+    module = importlib.import_module(module_name)
+    importlib.reload(module)
 def make_result(c,r,status,paths,message,line_ids=None):
     return {'claim_id':c['claim_id'],'rule_id':r['rule_id'],'rule_version':r['version'],
             'status':status,'severity':r['severity'],'affected_line_ids':line_ids or [],

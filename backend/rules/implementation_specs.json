@@ -1,18 +1,4 @@
 {
-  "R016": {
-    "kind": "expression",
-    "schema_version": 1,
-    "expression": {
-      "op": "equals",
-      "left": "/provider_id",
-      "right": "EDU-PROV-01"
-    },
-    "on_missing": "FAIL",
-    "on_false": "FAIL",
-    "on_true": "PASS",
-    "evidence_path": "/provider_id",
-    "message": "Provider must be EDU-PROV-01."
-  },
   "R017": {
     "kind": "expression",
     "schema_version": 1,

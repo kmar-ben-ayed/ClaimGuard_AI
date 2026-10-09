@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 ALLOWED_KINDS = {"builtin", "expression"}
@@ -86,8 +87,8 @@ def validate_catalog(rules: Any) -> list[dict[str, Any]]:
         if not isinstance(rule, dict):
             raise SpecificationError("every rule must be an object")
         rule_id = rule.get("rule_id")
-        if not isinstance(rule_id, str) or not rule_id:
-            raise SpecificationError("every rule must have a rule_id")
+        if not isinstance(rule_id, str) or not re.fullmatch(r"R[0-9]{3,}", rule_id):
+            raise SpecificationError("every rule_id must be R followed by at least three digits")
         if rule_id in seen:
             raise SpecificationError(f"duplicate rule_id {rule_id}")
         seen.add(rule_id)

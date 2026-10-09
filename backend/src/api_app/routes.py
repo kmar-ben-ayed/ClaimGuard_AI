@@ -1,4 +1,5 @@
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -22,7 +23,7 @@ from rule_engine.generator import (
     write_specs,
 )
 from rule_engine.implementation_schema import SpecificationError
-from rule_engine.engine_core import config as load_rules_config
+from rule_engine.engine_core import config as load_rules_config, reload_generated_rules
 
 
 v1_router = APIRouter(prefix="/api/v1")
@@ -51,13 +52,15 @@ def _load_rules_data(filename: str, overrides: dict[str, Any] | None = None):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def _refresh_runtime_config(request: Request) -> None:
+def _refresh_runtime_config(request: Request, *, rules_changed: bool = False) -> None:
     """Make successful Admin Panel saves visible to the running API process."""
     rules_config = load_rules_config(RULES_DIR.parent)
     request.app.state.claim_service.rules_config = rules_config
     request.app.state.explanation_service.rules = {
         rule["rule_id"]: rule for rule in rules_config["rules"]
     }
+    if rules_changed:
+        reload_generated_rules()
 
 
 def _validate_config(filename: str, data: Any, overrides: dict[str, Any] | None = None) -> list[str]:
@@ -95,8 +98,8 @@ def _validate_config(filename: str, data: Any, overrides: dict[str, Any] | None 
                 errors.append(f"Rule #{i}: must be an object.")
                 continue
             rid = rule.get("rule_id", "")
-            if not rid:
-                errors.append(f"Rule #{i}: missing rule_id.")
+            if not isinstance(rid, str) or not re.fullmatch(r"R[0-9]{3,}", rid):
+                errors.append(f"Rule #{i}: rule_id must be R followed by at least three digits.")
             elif rid in seen_ids:
                 errors.append(f"Rule #{i}: duplicate rule_id '{rid}'.")
             else:
@@ -272,7 +275,7 @@ async def save_config(filename: str, request: Request):
     temporary_path = file_path.with_suffix(f"{file_path.suffix}.tmp")
     temporary_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     temporary_path.replace(file_path)
-    _refresh_runtime_config(request)
+    _refresh_runtime_config(request, rules_changed=filename == "rules.json")
     response = {"status": "ok", "message": f"{filename} saved successfully."}
     if filename == "rules.json":
         response["generation"] = {

@@ -256,10 +256,25 @@ class ApiRouteTests(unittest.TestCase):
         self.assertIn("confidence", event["payload"])
         self.assertIn("confidence_kind", event["payload"])
 
+    def test_explanation_accepts_rule_ids_beyond_original_range(self):
+        response = self.client.post(
+            "/api/v1/explanations",
+            json={"claim": self.claim, "rule_id": "R017", "provider": "mock"},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["cited_rule_ids"], ["R017"])
+
     def test_explanation_rejects_rule_outside_engine_catalogue(self):
         response = self.client.post(
             "/api/v1/explanations",
             json={"claim": self.claim, "rule_id": "R999", "provider": "mock"},
+        )
+        self.assertEqual(response.status_code, 404)
+
+    def test_explanation_rejects_malformed_rule_id(self):
+        response = self.client.post(
+            "/api/v1/explanations",
+            json={"claim": self.claim, "rule_id": "RULE-017", "provider": "mock"},
         )
         self.assertEqual(response.status_code, 422)
 

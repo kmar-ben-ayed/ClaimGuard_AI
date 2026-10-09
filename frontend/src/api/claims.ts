@@ -84,6 +84,42 @@ export interface ExplanationResponse {
   assessment: ExplanationAssessment;
 }
 
+export function normalizeExplanationResponse(response: Partial<ExplanationResponse> | null | undefined): ExplanationResponse {
+  const explanation = typeof response?.explanation === 'string' && response.explanation.trim().length > 0
+    ? response.explanation
+    : 'The system returned an invalid explanation payload. The rule result and evidence remain authoritative.';
+
+  const assessment = response?.assessment && typeof response.assessment === 'object'
+    ? response.assessment as ExplanationAssessment
+    : {
+        confidence: null,
+        confidence_kind: 'not_probabilistic',
+        evidence_completeness: null,
+        explanation_grounding: null,
+        explanation_source: 'fallback',
+        review_priority: 0,
+        escalate: false,
+        escalation_reasons: [],
+      };
+
+  return {
+    explanation,
+    cited_evidence_paths: Array.isArray(response?.cited_evidence_paths)
+      ? response.cited_evidence_paths.filter((item): item is string => typeof item === 'string')
+      : [],
+    cited_rule_ids: Array.isArray(response?.cited_rule_ids)
+      ? response.cited_rule_ids.filter((item): item is string => typeof item === 'string')
+      : [],
+    needs_human_review: Boolean(response?.needs_human_review),
+    recommendation: typeof response?.recommendation === 'string' && response.recommendation.trim().length > 0
+      ? response.recommendation
+      : 'Review the rule evidence and correct the underlying claim data before resubmitting.',
+    provider: typeof response?.provider === 'string' && response.provider.trim().length > 0 ? response.provider : 'fallback',
+    fallback_used: Boolean(response?.fallback_used),
+    assessment,
+  };
+}
+
 export type ReviewAction = 'confirm_issue' | 'dismiss_with_reason' | 'request_information' | 'mark_corrected_for_recheck';
 
 export interface ReviewResponse {
@@ -161,11 +197,13 @@ export async function getExplanation(
   provider: 'openai' | 'mock' = 'openai',
   signal?: AbortSignal,
 ): Promise<ExplanationResponse> {
-  return apiFetch<ExplanationResponse>('/api/v1/explanations', {
+  const response = await apiFetch<Partial<ExplanationResponse>>('/api/v1/explanations', {
     method: 'POST',
     body: JSON.stringify({ claim, rule_id: ruleId, provider }),
     signal,
   });
+
+  return normalizeExplanationResponse(response);
 }
 
 export async function postReview(

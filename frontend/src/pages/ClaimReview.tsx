@@ -228,11 +228,13 @@ export default function ClaimReview({ claimId, onNavigate }: ClaimReviewProps) {
         setAiProvider(response.provider);
         setAiFallback(response.fallback_used);
         setAiAssessment(response.assessment);
+        setAiError(null);
         setAiLoading(false);
       })
       .catch((cause: unknown) => {
         if (cause instanceof DOMException && cause.name === 'AbortError') return;
         setAiError(cause instanceof Error ? cause.message : 'The explanation request failed.');
+        setAiExplanation(null);
         setAiLoading(false);
       });
 

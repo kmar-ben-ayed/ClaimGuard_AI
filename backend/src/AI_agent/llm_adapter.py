@@ -5,9 +5,12 @@ from dotenv import load_dotenv
 from openai import OpenAI
 
 
+RULES_FILE = Path(__file__).resolve().parents[2] / "rules" / "rules.json"
+
+
 def load_project_env():
     backend_root = Path(__file__).resolve().parents[2]
-    for candidate in (backend_root / ".env.local", backend_root / ".env"):
+    for candidate in (backend_root / ".env.local", backend_root / ".env", backend_root / ".env.example"):
         if candidate.exists():
             load_dotenv(dotenv_path=candidate, override=False)
 
@@ -15,36 +18,35 @@ def load_project_env():
 load_project_env()
 
 
-def build_recommendation(finding: dict) -> str:
-    corrective = (finding.get("corrective_action") or "").strip()
-    if corrective:
-        return corrective
+def _load_corrective_action(rule_id: str) -> str:
+    rules = json.loads(RULES_FILE.read_text(encoding="utf-8"))
+    if not isinstance(rules, list):
+        raise ValueError("Rule catalogue must contain a list of rules")
 
+    for rule in rules:
+        if isinstance(rule, dict) and str(rule.get("rule_id", "")).upper() == rule_id:
+            corrective_action = rule.get("corrective_action")
+            return corrective_action.strip() if isinstance(corrective_action, str) else ""
+
+    return ""
+
+
+def build_recommendation(finding: dict) -> str:
     rule_id = (finding.get("rule_id") or "").upper()
     status = (finding.get("status") or "").upper()
+    corrective_action = _load_corrective_action(rule_id)
 
     if status in {"PASS", "NOT_APPLICABLE"}:
         return "No correction required. Keep the current claim data."
 
-    mapping = {
-        "R001": "Populate the missing claim identifiers and required line details before submission.",
-        "R002": "Correct the service dates so they are not later than the submission date.",
-        "R003": "Update the coverage status or dates so all services fall within the active coverage period.",
-        "R004": "Align the member or patient IDs with the coverage record before resubmitting the claim.",
-        "R005": "Use an approved provider ID and verify the provider is eligible for that service.",
-        "R006": "Correct the modifier or line-level coding so the service is consistent with the policy rules.",
-        "R007": "Fix the arithmetic inputs and recalculate the net amount so the claim totals match the expected charge.",
-        "R008": "Add or validate the required authorization before processing the service line.",
-        "R009": "Resolve the authorization status or missing approval details before the claim can pass.",
-        "R010": "Attach the required supporting document or mark it as final and valid before resubmission.",
-        "R011": "Use a recognized service code and verify the catalogue entry before finalizing the claim.",
-        "R012": "Correct the total amount so it matches the allowed service limits and claim aggregate values.",
-        "R013": "Fix the quantity or service unit values so the line quantity stays within policy limits.",
-        "R014": "Adjust the claim timing to stay within the required submission window.",
-        "R015": "Normalize the currency and amount fields so the claim uses the allowed billing currency.",
-    }
+    if corrective_action:
+        return corrective_action
 
-    return mapping.get(rule_id, "Verify the disputed source data, correct the affected field, and resubmit for review.")
+    finding_action = finding.get("corrective_action")
+    if isinstance(finding_action, str) and finding_action.strip():
+        return finding_action.strip()
+
+    return "Verify the disputed source data, correct the affected field, and resubmit for review."
 
 
 class ExplanationProvider(Protocol):

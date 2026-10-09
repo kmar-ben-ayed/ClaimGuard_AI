@@ -41,13 +41,13 @@ class CsvIngestRequest(StrictModel):
 
 class ExplanationRequest(StrictModel):
     claim: dict[str, Any]
-    rule_id: str = Field(pattern=r"^R0(?:0[1-9]|1[0-5])$")
+    rule_id: str = Field(pattern=r"^R[0-9]{3,}$")
     provider: Literal["mock", "openai"] = "openai"
 
 
 class ReviewDecisionRequest(StrictModel):
     claim_id: str = Field(min_length=1, max_length=128)
-    rule_id: str = Field(pattern=r"^R0(?:0[1-9]|1[0-5])$")
+    rule_id: str = Field(pattern=r"^R[0-9]{3,}$")
     action: Literal[
         "confirm_issue",
         "dismiss_with_reason",

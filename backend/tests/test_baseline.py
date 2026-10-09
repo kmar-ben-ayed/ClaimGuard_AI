@@ -1,12 +1,13 @@
 import unittest,sys,json,copy,tempfile
 from pathlib import Path
+from unittest.mock import patch
 ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT/'src'));import paths
 from src.rule_engine.engine_core import config,base_check,load_jsonl,baseline,validate_transport
 from src.rule_engine.evaluator import evaluate
 from src.rule_engine.generator import generate_missing_specs
 from src.evaluate import score
 from src.audit.audit import append,verify
-from src.AI_agent.llm_adapter import MockExplanationProvider,validate_explanation
+from src.AI_agent.llm_adapter import MockExplanationProvider,build_recommendation,validate_explanation
 
 class StarterTests(unittest.TestCase):
     @classmethod
@@ -158,4 +159,19 @@ class StarterTests(unittest.TestCase):
         with self.assertRaises(ValueError):validate_explanation(out,r)
         del out['recommendation']
         with self.assertRaises(ValueError):validate_explanation(out,r)
+
+    def test_recommendation_loads_latest_catalog_action_for_new_rules(self):
+        with tempfile.TemporaryDirectory() as directory:
+            rules_file=Path(directory)/'rules.json'
+            finding={'rule_id':'R018','status':'FAIL','corrective_action':'Stale action'}
+            rules_file.write_text(json.dumps([
+                {'rule_id':'R018','corrective_action':'Initial rule action.'}
+            ]),encoding='utf-8')
+            with patch('src.AI_agent.llm_adapter.RULES_FILE',rules_file):
+                self.assertEqual(build_recommendation(finding),'Initial rule action.')
+                rules_file.write_text(json.dumps([
+                    {'rule_id':'R018','corrective_action':'Updated rule action.'}
+                ]),encoding='utf-8')
+                self.assertEqual(build_recommendation(finding),'Updated rule action.')
+
 if __name__=='__main__':unittest.main()

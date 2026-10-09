@@ -14,5 +14,5 @@ def main():
         for c in claims:
             validate_transport(c)
             for result in baseline(c,cfg):f.write(json.dumps(result,ensure_ascii=False)+'\n')
-    print(f'Processed {len(claims)} claims. Implemented: R001-R015. Output: {out}')
+    print(f'Processed {len(claims)} claims. Catalog rules: {len(cfg["rules"])}. Output: {out}')
 if __name__=='__main__':main()

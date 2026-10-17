@@ -6,6 +6,23 @@
   padding: 22px 40px 56px 0;
   color: var(--ink);
 }
+.review-page-transition {
+  margin: 0 0 12px;
+  padding: 9px 13px;
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--border));
+  border-radius: 8px;
+  background: var(--accent-soft);
+  color: var(--ink);
+  font-size: .875rem;
+}
+
+.review-modal-backdrop { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; padding: 1rem; background: rgb(10 18 30 / 55%); }
+.review-modal { width: min(100%, 34rem); max-height: min(90vh, 48rem); overflow: auto; padding: 1.5rem; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--ink); box-shadow: 0 24px 80px rgb(0 0 0 / 28%); }
+.review-modal h2 { margin-top: 0; }
+.review-modal label { display: grid; gap: .4rem; margin: 1rem 0; font-weight: 650; }
+.review-modal input, .review-modal textarea { width: 100%; padding: .7rem; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); color: var(--ink); font: inherit; }
+.review-modal textarea { min-height: 5rem; resize: vertical; }
+.review-modal .claim-decision-buttons { display: flex; flex-wrap: wrap; gap: .6rem; justify-content: flex-end; margin-top: 1.25rem; }
 .review-page .mono {
   font-family: var(--font-mono);
 }
@@ -394,30 +411,222 @@
   color: var(--fail-text);
 }
 
-/* Decision on this claim */
-.claim-decision {
+/* Claim summary, workflow actions, and recent audit activity. */
+.claim-decision-panel {
+  display: grid;
+  gap: 18px;
   margin-top: 24px;
-  padding-top: 18px;
-  border-top: 1px solid var(--border);
+  padding: 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-card, 12px);
+  background: var(--surface);
 }
-.claim-decision h2 {
-  margin: 0 0 12px;
+.claim-decision-panel h2 {
+  margin: 0;
+  color: var(--ink);
   font-family: var(--font-heading);
-  font-size: 19px;
-  font-style: normal;
+  font-size: 1rem;
   font-weight: 700;
-  text-transform: none;
+}
+.claim-summary,
+.claim-action-section {
+  display: grid;
+  gap: 12px;
+}
+.claim-summary {
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--border);
+}
+.claim-summary-heading,
+.claim-activity-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+}
+.claim-summary-id {
+  overflow-wrap: anywhere;
+  color: var(--ink);
+  font-size: .875rem;
+  font-weight: 650;
+}
+.claim-summary-badges {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.claim-status-badge,
+.claim-rule-badge {
+  display: inline-flex;
+  align-items: center;
+  min-height: 25px;
+  padding: 3px 9px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--inset, var(--surface));
+  color: var(--ink);
+  font-size: .75rem;
+  font-weight: 650;
+  line-height: 1.25;
+}
+.claim-status-badge[data-state="ready_to_submit"],
+.claim-status-badge[data-state="information_received"] {
+  border-color: color-mix(in srgb, var(--pass-text) 32%, var(--border));
+  background: color-mix(in srgb, var(--pass-text) 9%, var(--surface));
+  color: var(--pass-text);
+}
+.claim-status-badge[data-state="rejected"] {
+  border-color: color-mix(in srgb, var(--fail-text) 32%, var(--border));
+  background: color-mix(in srgb, var(--fail-text) 8%, var(--surface));
+  color: var(--fail-text);
+}
+.claim-status-badge[data-state="waiting_for_information"] {
+  border-color: color-mix(in srgb, var(--review-text, var(--accent)) 32%, var(--border));
+  background: color-mix(in srgb, var(--review-text, var(--accent)) 9%, var(--surface));
+  color: var(--review-text, var(--accent));
+}
+.claim-rule-badge[data-result="passed"] {
+  border-color: color-mix(in srgb, var(--pass-text) 32%, var(--border));
+  color: var(--pass-text);
+}
+.claim-rule-badge[data-result="failed"] {
+  border-color: color-mix(in srgb, var(--fail-text) 32%, var(--border));
+  color: var(--fail-text);
+}
+.claim-rule-badge[data-result="unable to assess"] {
+  border-color: color-mix(in srgb, var(--unable-text, var(--muted)) 35%, var(--border));
+  color: var(--unable-text, var(--muted));
+}
+.claim-summary-meta {
+  margin: 0;
+  color: var(--muted);
+  font-size: .8125rem;
+}
+.claim-decision-panel .claim-approval-notice {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  margin: 0 0 14px;
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border));
+  border-radius: 9px;
+  background: var(--accent-soft);
   color: var(--ink);
 }
+.claim-decision-panel .claim-approval-notice button {
+  min-height: 34px;
+  padding: 0 14px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.claim-review-actions,
 .claim-decision-buttons {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
 }
+.claim-review-actions button,
+.claim-action-section > button {
+  min-height: 46px;
+  font-size: .9rem;
+}
+.claim-review-actions .button-primary:not(:disabled):hover {
+  filter: brightness(.94);
+}
+.claim-review-actions .button-secondary.button-danger {
+  border-color: color-mix(in srgb, var(--fail-text) 38%, var(--border));
+  color: var(--fail-text);
+  background: color-mix(in srgb, var(--fail-text) 3%, var(--surface));
+}
+.claim-review-actions .button-secondary.button-danger:not(:disabled):hover {
+  border-color: var(--fail-text);
+  background: color-mix(in srgb, var(--fail-text) 9%, var(--surface));
+}
+.claim-review-actions :is(button:disabled),
+.claim-action-section > button:disabled {
+  opacity: .58;
+  cursor: not-allowed;
+}
+.claim-activity {
+  display: grid;
+  gap: 10px;
+  padding-top: 15px;
+  border-top: 1px solid var(--border);
+}
+.claim-activity-heading a {
+  color: var(--accent);
+  font-size: .8125rem;
+  font-weight: 600;
+  text-underline-offset: 3px;
+}
+.claim-activity-list {
+  display: grid;
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.claim-activity-list li {
+  display: grid;
+  grid-template-columns: 9px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  min-height: 42px;
+  border-bottom: 1px solid var(--border);
+}
+.claim-activity-list li:last-child { border-bottom: 0; }
+.claim-activity-marker {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+.claim-activity-list li[data-kind="success"] .claim-activity-marker { background: var(--pass-text); }
+.claim-activity-list li[data-kind="request"] .claim-activity-marker,
+.claim-activity-list li[data-kind="response"] .claim-activity-marker { background: var(--accent); }
+.claim-activity-list li[data-kind="rejection"] .claim-activity-marker { background: var(--fail-text); }
+.claim-activity-list li[data-kind="edit"] .claim-activity-marker,
+.claim-activity-list li[data-kind="review"] .claim-activity-marker { background: var(--review-text, var(--accent)); }
+.claim-activity-copy { display: grid; gap: 2px; min-width: 0; }
+.claim-activity-copy strong { color: var(--ink); font-size: .8125rem; }
+.claim-activity-copy span,
+.claim-activity-list time { color: var(--muted); font-size: .75rem; }
+.claim-activity-copy span { overflow-wrap: anywhere; }
+.claim-activity-list time { text-align: right; white-space: nowrap; }
+.claim-activity-empty {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 7px;
+  background: var(--inset, var(--surface));
+  color: var(--muted);
+  font-size: .8125rem;
+}
+.claim-latest-request {
+  padding: 10px 12px;
+  border-left: 3px solid var(--accent);
+  border-radius: 4px;
+  background: var(--inset, var(--surface));
+  color: var(--ink);
+  font-size: .8125rem;
+  overflow-wrap: anywhere;
+}
+.claim-latest-request span { color: var(--muted); }
 @media (max-width: 560px) {
+  .claim-review-actions,
   .claim-decision-buttons {
     grid-template-columns: 1fr;
   }
+  .claim-decision-panel { padding: 16px; }
+  .claim-activity-list li { grid-template-columns: 9px minmax(0, 1fr); padding: 8px 0; }
+  .claim-activity-list time { grid-column: 2; text-align: left; }
 }
 .claim-decision-hint {
   margin: 10px 0 0;
@@ -426,6 +635,45 @@
 }
 
 /* ── Inspector ────────────────────────────────────────────────────────── */
+.physician-response-panel {
+  margin-top: 24px;
+  padding: 18px 20px;
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border));
+  border-radius: 12px;
+  background: var(--accent-soft);
+}
+.physician-response-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 12px;
+}
+.physician-response-head h2 { margin: 8px 0 0; color: var(--ink); font-size: 1.15rem; }
+.physician-response-head time { color: var(--muted); font-size: .8125rem; }
+.workflow-status-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--accent);
+  font-size: .75rem;
+  font-weight: 700;
+}
+.physician-response-message { margin: 12px 0; white-space: pre-wrap; line-height: 1.6; }
+.override-mode-toggle { margin: 4px 0 12px; }
+.override-field-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 14px; }
+.override-change-list { margin: 10px 0; color: var(--muted); font-size: .8125rem; }
+.override-change-list ul { margin: 6px 0; padding-left: 20px; }
+.override-change-list li { margin: 4px 0; overflow-wrap: anywhere; }
+.override-change-list code { color: var(--ink); }
+.review-modal :is(input, textarea, button):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (max-width: 560px) {
+  .physician-response-head { flex-direction: column; }
+  .override-field-grid { grid-template-columns: 1fr; }
+}
+
 .inspector {
   position: sticky;
   top: 84px;
@@ -478,6 +726,17 @@
 .inspector-explanation p {
   margin: 0;
 }
+.inspector-suggestion {
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--border2);
+  border-left: 3px solid var(--accent);
+  border-radius: 8px;
+  background: var(--surface-soft, #f8fafc);
+  font-size: 0.9375rem;
+  line-height: 1.6;
+  color: var(--ink);
+}
 .inspector-grounding {
   margin-top: 10px;
   font-size: 0.75rem;
@@ -486,6 +745,131 @@
 .inspector-grounding p {
   margin: 4px 0 0;
   line-height: 1.8;
+}
+.inspector-quality-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0;
+}
+.inspector-quality-item {
+  min-width: 0;
+  padding: 11px 12px;
+  border: 1px solid var(--border2);
+  border-radius: 8px;
+  background: var(--surface-soft, var(--inset));
+}
+.inspector-quality-label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 24px;
+  color: var(--muted);
+  font-size: .75rem;
+  font-weight: 650;
+}
+.inspector-quality-item dd {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 7px;
+  margin: 9px 0 0;
+}
+.inspector-quality-badge {
+  display: inline-flex;
+  align-items: center;
+  min-height: 22px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: .6875rem;
+  font-weight: 700;
+  line-height: 1.3;
+}
+.inspector-quality-badge.is-info {
+  color: var(--review-text);
+  background: color-mix(in srgb, var(--review-text) 10%, var(--surface));
+}
+.inspector-quality-badge.is-warning {
+  color: var(--unable-text);
+  background: color-mix(in srgb, var(--unable-text) 12%, var(--surface));
+}
+.inspector-quality-badge.is-muted {
+  color: var(--muted);
+  background: var(--inset);
+}
+.inspector-quality-value {
+  color: var(--ink);
+  font-size: .75rem;
+  line-height: 1.45;
+}
+.inspector-quality-meter {
+  display: block;
+  width: 100%;
+  height: 5px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--border);
+}
+.inspector-quality-meter > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--review-text);
+}
+.inspector-quality-item.is-warning .inspector-quality-meter > span {
+  background: var(--unable-text);
+}
+.inspector-quality-help {
+  position: relative;
+  flex: 0 0 auto;
+}
+.inspector-quality-help summary {
+  display: grid;
+  width: 18px;
+  height: 18px;
+  place-items: center;
+  border: 1px solid var(--border2);
+  border-radius: 50%;
+  color: var(--muted);
+  font-size: .6875rem;
+  font-weight: 700;
+  cursor: pointer;
+  list-style: none;
+}
+.inspector-quality-help summary::-webkit-details-marker {
+  display: none;
+}
+.inspector-quality-help summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.inspector-quality-help p {
+  position: absolute;
+  z-index: 4;
+  top: calc(100% + 7px);
+  left: -8px;
+  width: min(260px, 75vw);
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border2);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--glass-shadow);
+  font-size: .75rem;
+  font-weight: 400;
+  line-height: 1.5;
+}
+.inspector-quality-note {
+  margin: 9px 0 0;
+  color: var(--muted);
+  font-size: .6875rem;
+  line-height: 1.5;
+}
+@media (max-width: 560px) {
+  .inspector-quality-grid {
+    grid-template-columns: 1fr;
+  }
 }
 .inspector-ref {
   display: inline-block;
@@ -508,109 +892,6 @@
   color: var(--fail-text);
 }
 
-.inspector-actions {
-  padding-top: 14px;
-  border-top: 1.5px solid var(--ink);
-}
-.inspector-actions-heading {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-}
-.review-actions {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.review-action {
-  display: grid;
-  grid-template-columns: 52px minmax(0, 1fr);
-  gap: 12px;
-  align-items: center;
-  width: 100%;
-  min-height: 52px;
-  padding: 8px 0;
-  border: none;
-  border-top: 1px solid var(--border);
-  background: none;
-  color: var(--ink);
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-  transition: opacity 150ms ease, transform 120ms var(--ease-out);
-}
-.review-action:not(:disabled):active {
-  transform: scale(0.98);
-}
-.review-action:disabled {
-  cursor: default;
-}
-.review-action.is-dimmed {
-  opacity: 0.45;
-}
-.review-keycap {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 30px;
-  height: 30px;
-  padding: 0 6px;
-  border: 1px solid var(--border2);
-  border-bottom-width: 2px;
-  border-radius: 6px;
-  font-family: var(--font-mono);
-  font-size: 0.8125rem;
-  font-weight: 600;
-  color: var(--ink);
-  background: var(--surface);
-}
-.review-action.is-chosen .review-keycap {
-  background: var(--ink);
-  border-color: var(--ink);
-  color: var(--surface);
-  font-family: var(--font-sans);
-  font-size: 0.75rem;
-}
-.review-action-name {
-  display: block;
-  font-size: 0.9375rem;
-  font-weight: 700;
-}
-.review-action-name.is-fail {
-  color: var(--fail-text);
-}
-.review-action-description {
-  display: block;
-  font-size: 0.8125rem;
-  color: var(--muted);
-}
-@media (hover: hover) and (pointer: fine) {
-  .review-action:not(:disabled):hover .review-keycap {
-    border-color: var(--accent);
-  }
-}
-
-.dismiss-form {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 0 0 12px 64px;
-}
-.dismiss-form label {
-  flex: 1 1 220px;
-}
-.dismiss-form select {
-  width: 100%;
-  min-height: 40px;
-  padding: 0 10px;
-  border: 1px solid var(--border2);
-  border-radius: 7px;
-  background: var(--surface);
-  color: var(--ink);
-  font: inherit;
-  font-size: 0.875rem;
-}
-
 @media (max-width: 760px) {
   .review-page {
     padding: 18px 16px 40px;
@@ -621,9 +902,6 @@
   .sheet-provider {
     font-size: 32px;
   }
-  .dismiss-form {
-    padding-left: 0;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -631,8 +909,7 @@
   .button-secondary,
   .button-primary,
   .finding-row,
-  .findings-caret,
-  .review-action {
+  .findings-caret {
     transition: none;
   }
 }
@@ -662,11 +939,6 @@
 }
 .claim-decided strong.is-approved { color: var(--pass-text); }
 .claim-decided strong.is-rejected { color: var(--fail-text); }
-.claim-decided-actions {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-}
 
 /* Narrow screens: the inspector sits below the sheet; this jumps back up. */
 .inspector-back {
@@ -679,23 +951,10 @@
   .finding-row { scroll-margin-top: 120px; }
 }
 .inspector:focus { outline: none; }
-.inspector-shortcuts {
-  margin: 0 0 10px;
-  font-size: 0.8125rem;
-  color: var(--muted);
-}
-.inspector-shortcuts kbd {
-  padding: 0 5px;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  font-family: var(--font-mono);
-  font-size: 0.75rem;
-}
-
 /* ── Polish ─────────────────────────────────────────────────────────────
    Same case-file structure, softer surfaces: rounded cards with a quiet
    shadow, tinted status chips, the claim facts in an inset panel, and the
-   review actions as cards. Colours come from tokens.css, so dark mode follows. */
+   claim level review actions. Colours come from tokens.css, so dark mode follows. */
 
 .review-page {
   --r-card: 12px;
@@ -895,11 +1154,7 @@
   color: var(--fail-text);
 }
 
-/* Decision */
-.claim-decision {
-  margin-top: 26px;
-  padding-top: 22px;
-}
+/* Decided claims */
 .claim-decided {
   padding: 16px 18px;
   border: none;
@@ -924,37 +1179,6 @@
   border-radius: 8px;
   background: var(--accent-soft);
 }
-.inspector-actions {
-  padding-top: 18px;
-  border-top: 1px solid var(--border);
-}
-
-/* Review actions as cards */
-.review-actions {
-  display: grid;
-  gap: 8px;
-}
-.review-action {
-  padding: 10px 14px 10px 10px;
-  border: 1px solid var(--border);
-  border-radius: var(--r-inner);
-  background: var(--surface);
-  transition: opacity 150ms ease, transform 120ms var(--ease-out), border-color 150ms ease, background-color 150ms ease;
-}
-.review-action.is-chosen {
-  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
-  background: var(--accent-soft);
-}
-@media (hover: hover) and (pointer: fine) {
-  .review-action:not(:disabled):hover {
-    border-color: var(--border2);
-    background: var(--inset);
-  }
-}
-.dismiss-form {
-  padding: 10px 0 4px 62px;
-}
-
 @media (max-width: 760px) {
   .review-sheet-body {
     padding: 22px 18px;
@@ -967,7 +1191,6 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .review-action,
   .finding-row {
     transition: none;
   }

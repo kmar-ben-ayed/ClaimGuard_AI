@@ -1,37 +1,53 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import ClaimCard, { ClaimCardGrid } from '../components/ClaimCard';
 import ShieldLoader from '../components/ShieldLoader';
 import { ApiError } from '../api/client';
 import { getDataset, getIngestedClaims, type DatasetResponse } from '../api/claims';
 import { loadCardContext, toClaimCardData, type ClaimCardData, type ClaimStatus } from '../api/claimCards';
+import { getWorkflowOverview, undoWorkflowAction, type WorkflowState } from '../api/workflow';
+import { invalidateReviewQueue } from '../api/reviewQueue';
 import '../styles/claims-page.css';
 
 interface ClaimsProps {
   onNavigate: (page: string, claimId?: string) => void;
 }
 
-type Filter = 'all' | ClaimStatus;
+type Filter = 'all' | Exclude<ClaimStatus, 'Needs review'>;
 
-const FILTERS: Filter[] = ['all', 'Passed', 'Failed', 'Needs review', 'Unable to assess'];
+const FILTERS: Filter[] = ['all', 'Passed', 'Failed', 'Unable to assess'];
+const WORKFLOW_FILTERS: Array<{ state: WorkflowState; label: string }> = [
+  { state: 'PENDING_REVIEW', label: 'Needs review' },
+  { state: 'READY_TO_SUBMIT', label: 'Ready to submit' },
+  { state: 'REJECTED', label: 'Rejected' },
+  { state: 'WAITING_FOR_INFORMATION', label: 'Waiting for information' },
+  { state: 'INFORMATION_RECEIVED', label: 'Information received' },
+];
+const WORKFLOW_LABELS: Record<WorkflowState, string> = Object.fromEntries(WORKFLOW_FILTERS.map(({ state, label }) => [state, label])) as Record<WorkflowState, string>;
 
 interface LoadedClaims {
   cards: ClaimCardData[];
+  workflowStates: Record<string, WorkflowState>;
+  workflowCounts: Record<WorkflowState, number>;
   /** Where the claims come from: the ingested batch, or the sample dataset. */
   source: string;
 }
 
 async function loadClaims(signal: AbortSignal): Promise<LoadedClaims> {
-  const [dataset, context] = await Promise.all([
+  const [dataset, context, workflow] = await Promise.all([
     getIngestedClaims(undefined, signal).catch((cause: unknown) => {
       // Nothing ingested yet: show the development dataset instead.
       if (cause instanceof ApiError && cause.status === 404) return getDataset('development', 500, signal);
       throw cause;
     }),
     loadCardContext(signal),
+    getWorkflowOverview(signal),
   ]);
   const batch = (dataset as DatasetResponse & { batch_id?: string }).batch_id;
   return {
     cards: dataset.claims.map((claim) => toClaimCardData(claim, dataset.evaluations[claim.claim_id] ?? [], context)),
+    workflowStates: Object.fromEntries(workflow.claims.map((claim) => [claim.claim_id, claim.workflow_state])),
+    workflowCounts: workflow.counts,
     source: batch ? `batch ${batch.slice(0, 8)}` : `the ${dataset.name || dataset.dataset} dataset`,
   };
 }
@@ -43,9 +59,14 @@ function matches(card: ClaimCardData, needle: string): boolean {
 }
 
 export default function Claims({ onNavigate }: ClaimsProps) {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const [approvalNotice, setApprovalNotice] = useState<{ claimId: string; state: WorkflowState; error?: string } | null>(() => (location.state as { workflowNotice?: { claimId: string; state: WorkflowState } } | null)?.workflowNotice ?? null);
+  const [undoing, setUndoing] = useState(false);
   const [loaded, setLoaded] = useState<LoadedClaims | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>('all');
+  const [workflowFilter, setWorkflowFilter] = useState<WorkflowState | null>(null);
   const [search, setSearch] = useState('');
   const [provider, setProvider] = useState('');
 
@@ -66,16 +87,43 @@ export default function Claims({ onNavigate }: ClaimsProps) {
     [cards],
   );
   const counts = useMemo(() => {
-    const result: Record<Filter, number> = { all: cards.length, Passed: 0, Failed: 0, 'Needs review': 0, 'Unable to assess': 0 };
-    for (const card of cards) result[card.status] += 1;
+    const result: Record<Filter, number> = { all: cards.length, Passed: 0, Failed: 0, 'Unable to assess': 0 };
+    for (const card of cards) {
+      if (card.status !== 'Needs review') result[card.status] += 1;
+    }
     return result;
   }, [cards]);
+
+  const workflowCounts = loaded?.workflowCounts;
 
   const needle = search.trim().toLowerCase();
   const visible = cards.filter((card) =>
     (filter === 'all' || card.status === filter)
+    && (!workflowFilter || (loaded?.workflowStates[card.claimId] ?? 'PENDING_REVIEW') === workflowFilter)
     && (!provider || card.providerName === provider)
     && matches(card, needle));
+
+  const undoApproval = async () => {
+    if (!approvalNotice) return;
+    setUndoing(true);
+    try {
+      const result = await undoWorkflowAction(approvalNotice.claimId);
+      invalidateReviewQueue();
+      setApprovalNotice(null);
+      navigate(location.pathname, { replace: true, state: null });
+      setLoaded((current) => current ? {
+        ...current,
+        workflowStates: { ...current.workflowStates, [approvalNotice.claimId]: result.workflow_state },
+        workflowCounts: {
+          ...current.workflowCounts,
+          [approvalNotice.state]: Math.max(0, current.workflowCounts[approvalNotice.state] - 1),
+          [result.workflow_state]: current.workflowCounts[result.workflow_state] + 1,
+        },
+      } : current);
+    } catch (cause) {
+      setApprovalNotice({ ...approvalNotice, error: cause instanceof Error ? cause.message : 'Undo failed.' });
+    } finally { setUndoing(false); }
+  };
 
   return (
     <div className="claims-page">
@@ -93,9 +141,24 @@ export default function Claims({ onNavigate }: ClaimsProps) {
         </button>
       </header>
 
+      {approvalNotice && (
+        <div className="claim-approval-notice" role="status">
+          <span><strong>{approvalNotice.claimId}</strong> is now in <strong>{WORKFLOW_LABELS[approvalNotice.state]}</strong>.</span>
+          <button type="button" disabled={undoing} onClick={() => void undoApproval()}>{undoing ? 'Undoing…' : 'Undo'}</button>
+          {approvalNotice.error && <span role="alert">{approvalNotice.error}</span>}
+        </div>
+      )}
+
       {/* Filters and search stay in reach while the cards scroll under them. */}
       <div className="claims-page-controls">
-        <div className="claims-page-filters" role="group" aria-label="Filter by status">
+        <div className="claims-page-filters claims-page-workflow-filters" role="group" aria-label="Filter by workflow category">
+          {WORKFLOW_FILTERS.map(({ state, label }) => (
+            <button key={state} type="button" aria-pressed={workflowFilter === state} onClick={() => setWorkflowFilter(workflowFilter === state ? null : state)}>
+              {label}<span className="claims-page-count">{workflowCounts?.[state] ?? 0}</span>
+            </button>
+          ))}
+        </div>
+        <div className="claims-page-filters" role="group" aria-label="Filter by rule result">
           {FILTERS.map((key) => (
             <button
               key={key}

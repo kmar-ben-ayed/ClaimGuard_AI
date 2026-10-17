@@ -1,6 +1,7 @@
 import { ApiError } from './client';
 import { getDataset, getIngestedClaims, type DatasetResponse, type RuleResult } from './claims';
 import { listRules } from './rules';
+import { getWorkflowOverview } from './workflow';
 
 // ── Review queue order ─────────────────────────────────────────────────────
 // Which rules are active, and the order a reviewer works through waiting
@@ -20,17 +21,24 @@ export async function loadActiveRuleIds(signal?: AbortSignal): Promise<Set<strin
 let cached: { at: number; ids: string[] } | null = null;
 const CACHE_MS = 30_000;
 
+export function invalidateReviewQueue(): void {
+  cached = null;
+}
+
 /** Claim IDs that still need a decision, most urgent first. */
 export async function loadReviewQueue(signal?: AbortSignal): Promise<string[]> {
   if (cached && Date.now() - cached.at < CACHE_MS) return cached.ids;
-  const [dataset, active] = await Promise.all([
+  const [dataset, active, workflow] = await Promise.all([
     getIngestedClaims(undefined, signal).catch((cause: unknown): Promise<DatasetResponse> => {
       if (cause instanceof ApiError && cause.status === 404) return getDataset('development', 500, signal);
       throw cause;
     }),
     loadActiveRuleIds(signal),
+    getWorkflowOverview(signal),
   ]);
+  const workflowStates = new Map(workflow.claims.map((claim) => [claim.claim_id, claim.workflow_state]));
   const ranked = dataset.claims
+    .filter((claim) => (workflowStates.get(claim.claim_id) ?? 'PENDING_REVIEW') === 'PENDING_REVIEW')
     .map((claim) => {
       const results = onlyActive(dataset.evaluations[claim.claim_id] ?? [], active);
       const fail = results.filter((result) => result.status === 'FAIL').length;
@@ -38,7 +46,6 @@ export async function loadReviewQueue(signal?: AbortSignal): Promise<string[]> {
       const flagged = results.some((result) => result.requires_human_review);
       return { id: claim.claim_id, fail, unable, waiting: fail > 0 || unable > 0 || flagged };
     })
-    .filter((claim) => claim.waiting)
     .sort((a, b) => b.fail * 100 + b.unable - (a.fail * 100 + a.unable));
   cached = { at: Date.now(), ids: ranked.map((claim) => claim.id) };
   return cached.ids;

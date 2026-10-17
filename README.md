@@ -69,6 +69,8 @@ Without `OPENAI_API_KEY` the explanation layer uses the deterministic mock provi
 | `CLAIMGUARD_AUDIT_LOG` | Audit log path (default `outputs/audit_log.jsonl`) |
 | `CLAIMGUARD_CORS_ORIGINS` | Comma-separated allowed origins |
 | `CLAIMGUARD_ADMIN_TOKEN` | Admin token (16+ characters) required to change rules or reference data; unset = admin changes disabled |
+| `CLAIMGUARD_ENV` | Set to `production` to require reviewer tokens for every workflow action; defaults to local development mode |
+| `CLAIMGUARD_REVIEWER_TOKENS` | Optional JSON object mapping reviewer access tokens (16+ characters) to server recorded reviewer names; required in production |
 | `RULE_DRAFTER_MODEL`, `RULE_ORACLE_MODEL` | Models for rule drafting and the independent reading (default `OPENAI_MODEL`; use two different models) |
 | `RULE_REQUIRE_AUTHOR_CONFIRMATION` | `true` (default): a checked rule waits for the author to confirm its readback |
 | `RULE_DRAFTS_PER_HOUR` | Rate limit on rule drafts (default 20) |
@@ -138,7 +140,9 @@ docs/
 
 - Rules are deterministic only; AI explains but does not detect.
 - Confidence scores are heuristic, not calibrated.
-- No user authentication yet (reviewer id taken from `X-Actor` / request body) - planned for Phase 2 with RBAC. Rule and reference-data changes are protected by a single shared admin token.
+- In local development, reviewer actions are recorded as `Local Reviewer` without a token. In production, set `CLAIMGUARD_ENV=production` and configure `CLAIMGUARD_REVIEWER_TOKENS` (for example `{"long-random-token-value":"Reviewer One"}`); the server maps the token to the audit identity. This is a lightweight token map, not SSO or full RBAC. Protect the API and issue individual tokens through a proper identity service before production use. Rule and reference-data changes use a separate shared admin token.
+- Physician messaging, delivery, physician authentication, and reviewer notifications are not configured. A request is persisted with `delivery_status=recorded_not_sent` and moves the workflow to `WAITING_FOR_INFORMATION`; the UI clearly tells the reviewer it was not sent. A reviewer can record a response that actually arrived through an external channel. That record moves the claim to `INFORMATION_RECEIVED`, displays it in the review screen, and requires an explicit deterministic re-evaluation before the claim returns to `PENDING_REVIEW`. The sender reference is reviewer supplied and is not externally verified. Attachment upload is not supported.
+- Workflow categories are persisted independently from rule results: `PENDING_REVIEW` (Needs review), `READY_TO_SUBMIT`, `REJECTED`, `WAITING_FOR_INFORMATION`, and `INFORMATION_RECEIVED`. Legacy `REVALIDATION_REQUIRED` records are displayed as `PENDING_REVIEW`.
 - Audit chain is tamper-evident, not tamper-proof.
 
 ## Team

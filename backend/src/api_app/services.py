@@ -3,6 +3,9 @@ import json
 import os
 import sqlite3
 import threading
+import hmac
+from datetime import datetime, timezone
+from functools import wraps
 from contextlib import closing
 from copy import deepcopy
 from json import JSONDecoder, JSONDecodeError
@@ -286,6 +289,269 @@ class ClaimService:
             except AuditWriteError as error:
                 raise ApiProblem(503, "audit_unavailable", "Could not safely record the evaluation") from error
         return evaluations
+
+
+class ReviewWorkflowStore:
+    """Durable claim workflow state and request/response records."""
+    STATES = {"PENDING_REVIEW", "WAITING_FOR_INFORMATION", "INFORMATION_RECEIVED", "READY_TO_SUBMIT", "REJECTED"}
+    LEGACY_STATES = {"REVALIDATION_REQUIRED": "PENDING_REVIEW"}
+
+    def __init__(self, path: Path):
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.lock = threading.RLock()
+        with closing(sqlite3.connect(self.path)) as db:
+            db.execute("CREATE TABLE IF NOT EXISTS claim_workflow (claim_id TEXT PRIMARY KEY, state TEXT NOT NULL, record TEXT NOT NULL)")
+            db.commit()
+
+    def get(self, claim_id: str) -> dict[str, Any]:
+        with self.lock, closing(sqlite3.connect(self.path)) as db:
+            row = db.execute("SELECT state, record FROM claim_workflow WHERE claim_id=?", (claim_id,)).fetchone()
+        if not row:
+            return {"claim_id": claim_id, "workflow_state": "PENDING_REVIEW", "history": [], "requests": [], "responses": [], "evaluation_history": []}
+        record = json.loads(row[1])
+        state = self.LEGACY_STATES.get(row[0], row[0])
+        record.setdefault("history", [])
+        record.setdefault("requests", [])
+        record.setdefault("responses", [])
+        record.setdefault("evaluation_history", [])
+        return {**record, "claim_id": claim_id, "workflow_state": state}
+
+    def save(self, claim_id: str, state: str, record: dict[str, Any]) -> None:
+        with self.lock, closing(sqlite3.connect(self.path)) as db:
+            with db:
+                db.execute("INSERT INTO claim_workflow VALUES (?, ?, ?) ON CONFLICT(claim_id) DO UPDATE SET state=excluded.state, record=excluded.record", (claim_id, state, json.dumps(record, ensure_ascii=False)))
+
+
+def _serialize_workflow_update(method):
+    @wraps(method)
+    def serialized(self, *args, **kwargs):
+        with self.store.lock:
+            return method(self, *args, **kwargs)
+    return serialized
+
+
+class ReviewWorkflowService:
+    """Claim level state machine. Identity comes from a server configured bearer token."""
+    def __init__(self, path: Path, audit_logger: AuditLogger, reviewer_tokens: dict[str, str], get_claim, evaluate_claim=None):
+        self.store = ReviewWorkflowStore(path)
+        self.audit_logger = audit_logger
+        self.reviewer_tokens = reviewer_tokens
+        self.get_claim = get_claim
+        self.evaluate_claim = evaluate_claim
+
+    def actor(self, token: str | None) -> str:
+        if not self.reviewer_tokens:
+            if os.getenv("CLAIMGUARD_ENV", "development").strip().lower() not in {"production", "prod"}:
+                return "Local Reviewer"
+            raise ApiProblem(503, "review_disabled", "Review actions are disabled until CLAIMGUARD_REVIEWER_TOKENS is configured on the server.")
+        if not token:
+            raise ApiProblem(401, "reviewer_auth_required", "A configured reviewer token is required.")
+        for secret, actor in self.reviewer_tokens.items():
+            if hmac.compare_digest(token.encode(), secret.encode()):
+                return actor
+        raise ApiProblem(401, "invalid_reviewer_token", "The reviewer token is invalid.")
+
+    def state(self, claim_id: str) -> dict[str, Any]:
+        self.get_claim(claim_id)
+        return self.store.get(claim_id)
+
+    def _commit(self, claim_id: str, state: str, actor: str, event: str, payload: dict[str, Any], record: dict[str, Any]) -> dict[str, Any]:
+        before = record.get("workflow_state", "PENDING_REVIEW")
+        audit_payload = dict(payload)
+        if audit_payload.get("reason"):
+            audit_payload["reason_hash"] = hashlib.sha256(str(audit_payload.pop("reason")).encode("utf-8")).hexdigest()
+        if audit_payload.get("justification"):
+            audit_payload["justification_hash"] = hashlib.sha256(str(audit_payload.pop("justification")).encode("utf-8")).hexdigest()
+        if audit_payload.get("notes"):
+            audit_payload["notes_hash"] = hashlib.sha256(str(audit_payload.pop("notes")).encode("utf-8")).hexdigest()
+        timestamp_entry = self.audit_logger.log(event, claim_id, actor, {**audit_payload, "previous_state": before, "new_state": state})
+        record["workflow_state"] = state
+        record.setdefault("history", []).append({"event_type": event, "actor": actor, "timestamp": timestamp_entry.timestamp, "previous_state": before, "new_state": state, **payload})
+        self.store.save(claim_id, state, record)
+        return {**record, "claim_id": claim_id, "workflow_state": state, "audit_index": timestamp_entry.index, "entry_hash": timestamp_entry.entry_hash}
+
+    @_serialize_workflow_update
+    def decide(self, claim_id: str, decision: str, actor: str, reason: str, notes: str = "") -> dict[str, Any]:
+        self.get_claim(claim_id)
+        record = self.store.get(claim_id)
+        before = record["workflow_state"]
+        if before in {"READY_TO_SUBMIT", "REJECTED"}:
+            raise ApiProblem(409, "invalid_transition", f"A claim in {before} cannot receive another decision. Reopen it through an authorized workflow first.")
+        if decision == "approve":
+            if before != "PENDING_REVIEW":
+                raise ApiProblem(409, "invalid_transition", "Only claims pending review or revalidation can be approved.")
+            _, claim_pack = "", self.get_claim(claim_id)
+            results = record.get("latest_evaluation", claim_pack.get("evaluation", []))
+            blockers = [r.get("rule_id", "finding") for r in results if r.get("severity") == "high" and r.get("status") == "FAIL"]
+            if blockers:
+                raise ApiProblem(409, "blocking_findings", "Approval is blocked by mandatory high severity findings: " + ", ".join(blockers))
+            state, event = "READY_TO_SUBMIT", "reviewer_approval"
+        elif decision == "reject":
+            if before not in {"PENDING_REVIEW", "WAITING_FOR_INFORMATION", "INFORMATION_RECEIVED"}:
+                raise ApiProblem(409, "invalid_transition", "This claim cannot be rejected from its current state.")
+            state, event = "REJECTED", "claim_rejection"
+        else:
+            raise ApiProblem(422, "invalid_decision", "Decision must be approve or reject.")
+        if decision == "reject":
+            record["rejection"] = {
+                "reason": reason,
+                "notes": notes,
+                "reviewer": actor,
+                "created_at": datetime.now(timezone.utc).isoformat(),
+            }
+        else:
+            record.pop("rejection", None)
+        return self._commit(claim_id, state, actor, event, {"decision": decision, "reason": reason, "notes": notes}, record)
+
+    @_serialize_workflow_update
+    def undo_last_action(self, claim_id: str, actor: str) -> dict[str, Any]:
+        claim_pack = self.get_claim(claim_id)
+        record = self.store.get(claim_id)
+        history = record.get("history", [])
+        if not history:
+            raise ApiProblem(409, "nothing_to_undo", "There is no workflow action to undo.")
+        action = history[-1]
+        event = action.get("event_type")
+        undoable = {"reviewer_approval", "claim_rejection", "information_request_created", "claim_override"}
+        if event not in undoable:
+            raise ApiProblem(409, "nothing_to_undo", "The latest workflow action cannot be undone.")
+        event_state = {
+            "reviewer_approval": "READY_TO_SUBMIT",
+            "claim_rejection": "REJECTED",
+            "information_request_created": "WAITING_FOR_INFORMATION",
+            "claim_override": "PENDING_REVIEW",
+        }[event]
+        if action.get("new_state", event_state) != record["workflow_state"]:
+            raise ApiProblem(409, "stale_undo", "The workflow changed after this decision, so it can no longer be undone.")
+
+        prior_event = history[-2].get("event_type") if len(history) > 1 else None
+        prior_states = {
+            "reviewer_approval": "READY_TO_SUBMIT",
+            "claim_rejection": "REJECTED",
+            "information_request_created": "WAITING_FOR_INFORMATION",
+            "physician_response_recorded": "INFORMATION_RECEIVED",
+            "claim_override": "PENDING_REVIEW",
+            "claim_revalidated": "PENDING_REVIEW",
+        }
+        inferred_previous = prior_states.get(prior_event, "PENDING_REVIEW")
+        previous_state = action.get("previous_state", inferred_previous)
+        if event == "reviewer_approval":
+            record.pop("rejection", None)
+        elif event == "claim_rejection":
+            record.pop("rejection", None)
+        elif event == "information_request_created":
+            request_id = action.get("request_id")
+            record["requests"] = [item for item in record.get("requests", []) if item.get("request_id") != request_id]
+            if record.get("latest_request", {}).get("request_id") == request_id:
+                if record["requests"]:
+                    record["latest_request"] = record["requests"][-1]
+                else:
+                    record.pop("latest_request", None)
+        elif event == "claim_override":
+            overrides = record.get("overrides", [])
+            override = overrides[-1] if overrides else {}
+            if override.get("had_modified_claim"):
+                record["modified_claim"] = override.get("previous_modified_claim")
+            else:
+                record.pop("modified_claim", None)
+            if override.get("had_latest_evaluation"):
+                record["latest_evaluation"] = override.get("previous_latest_evaluation")
+            else:
+                record.pop("latest_evaluation", None)
+            record["evaluation_history"] = record.get("evaluation_history", [])[:override.get("previous_evaluation_history_count", 0)]
+            override["undone"] = True
+        outcome = self._commit(claim_id, previous_state, actor, "workflow_action_undone", {"undone_event": event, "undone_timestamp": action.get("timestamp")}, record)
+        if event == "claim_override":
+            outcome["modified_claim"] = record.get("modified_claim", claim_pack.get("claim"))
+            outcome["latest_evaluation"] = record.get("latest_evaluation", claim_pack.get("evaluation", []))
+        return outcome
+
+    def undo_approval(self, claim_id: str, actor: str) -> dict[str, Any]:
+        """Compatibility alias for clients using the earlier approval undo route."""
+        return self.undo_last_action(claim_id, actor)
+
+    @_serialize_workflow_update
+    def request_information(self, claim_id: str, actor: str, request: dict[str, Any]) -> dict[str, Any]:
+        self.get_claim(claim_id)
+        record = self.store.get(claim_id)
+        if record["workflow_state"] not in {"PENDING_REVIEW", "INFORMATION_RECEIVED"}:
+            raise ApiProblem(409, "invalid_transition", "Information can only be requested while a claim is under review.")
+        item = {**request, "created_at": datetime.now(timezone.utc).isoformat(), "sender": actor, "delivery_status": "recorded_not_sent"}
+        record.setdefault("requests", []).append(item)
+        record["latest_request"] = item
+        # The request is durably recorded for the reviewer; no delivery integration is configured.
+        return self._commit(claim_id, "WAITING_FOR_INFORMATION", actor, "information_request_created", {"request_id": item["request_id"], "recipient_reference_hash": hashlib.sha256(item["recipient_reference"].encode()).hexdigest(), "message_hash": hashlib.sha256(item["message"].encode()).hexdigest(), "delivery_status": item["delivery_status"]}, record)
+
+    @_serialize_workflow_update
+    def receive_response(self, claim_id: str, actor: str, response: dict[str, Any]) -> dict[str, Any]:
+        self.get_claim(claim_id)
+        record = self.store.get(claim_id)
+        if record["workflow_state"] != "WAITING_FOR_INFORMATION" or not record.get("latest_request"):
+            raise ApiProblem(409, "request_not_found", "A response must reference an existing information request.")
+        response["created_at"] = datetime.now(timezone.utc).isoformat()
+        response["intake_actor"] = actor
+        response["sender"] = response.pop("sender_reference", "") or None
+        response["intake_channel"] = "reviewer_recorded"
+        response["request_id"] = record["latest_request"]["request_id"]
+        record.setdefault("responses", []).append(response)
+        return self._commit(claim_id, "INFORMATION_RECEIVED", actor, "physician_response_recorded", {"request_id": response["request_id"], "sender_reference_hash": hashlib.sha256((response["sender"] or "").encode()).hexdigest(), "response_hash": hashlib.sha256(response["response"].encode()).hexdigest()}, record)
+
+    @_serialize_workflow_update
+    def override(self, claim_id: str, actor: str, modified_claim: dict[str, Any], justification: str) -> dict[str, Any]:
+        source = self.get_claim(claim_id)["claim"]
+        if modified_claim.get("claim_id") != claim_id:
+            raise ApiProblem(422, "claim_id_immutable", "An override cannot change the claim ID.")
+        record = self.store.get(claim_id)
+        before_claim = record.get("modified_claim", source)
+        changes = {
+            key: {"before": before_claim.get(key), "after": value}
+            for key, value in modified_claim.items()
+            if before_claim.get(key) != value
+        }
+        if not changes:
+            raise ApiProblem(422, "no_changes", "The claim has no modified values to record.")
+        if self.evaluate_claim is None:
+            raise ApiProblem(503, "revalidation_unavailable", "Rule revalidation is not configured.")
+        results = self.evaluate_claim(modified_claim)
+        record["overrides"] = [*record.get("overrides", []), {
+            "before_after": changes,
+            "justification": justification,
+            "actor": actor,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+            "had_modified_claim": "modified_claim" in record,
+            "previous_modified_claim": deepcopy(record.get("modified_claim")),
+            "had_latest_evaluation": "latest_evaluation" in record,
+            "previous_latest_evaluation": deepcopy(record.get("latest_evaluation")),
+            "previous_evaluation_history_count": len(record.get("evaluation_history", [])),
+        }]
+        record["modified_claim"] = modified_claim
+        record["latest_evaluation"] = results
+        record.pop("rejection", None)
+        record.setdefault("evaluation_history", []).append({"created_at": datetime.now(timezone.utc).isoformat(), "actor": actor, "source": "override", "results": results})
+        outcome = self._commit(claim_id, "PENDING_REVIEW", actor, "claim_override", {"changed_fields": sorted(changes), "justification": justification, "before_after_hash": hashlib.sha256(json.dumps(changes, sort_keys=True, default=str).encode()).hexdigest(), "finding_count": len(results)}, record)
+        outcome["modified_claim"] = modified_claim
+        outcome["evaluation"] = results
+        return outcome
+
+    @_serialize_workflow_update
+    def revalidate(self, claim_id: str, actor: str, claim: dict[str, Any]) -> dict[str, Any]:
+        source = self.get_claim(claim_id)["claim"]
+        record = self.store.get(claim_id)
+        before = record["workflow_state"]
+        if before not in {"PENDING_REVIEW", "INFORMATION_RECEIVED"}:
+            raise ApiProblem(409, "invalid_transition", "Only pending or revalidation claims can be rerun.")
+        expected = record.get("modified_claim", source)
+        if claim != expected or claim.get("claim_id") != claim_id:
+            raise ApiProblem(409, "override_required", "Save claim edits with a justification before running the rule engine.")
+        results = self.evaluate_claim(claim)
+        record["latest_evaluation"] = results
+        record.setdefault("evaluation_history", []).append({"created_at": datetime.now(timezone.utc).isoformat(), "actor": actor, "source": "reviewer_revalidation", "results": results})
+        state = "PENDING_REVIEW"
+        outcome = self._commit(claim_id, state, actor, "claim_revalidated", {"finding_count": len(results), "results_hash": hashlib.sha256(json.dumps(results, sort_keys=True, default=str).encode()).hexdigest()}, record)
+        outcome["evaluation"] = results
+        outcome["modified_claim"] = expected
+        return outcome
 
 
 class DatasetService:
@@ -598,6 +864,12 @@ class AuditService:
             "ai_decision": ("rule_id", "provider", "fallback_used", "finding_hash", "explanation", "assessment"),
             "human_decision": ("rule_id", "action", "original_status", "decision_timestamp"),
             "claim_decision": ("decision", "decision_timestamp"),
+            "reviewer_approval": ("decision", "reason_hash", "notes_hash", "previous_state", "new_state"),
+            "claim_rejection": ("decision", "reason_hash", "notes_hash", "previous_state", "new_state"),
+            "information_request_created": ("request_id", "recipient_reference_hash", "message_hash", "delivery_status", "previous_state", "new_state"),
+            "physician_response_recorded": ("request_id", "sender_reference_hash", "response_hash", "previous_state", "new_state"),
+            "claim_override": ("changed_fields", "justification_hash", "before_after_hash", "finding_count", "previous_state", "new_state"),
+            "claim_revalidated": ("finding_count", "results_hash", "previous_state", "new_state"),
             # Rule authoring (claim_id is "rule:<RULE_ID>" for these events)
             "rule_draft_submitted": ("draft_id", "kind", "logic_sha256"),
             "rule_draft_question": ("draft_id", "question_id", "question_kind"),

@@ -15,6 +15,8 @@ from src.api_app.main import create_app
 from src.rule_engine.engine_core import active_rules, config, load_jsonl
 
 ADMIN_TOKEN = "test-admin-token-0123456789"
+REVIEW_TOKEN = "test-review-token-0123456789"
+REVIEW_TOKEN_2 = "test-review-token-9876543210"
 
 
 def isolated_backend(temp_dir: str) -> Path:
@@ -36,7 +38,7 @@ class ApiRouteTests(unittest.TestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
         self.audit_path = Path(self.temp_dir.name) / "audit.jsonl"
-        self.client = TestClient(create_app(audit_log_path=self.audit_path))
+        self.client = TestClient(create_app(audit_log_path=self.audit_path, reviewer_tokens={REVIEW_TOKEN: "Reviewer One", REVIEW_TOKEN_2: "Reviewer Two"}))
         self.client.__enter__()
 
     def tearDown(self):
@@ -64,7 +66,7 @@ class ApiRouteTests(unittest.TestCase):
         root = isolated_backend(self.temp_dir.name)
         policies = json.loads((root / "rules" / "policies.json").read_text(encoding="utf-8"))
 
-        with TestClient(create_app(backend_root=root, audit_log_path=root / "audit.jsonl")) as client:
+        with TestClient(create_app(backend_root=root, audit_log_path=root / "audit.jsonl", admin_token="")) as client:
             # No token configured on the server: admin changes are disabled.
             self.assertEqual(client.post("/api/v1/config/policies.json", json=policies).status_code, 503)
 
@@ -271,7 +273,7 @@ class ApiRouteTests(unittest.TestCase):
             "created_at": "2026-09-29T12:00:00Z",
             "original_status": "FAIL",
         }
-        response = self.client.post("/api/v1/reviews", json=review)
+        response = self.client.post("/api/v1/reviews", json=review, headers={"X-Reviewer-Token": REVIEW_TOKEN})
         self.assertEqual(response.status_code, 201)
         events = self.client.get("/api/v1/audit/events").json()
         self.assertNotIn("source record checked", json.dumps(events))
@@ -288,18 +290,18 @@ class ApiRouteTests(unittest.TestCase):
             "reason": "all findings resolved",
             "created_at": "2026-09-29T12:00:00Z",
         }
-        response = self.client.post("/api/v1/claims/CG-TEST/decision", json=decision)
+        response = self.client.post("/api/v1/claims/CG-TEST/decision", json=decision, headers={"X-Reviewer-Token": REVIEW_TOKEN})
         self.assertEqual(response.status_code, 201)
         reopened = self.client.post(
             "/api/v1/claims/CG-TEST/decision",
             json={**decision, "decision": "reopen", "reason": "approved by mistake"},
-            headers={"X-Actor": "reviewer-2"},
+            headers={"X-Actor": "reviewer-2", "X-Reviewer-Token": REVIEW_TOKEN_2},
         )
         self.assertEqual(reopened.status_code, 201)
 
         events = self.client.get("/api/v1/audit/events").json()["events"]
         self.assertEqual([e["payload"]["decision"] for e in events], ["reopen", "approve"])
-        self.assertEqual(events[0]["actor"], "reviewer-2")
+        self.assertEqual(events[0]["actor"], "Reviewer Two")
         self.assertEqual(events[0]["claim_id"], "CG-TEST")
         self.assertTrue(events[0]["payload"]["reason_recorded"])
         self.assertNotIn("approved by mistake", json.dumps(events))
@@ -314,9 +316,12 @@ class ApiRouteTests(unittest.TestCase):
         }
         bad = self.client.post("/api/v1/claims/CG-TEST/decision", json={**decision, "decision": "pay"})
         self.assertEqual(bad.status_code, 422)
-        blank = self.client.post("/api/v1/claims/CG-TEST/decision", json=decision, headers={"X-Actor": "  "})
-        self.assertEqual(blank.status_code, 422)
-        self.assertEqual(self.client.get("/api/v1/audit/events").json()["total_count"], 0)
+        denied = self.client.post("/api/v1/claims/CG-TEST/decision", json=decision)
+        self.assertEqual(denied.status_code, 401)
+        authorized = self.client.post("/api/v1/claims/CG-TEST/decision", json=decision, headers={"X-Actor": "  ", "X-Reviewer-Token": REVIEW_TOKEN})
+        self.assertEqual(authorized.status_code, 201)
+        event = self.client.get("/api/v1/audit/events").json()["events"][0]
+        self.assertEqual(event["actor"], "Reviewer One")
 
     def test_quality_scores_the_engine_against_ground_truth(self):
         response = self.client.get("/api/v1/quality/development")

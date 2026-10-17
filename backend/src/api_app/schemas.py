@@ -90,6 +90,74 @@ class ClaimDecisionRequest(StrictModel):
         return value
 
 
+class WorkflowDecisionRequest(StrictModel):
+    decision: Literal["approve", "reject"]
+    reason: str = Field(min_length=1, max_length=2000)
+    notes: str = Field(default="", max_length=2000)
+
+    @field_validator("reason")
+    @classmethod
+    def nonblank_reason(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("must not be blank")
+        return value
+
+    @field_validator("notes")
+    @classmethod
+    def trim_notes(cls, value: str) -> str:
+        return value.strip()
+
+
+class InformationRequestCreate(StrictModel):
+    physician_name: str = Field(min_length=1, max_length=200)
+    recipient_reference: str = Field(min_length=1, max_length=254)
+    message: str = Field(min_length=1, max_length=4000)
+    reason: str = Field(min_length=1, max_length=2000)
+    findings: list[str] = Field(default_factory=list, max_length=50)
+    due_date: str | None = Field(default=None, max_length=32)
+
+    @field_validator("physician_name", "recipient_reference", "message", "reason")
+    @classmethod
+    def nonblank_request_values(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("must not be blank")
+        return value
+
+
+class PhysicianResponseCreate(StrictModel):
+    response: str = Field(min_length=1, max_length=4000)
+    sender_reference: str | None = Field(default=None, max_length=254)
+
+    @field_validator("response")
+    @classmethod
+    def nonblank_response_values(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("must not be blank")
+        return value
+
+    @field_validator("sender_reference")
+    @classmethod
+    def trim_sender_reference(cls, value: str | None) -> str | None:
+        value = value.strip() if value is not None else None
+        return value or None
+
+
+class ClaimOverrideRequest(StrictModel):
+    claim: dict[str, Any]
+    justification: str = Field(min_length=1, max_length=2000)
+
+    @field_validator("justification")
+    @classmethod
+    def nonblank_justification(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("must not be blank")
+        return value
+
+
 class ExampleClaim(StrictModel):
     """A claim (in the claim format) and the outcome the author expects the rule to give it."""
 

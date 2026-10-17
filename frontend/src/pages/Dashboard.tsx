@@ -8,6 +8,7 @@ import { displayName, loadCardContext, personName, timeAgo, toClaimCardData, typ
 import { listRules } from '../api/rules';
 import { onlyActive } from '../api/reviewQueue';
 import { chronological, getIngestionRuns, type IngestionRun } from '../api/runs';
+import { getWorkflowOverview, type WorkflowState } from '../api/workflow';
 import '../styles/dashboard.css';
 
 // ── Overview ───────────────────────────────────────────────────────────────
@@ -26,6 +27,8 @@ interface Overview {
   ruleTitles: Map<string, string>;
   runs: IngestionRun[];
   activity: BackendAuditEvent[];
+  workflowCounts: Record<WorkflowState, number>;
+  workflowById: Map<string, WorkflowState>;
 }
 
 const REFRESH_MS = 30_000;
@@ -35,7 +38,7 @@ const HEAT_RUNS = 7;
 const HEAT_RULES = 4;
 
 async function loadOverview(signal: AbortSignal): Promise<Overview> {
-  const [dataset, context, rules, runs, audit] = await Promise.all([
+  const [dataset, context, rules, runs, audit, workflow] = await Promise.all([
     getIngestedClaims(undefined, signal).catch((cause: unknown): Promise<DatasetResponse> => {
       if (cause instanceof ApiError && cause.status === 404) return getDataset('development', 500, signal);
       throw cause;
@@ -44,6 +47,7 @@ async function loadOverview(signal: AbortSignal): Promise<Overview> {
     listRules(signal).catch(() => []),
     getIngestionRuns(signal).then((response) => response.runs).catch(() => []),
     getAuditEvents(200, signal).then((response) => response.events).catch(() => []),
+    getWorkflowOverview(signal),
   ]);
   // Stored evaluations can still hold results from rules that were since removed
   // or deactivated; only active rules count. Without a catalogue, keep everything.
@@ -58,6 +62,8 @@ async function loadOverview(signal: AbortSignal): Promise<Overview> {
       .filter((event) => event.event_type !== 'rule_execution')
       .sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp))
       .slice(0, 4),
+    workflowCounts: workflow.counts,
+    workflowById: new Map(workflow.claims.map((item) => [item.claim_id, item.workflow_state])),
   };
 }
 
@@ -160,7 +166,7 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
       if (result.status === 'FAIL') failsByRule.set(result.rule_id, (failsByRule.get(result.rule_id) ?? 0) + 1);
     }
     const waiting = cards
-      .filter((card) => card.status !== 'Passed')
+      .filter((card) => overview.workflowById.get(card.claimId) === 'PENDING_REVIEW')
       .map((card) => toOrbitClaim(card, ruleTitles))
       .sort((a, b) => b.fail * 100 + b.unable - (a.fail * 100 + a.unable));
     const hotspots = [...failsByRule.entries()].sort((a, b) => b[1] - a[1]).slice(0, HEAT_RULES).map(([id]) => id);
@@ -267,6 +273,18 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
               </div>
             </div>
           ))}
+      </dl>
+
+      <dl className="ov-workflow-strip" aria-label="Claim workflow counts">
+        {([
+          ['PENDING_REVIEW', 'Needs review'],
+          ['READY_TO_SUBMIT', 'Ready to submit'],
+          ['REJECTED', 'Rejected'],
+          ['WAITING_FOR_INFORMATION', 'Waiting for information'],
+          ['INFORMATION_RECEIVED', 'Information received'],
+        ] as Array<[WorkflowState, string]>).map(([state, label]) => (
+          <div key={state}><dt>{label}</dt><dd>{overview ? overview.workflowCounts[state].toLocaleString('en') : '…'}</dd></div>
+        ))}
       </dl>
 
       <section className="ov-stage">

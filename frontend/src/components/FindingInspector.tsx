@@ -1,11 +1,9 @@
-import { forwardRef, useEffect, useRef, useState } from 'react';
-import { getExplanation, type BackendClaim, type ExplanationResponse, type ReviewAction } from '../api/claims';
+import { forwardRef, useEffect, useState } from 'react';
+import { getExplanation, type BackendClaim, type ExplanationResponse } from '../api/claims';
 import type { CardRuleResult } from '../api/claimCards';
 
-// ── Finding inspector ──────────────────────────────────────────────────────
-// The right-hand column of the claim review: the selected rule's evidence,
-// the AI explanation of it, and the reviewer's action on it.
-
+// The right-hand column of the claim review: the selected rule's evidence
+// and AI explanation.
 export interface Finding {
   ruleId: string;
   title: string;
@@ -17,28 +15,6 @@ export interface Finding {
   correctiveAction: string;
 }
 
-export type ActionKey = 'confirm' | 'dismiss' | 'request' | 'corrected';
-
-export interface ReviewChoice {
-  action: ActionKey;
-  /** Saving to the audit trail, or saved. */
-  state: 'saving' | 'saved';
-}
-
-export const ACTIONS: Array<{ key: ActionKey; label: string; description: string; api: ReviewAction; recorded: string }> = [
-  { key: 'confirm', label: 'Confirm issue', description: 'The finding stands and the claim stays failed.', api: 'confirm_issue', recorded: 'Confirmed' },
-  { key: 'dismiss', label: 'Dismiss', description: 'The rule does not apply here. A reason is required.', api: 'dismiss_with_reason', recorded: 'Dismissed' },
-  { key: 'request', label: 'Request information', description: 'Ask the provider for what is missing.', api: 'request_information', recorded: 'Information requested' },
-  { key: 'corrected', label: 'Mark corrected', description: 'The provider fixed it. Queue a re-check.', api: 'mark_corrected_for_recheck', recorded: 'Corrected' },
-];
-
-const DISMISS_REASONS = [
-  'Evidence found outside claim payload',
-  'Policy exception applies',
-  'Rule not applicable to this plan',
-  'Data entry error, corrected upstream',
-];
-
 export const RESULT_LABEL: Record<CardRuleResult, string> = {
   FAIL: 'Fail',
   REVIEW: 'Needs review',
@@ -47,8 +23,51 @@ export const RESULT_LABEL: Record<CardRuleResult, string> = {
   NA: 'Not applicable',
 };
 
-// Explanations already drafted this session, per claim and rule, so reselecting
-// a finding doesn't ask the language model again.
+function QualityIndicator({
+  label,
+  help,
+  value,
+  badge,
+  tone,
+  score,
+}: {
+  label: string;
+  help: string;
+  value: string;
+  badge: string;
+  tone: 'info' | 'warning' | 'muted';
+  score?: number | null;
+}) {
+  const percent = score == null ? null : Math.max(0, Math.min(100, Math.round(score * 100)));
+  return (
+    <div className={`inspector-quality-item is-${tone}`}>
+      <div className="inspector-quality-label">
+        <dt>{label}</dt>
+        <details className="inspector-quality-help">
+          <summary aria-label={`About ${label}`}>i</summary>
+          <p>{help}</p>
+        </details>
+      </div>
+      <dd>
+        <span className={`inspector-quality-badge is-${tone}`}>{badge}</span>
+        <span className="inspector-quality-value">{value}</span>
+        {percent !== null && (
+          <span
+            className="inspector-quality-meter"
+            role="progressbar"
+            aria-label={label}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={percent}
+          >
+            <span style={{ width: `${percent}%` }} />
+          </span>
+        )}
+      </dd>
+    </div>
+  );
+}
+
 const explanationCache = new Map<string, ExplanationResponse>();
 
 function formatValue(value: unknown): string {
@@ -63,31 +82,33 @@ function formatValue(value: unknown): string {
 interface InspectorProps {
   claim: BackendClaim;
   finding: Finding;
-  choice: ReviewChoice | undefined;
-  /** Previously recorded decision for this rule, from the audit trail. */
-  recorded: string | undefined;
-  error: string | null;
-  onChoose: (action: ActionKey, reason: string) => void;
-  onUndo: () => void;
-  /** Narrow screens: return to the findings list. */
   onBack: () => void;
 }
 
 const FindingInspector = forwardRef<HTMLElement, InspectorProps>(function FindingInspector(
-  { claim, finding, choice, recorded, error, onChoose, onUndo, onBack },
+  { claim, finding, onBack },
   ref,
 ) {
   const [explanation, setExplanation] = useState<ExplanationResponse | null>(null);
   const [explanationError, setExplanationError] = useState(false);
-  const [dismissing, setDismissing] = useState(false);
-  const [dismissReason, setDismissReason] = useState(DISMISS_REASONS[0]);
-  const actionable = finding.result !== 'PASS' && finding.result !== 'NA';
+  const assessment = explanation?.assessment;
+  const completeness = assessment?.evidence_completeness ?? null;
+  const grounding = assessment?.explanation_grounding ?? null;
+  const completenessWarning = assessment?.escalation_reasons.includes('low_evidence_completeness') ?? false;
+  const groundingWarning = assessment?.escalation_reasons.includes('weak_grounding') ?? false;
+  const assessmentUnavailable = !assessment && explanationError;
+  const unavailableBadge = assessmentUnavailable ? 'Unavailable' : 'Not assessed';
+  const percentText = (value: number | null, unit: 'values' | 'paths') => {
+    if (value === null) return assessmentUnavailable ? 'Assessment unavailable' : 'Not measured for this finding';
+    return unit === 'values'
+      ? `${Math.round(value * 100)}% of inspected values present`
+      : `${Math.round(value * 100)}% of applicable paths cited`;
+  };
 
   useEffect(() => {
     const controller = new AbortController();
-    const key = `${claim.claim_id}:${finding.ruleId}`;
+    const key = `${claim.claim_id}:${finding.ruleId}:${JSON.stringify(claim)}`;
     setExplanationError(false);
-    setDismissing(false);
     const cachedExplanation = explanationCache.get(key);
     setExplanation(cachedExplanation ?? null);
     if (cachedExplanation) return;
@@ -102,32 +123,6 @@ const FindingInspector = forwardRef<HTMLElement, InspectorProps>(function Findin
       });
     return () => controller.abort();
   }, [claim, finding.ruleId]);
-
-  const choose = (action: ActionKey) => {
-    if (choice || !actionable) return;
-    if (action === 'dismiss') {
-      setDismissing(true);
-      return;
-    }
-    onChoose(action, ACTIONS.find((item) => item.key === action)!.description);
-  };
-
-  // Keys 1 to 4 trigger the actions anywhere on the page, except while typing.
-  const chooseRef = useRef(choose);
-  chooseRef.current = choose;
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
-      const target = event.target as HTMLElement | null;
-      if (target && (target.isContentEditable || ['INPUT', 'SELECT', 'TEXTAREA'].includes(target.tagName))) return;
-      const index = Number(event.key) - 1;
-      if (!Number.isInteger(index) || index < 0 || index >= ACTIONS.length) return;
-      event.preventDefault();
-      chooseRef.current(ACTIONS[index].key);
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
 
   return (
     <aside ref={ref} tabIndex={-1} className="inspector" aria-label={`Inspecting finding ${finding.ruleId}`}>
@@ -175,75 +170,45 @@ const FindingInspector = forwardRef<HTMLElement, InspectorProps>(function Findin
         )}
       </section>
 
-      <section className="inspector-section inspector-actions">
-        <div className="inspector-actions-heading">
-          <h3>Review action</h3>
-          {choice?.state === 'saved' && (
-            <button type="button" className="text-link" onClick={onUndo}>Undo</button>
-          )}
-        </div>
+      <section className="inspector-section inspector-quality" aria-labelledby="inspector-quality-heading">
+        <h3 id="inspector-quality-heading">Evidence &amp; Explanation Quality</h3>
+        <dl className="inspector-quality-grid">
+          <QualityIndicator
+            label="Evidence completeness"
+            help="For findings with insufficient evidence, this is the share of inspected evidence values that are present. It does not measure claim validity."
+            value={percentText(completeness, 'values')}
+            badge={!assessment ? unavailableBadge : completeness === null ? 'Not assessed' : completenessWarning ? 'Review missing values' : 'No threshold warning'}
+            tone={!assessment ? 'muted' : completenessWarning ? 'warning' : 'info'}
+            score={completeness}
+          />
+          <QualityIndicator
+            label="Explanation grounding"
+            help="This compares evidence paths cited by the explanation with the paths available to support the finding. A strong match does not prove the claim is valid."
+            value={percentText(grounding, 'paths')}
+            badge={!assessment ? unavailableBadge : grounding === null ? 'Not assessed' : assessment.explanation_source === 'fallback' ? 'Fallback text' : groundingWarning ? 'Check citations' : 'No threshold warning'}
+            tone={!assessment ? 'muted' : groundingWarning ? 'warning' : 'info'}
+            score={grounding}
+          />
+          <QualityIndicator
+            label="Explanation consistency"
+            help="A text check looks for wording that appears to conflict with the deterministic rule result. It can miss subtle contradictions and does not change the result."
+            value={!assessment ? (assessmentUnavailable ? 'Assessment unavailable' : 'Waiting for assessment') : assessment.explanation_contradicts_status ? 'Potential mismatch with rule result' : 'No mismatch detected'}
+            badge={!assessment ? unavailableBadge : assessment.explanation_contradicts_status ? 'Review wording' : 'No mismatch detected'}
+            tone={!assessment ? 'muted' : assessment.explanation_contradicts_status ? 'warning' : 'info'}
+          />
+        </dl>
+        <p className="inspector-quality-note">These indicators describe evidence and explanation quality only. They do not establish that a claim is valid or payable.</p>
+      </section>
 
-        {!actionable ? (
-          <p className="inspector-muted">No reviewer action needed for this result.</p>
-        ) : (
-          <>
-            {recorded && !choice && <p className="inspector-muted">Last recorded decision: {recorded}.</p>}
-            {!choice && (
-              <p className="inspector-shortcuts">
-                Shortcut: press <kbd>1</kbd>–<kbd>4</kbd>
-              </p>
-            )}
-            <ol className="review-actions">
-              {ACTIONS.map((action, index) => {
-                const chosen = choice?.action === action.key;
-                return (
-                  <li key={action.key}>
-                    <button
-                      type="button"
-                      className={`review-action${chosen ? ' is-chosen' : ''}${choice && !chosen ? ' is-dimmed' : ''}`}
-                      disabled={Boolean(choice)}
-                      aria-pressed={chosen}
-                      onClick={() => choose(action.key)}
-                    >
-                      <span className="review-keycap" aria-hidden="true">{chosen ? 'Chosen' : index + 1}</span>
-                      <span>
-                        <span className={`review-action-name${action.key === 'confirm' ? ' is-fail' : ''}`}>{action.label}</span>
-                        <span className="review-action-description">
-                          {chosen && choice?.state === 'saving' ? 'Saving to the audit trail…' : action.description}
-                        </span>
-                      </span>
-                    </button>
-                    {action.key === 'dismiss' && dismissing && !choice && (
-                      <div className="dismiss-form">
-                        <label>
-                          <span className="visually-hidden">Reason for dismissing</span>
-                          <select value={dismissReason} onChange={(event) => setDismissReason(event.target.value)}>
-                            {DISMISS_REASONS.map((reason) => <option key={reason}>{reason}</option>)}
-                          </select>
-                        </label>
-                        <button type="button" className="button-secondary" onClick={() => setDismissing(false)}>Cancel</button>
-                        <button
-                          type="button"
-                          className="button-primary"
-                          onClick={() => {
-                            setDismissing(false);
-                            onChoose('dismiss', dismissReason);
-                          }}
-                        >
-                          Dismiss finding
-                        </button>
-                      </div>
-                    )}
-                  </li>
-                );
-              })}
-            </ol>
-            {choice?.state === 'saved' && (
-              <p className="inspector-muted">Recorded in the audit trail. Undo lets you choose again; the earlier entry stays in the log.</p>
-            )}
-            {error && <p className="inspector-error" role="alert">{error}</p>}
-          </>
-        )}
+      <section className="inspector-section">
+        <h3>Corrective suggestion</h3>
+        <p className="inspector-suggestion">
+          {explanation
+            ? explanation.recommendation
+            : explanationError
+              ? 'The AI corrective suggestion is unavailable for this finding.'
+              : 'Generating an AI corrective suggestion…'}
+        </p>
       </section>
     </aside>
   );

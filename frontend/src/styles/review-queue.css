@@ -64,7 +64,7 @@
 /* Summary figures: one quiet strip, not four tinted boxes */
 .rq-summary {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   margin: 0;
   border: 1px solid var(--border);
   border-radius: 12px;
@@ -278,6 +278,8 @@
 }
 .rq-stage.is-in-progress { color: var(--review-text); background: var(--accent-soft); box-shadow: none; }
 .rq-stage.is-waiting { color: var(--unable-text); background: color-mix(in srgb, var(--unable-text) 12%, transparent); box-shadow: none; }
+.rq-stage.is-information-received { color: var(--accent); background: var(--accent-soft); box-shadow: none; }
+.rq-stage.is-rejected { color: var(--fail-text); background: color-mix(in srgb, var(--fail-text) 11%, transparent); box-shadow: none; }
 .rq-stage.is-recheck,
 .rq-stage.is-decided { color: var(--pass-text); background: color-mix(in srgb, var(--pass-text) 11%, transparent); box-shadow: none; }
 .rq-date {
@@ -342,7 +344,7 @@
   .rq-summary {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .rq-summary > div:nth-child(3) {
+  .rq-summary > div:nth-child(odd) {
     border-left: 0;
   }
   .rq-summary > div:nth-child(n + 3) {

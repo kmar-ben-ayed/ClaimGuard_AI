@@ -7,18 +7,18 @@ import { displayName, loadCardContext, timeAgo, toClaimCardData } from '../api/c
 import { onlyActive } from '../api/reviewQueue';
 import { listRules } from '../api/rules';
 import '../styles/review-queue.css';
+import { getWorkflowOverview, type WorkflowState } from '../api/workflow';
 
 // ── Review queue ───────────────────────────────────────────────────────────
-// Claims that need a reviewer, from the ingested claims (active rules only).
-// Where each claim stands comes from the audit trail: the latest action on
-// each of its rules, and any decision on the claim as a whole.
+// Claims that need a reviewer, with rule findings kept separate from each
+// claim's persisted workflow category.
 
 interface ReviewQueueProps {
   onNavigate: (page: string, claimId?: string) => void;
 }
 
-type Stage = 'not-started' | 'in-progress' | 'waiting' | 'recheck' | 'decided';
-type Tab = 'open' | 'waiting' | 'recheck' | 'decided';
+type Stage = WorkflowState;
+type Tab = WorkflowState;
 type Sort = 'priority' | 'oldest' | 'recent';
 type Priority = 'High' | 'Medium' | 'Low';
 
@@ -31,25 +31,33 @@ interface QueueItem {
   priority: Priority;
   topFinding: { ruleId: string; title: string } | null;
   stage: Stage;
-  decision: 'approved' | 'rejected' | null;
   lastEvent: BackendAuditEvent | null;
+  ruleResult: 'PASSED' | 'FAILED' | 'UNABLE_TO_ASSESS';
 }
 
 const PAGE_SIZE = 25;
 
 const STAGE_LABEL: Record<Stage, string> = {
-  'not-started': 'Not started',
-  'in-progress': 'In progress',
-  waiting: 'Waiting for info',
-  recheck: 'Ready for re-check',
-  decided: 'Decided',
+  PENDING_REVIEW: 'Needs review',
+  WAITING_FOR_INFORMATION: 'Waiting for information',
+  INFORMATION_RECEIVED: 'Information received',
+  READY_TO_SUBMIT: 'Ready to submit',
+  REJECTED: 'Rejected',
+};
+const STAGE_CLASS: Record<Stage, string> = {
+  PENDING_REVIEW: 'in-progress',
+  WAITING_FOR_INFORMATION: 'waiting',
+  INFORMATION_RECEIVED: 'information-received',
+  READY_TO_SUBMIT: 'decided',
+  REJECTED: 'rejected',
 };
 
 const TABS: Array<{ key: Tab; label: string }> = [
-  { key: 'open', label: 'Open' },
-  { key: 'waiting', label: 'Waiting for info' },
-  { key: 'recheck', label: 'Ready for re-check' },
-  { key: 'decided', label: 'Decided' },
+  { key: 'PENDING_REVIEW', label: 'Needs review' },
+  { key: 'READY_TO_SUBMIT', label: 'Ready to submit' },
+  { key: 'REJECTED', label: 'Rejected' },
+  { key: 'WAITING_FOR_INFORMATION', label: 'Waiting for information' },
+  { key: 'INFORMATION_RECEIVED', label: 'Information received' },
 ];
 
 const ACTION_VERB: Record<string, string> = {
@@ -59,8 +67,8 @@ const ACTION_VERB: Record<string, string> = {
   mark_corrected_for_recheck: 'marked corrected',
 };
 
-async function loadQueue(signal: AbortSignal): Promise<QueueItem[]> {
-  const [dataset, context, rules, audit] = await Promise.all([
+async function loadQueue(signal: AbortSignal): Promise<{ items: QueueItem[]; counts: Record<WorkflowState, number> }> {
+  const [dataset, context, rules, audit, workflowOverview] = await Promise.all([
     getIngestedClaims(undefined, signal).catch((cause: unknown): Promise<DatasetResponse> => {
       if (cause instanceof ApiError && cause.status === 404) return getDataset('development', 500, signal);
       throw cause;
@@ -68,66 +76,53 @@ async function loadQueue(signal: AbortSignal): Promise<QueueItem[]> {
     loadCardContext(signal),
     listRules(signal).catch(() => []),
     getAuditEvents(500, signal).catch(() => ({ total_count: 0, events: [] })),
+    getWorkflowOverview(signal),
   ]);
   const active = new Set(rules.filter((rule) => rule.status === 'active').map((rule) => rule.rule_id));
   const titles = new Map(rules.map((rule) => [rule.rule_id, rule.title]));
+  const workflowById = new Map(workflowOverview.claims.map((claim) => [claim.claim_id, claim]));
 
-  // Oldest first, so the last write wins for each rule and each claim.
+  // Workflow categories come only from the persisted workflow store.
   const events = audit.events
-    .filter((event) => event.event_type === 'human_decision' || event.event_type === 'claim_decision')
+    .filter((event) => ['human_decision', 'claim_decision', 'reviewer_approval', 'claim_rejection', 'information_request_created', 'physician_response_recorded', 'claim_override'].includes(event.event_type))
     .sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp));
-  const ruleActions = new Map<string, Map<string, string>>();
-  const decisions = new Map<string, 'approved' | 'rejected'>();
   const lastEvent = new Map<string, BackendAuditEvent>();
   for (const event of events) {
     if (!event.claim_id) continue;
     lastEvent.set(event.claim_id, event);
-    if (event.event_type === 'human_decision') {
-      const actions = ruleActions.get(event.claim_id) ?? new Map<string, string>();
-      actions.set(String(event.payload.rule_id), String(event.payload.action));
-      ruleActions.set(event.claim_id, actions);
-    } else if (event.payload.decision === 'reopen') {
-      decisions.delete(event.claim_id);
-    } else {
-      decisions.set(event.claim_id, event.payload.decision === 'approve' ? 'approved' : 'rejected');
-    }
   }
 
-  return dataset.claims.flatMap((claim) => {
+  const uniqueClaims = [...new Map(dataset.claims.map((claim) => [claim.claim_id, claim])).values()];
+  const items = uniqueClaims.flatMap((claim) => {
     const results = onlyActive(dataset.evaluations[claim.claim_id] ?? [], active);
     const card = toClaimCardData(claim, results, context);
-    if (card.status === 'Passed') return [];
     const unable = results.filter((result) => result.status === 'UNABLE_TO_ASSESS').length;
     const top = card.findings[0];
-    const actions = [...(ruleActions.get(claim.claim_id)?.values() ?? [])];
-    const decision = decisions.get(claim.claim_id) ?? null;
-    const stage: Stage = decision
-      ? 'decided'
-      : actions.includes('request_information')
-        ? 'waiting'
-        : actions.includes('mark_corrected_for_recheck')
-          ? 'recheck'
-          : actions.length
-            ? 'in-progress'
-            : 'not-started';
+    const workflowState: WorkflowState = workflowById.get(claim.claim_id)?.workflow_state ?? 'PENDING_REVIEW';
     return [{
       claimId: claim.claim_id,
       provider: card.providerName,
       submitted: claim.submission_date ?? '',
       fail: card.failedCount,
       unable,
-      priority: card.failedCount >= 3 ? 'High' : card.failedCount > 0 ? 'Medium' : 'Low',
+      priority: (card.failedCount >= 3 ? 'High' : card.failedCount > 0 ? 'Medium' : 'Low') as Priority,
       topFinding: top ? { ruleId: top.ruleId, title: titles.get(top.ruleId) ?? top.text } : null,
-      stage,
-      decision,
+      stage: workflowState,
       lastEvent: lastEvent.get(claim.claim_id) ?? null,
+      ruleResult: workflowById.get(claim.claim_id)?.rule_result ?? 'UNABLE_TO_ASSESS',
     }];
   });
+  return { items, counts: workflowOverview.counts };
 }
 
 function lastActionText(event: BackendAuditEvent | null): string {
   if (!event) return 'No action yet';
   const who = displayName(event.actor);
+  if (event.event_type === 'reviewer_approval') return `${who} approved for the next submission step`;
+  if (event.event_type === 'claim_rejection') return `${who} rejected the claim`;
+  if (event.event_type === 'information_request_created') return `${who} recorded an information request`;
+  if (event.event_type === 'physician_response_recorded') return `${who} recorded a physician response`;
+  if (event.event_type === 'claim_override' || event.event_type === 'claim_revalidated') return `${who} updated the evaluation`;
   if (event.event_type === 'claim_decision') {
     const decision = String(event.payload.decision);
     return `${who} ${decision === 'approve' ? 'approved the claim' : decision === 'reject' ? 'rejected the claim' : 'reopened the claim'}`;
@@ -140,46 +135,54 @@ const formatDate = (date: string) =>
 
 export default function ReviewQueue({ onNavigate }: ReviewQueueProps) {
   const [items, setItems] = useState<QueueItem[] | null>(null);
+  const [persistedCounts, setPersistedCounts] = useState<Record<WorkflowState, number> | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [tab, setTab] = useState<Tab>('open');
+  const [tab, setTab] = useState<Tab>('PENDING_REVIEW');
   const [sort, setSort] = useState<Sort>('priority');
   const [query, setQuery] = useState('');
   const [page, setPage] = useState(0);
+  const [ruleFilter, setRuleFilter] = useState<'All' | 'PASSED' | 'FAILED' | 'UNABLE_TO_ASSESS'>('All');
 
   useEffect(() => {
-    const controller = new AbortController();
-    loadQueue(controller.signal)
-      .then(setItems)
-      .catch((cause: unknown) => {
-        if (cause instanceof DOMException && cause.name === 'AbortError') return;
-        setError('The review queue could not be loaded.');
-      });
-    return () => controller.abort();
+    let controller: AbortController | null = null;
+    const refresh = () => {
+      controller?.abort();
+      controller = new AbortController();
+      loadQueue(controller.signal)
+        .then(({ items: nextItems, counts: nextCounts }) => { setItems(nextItems); setPersistedCounts(nextCounts); setError(null); })
+        .catch((cause: unknown) => {
+          if (cause instanceof DOMException && cause.name === 'AbortError') return;
+          setError('The review queue could not be loaded.');
+        });
+    };
+    const refreshWhenVisible = () => { if (!document.hidden) refresh(); };
+    refresh();
+    window.addEventListener('focus', refreshWhenVisible);
+    document.addEventListener('visibilitychange', refreshWhenVisible);
+    const timer = window.setInterval(refreshWhenVisible, 30_000);
+    return () => {
+      controller?.abort();
+      window.clearInterval(timer);
+      window.removeEventListener('focus', refreshWhenVisible);
+      document.removeEventListener('visibilitychange', refreshWhenVisible);
+    };
   }, []);
 
   // Any change to what is shown starts again at the first page.
-  useEffect(() => setPage(0), [tab, sort, query]);
+  useEffect(() => setPage(0), [tab, sort, query, ruleFilter]);
 
   const counts = useMemo(() => {
-    const all = items ?? [];
-    return {
-      open: all.filter((item) => item.stage !== 'decided').length,
-      waiting: all.filter((item) => item.stage === 'waiting').length,
-      recheck: all.filter((item) => item.stage === 'recheck').length,
-      decided: all.filter((item) => item.stage === 'decided').length,
-      high: all.filter((item) => item.stage !== 'decided' && item.priority === 'High').length,
-      started: all.filter((item) => item.stage !== 'decided' && item.stage !== 'not-started').length,
-    };
-  }, [items]);
+    return persistedCounts ?? Object.fromEntries(TABS.map(({ key }) => [key, 0])) as Record<WorkflowState, number>;
+  }, [persistedCounts]);
 
   const shown = useMemo(() => {
     if (!items) return [];
     const needle = query.trim().toLowerCase();
-    const inTab = items.filter((item) =>
-      tab === 'open' ? item.stage !== 'decided' : tab === 'decided' ? item.stage === 'decided' : item.stage === tab);
+    const inTab = items.filter((item) => item.stage === tab);
+    const byRuleResult = ruleFilter === 'All' ? inTab : inTab.filter((item) => item.ruleResult === ruleFilter);
     const matching = needle
-      ? inTab.filter((item) => item.claimId.toLowerCase().includes(needle) || item.provider.toLowerCase().includes(needle))
-      : inTab;
+      ? byRuleResult.filter((item) => item.claimId.toLowerCase().includes(needle) || item.provider.toLowerCase().includes(needle))
+      : byRuleResult;
     const lastAt = (item: QueueItem) => (item.lastEvent ? Date.parse(item.lastEvent.timestamp) : 0);
     return [...matching].sort((a, b) =>
       sort === 'oldest'
@@ -187,7 +190,7 @@ export default function ReviewQueue({ onNavigate }: ReviewQueueProps) {
         : sort === 'recent'
           ? lastAt(b) - lastAt(a) || b.fail - a.fail
           : b.fail * 100 + b.unable - (a.fail * 100 + a.unable) || a.submitted.localeCompare(b.submitted));
-  }, [items, tab, sort, query]);
+  }, [items, tab, sort, query, ruleFilter]);
 
   if (error) {
     return (
@@ -216,19 +219,19 @@ export default function ReviewQueue({ onNavigate }: ReviewQueueProps) {
         <div>
           <h1>Review queue</h1>
           <p>
-            {counts.open === 0
-              ? 'No claims are waiting for a decision.'
-              : `${counts.open.toLocaleString('en')} claim${counts.open === 1 ? '' : 's'} waiting for a decision, most failed rules first.`}
+            {counts.PENDING_REVIEW === 0
+              ? 'No claims need a reviewer decision.'
+              : `${counts.PENDING_REVIEW.toLocaleString('en')} claim${counts.PENDING_REVIEW === 1 ? '' : 's'} need review, most failed rules first.`}
           </p>
         </div>
-        {counts.open > 0 && (
+        {counts.PENDING_REVIEW > 0 && (
           <button
             type="button"
             className="rq-primary"
             onClick={() => {
               // Always the most urgent open claim, whatever tab or sort is showing.
               const next = items
-                .filter((item) => item.stage !== 'decided')
+                .filter((item) => item.stage === 'PENDING_REVIEW')
                 .sort((a, b) => b.fail * 100 + b.unable - (a.fail * 100 + a.unable))[0];
               if (next) open(next.claimId);
             }}
@@ -239,10 +242,7 @@ export default function ReviewQueue({ onNavigate }: ReviewQueueProps) {
       </header>
 
       <dl className="rq-summary">
-        <div><dt>High priority</dt><dd className="is-fail">{counts.high.toLocaleString('en')}</dd><span>3 or more failed rules</span></div>
-        <div><dt>Started</dt><dd>{counts.started.toLocaleString('en')}</dd><span>At least one rule reviewed</span></div>
-        <div><dt>Waiting for info</dt><dd className="is-unable">{counts.waiting.toLocaleString('en')}</dd><span>Information requested</span></div>
-        <div><dt>Decided</dt><dd className="is-pass">{counts.decided.toLocaleString('en')}</dd><span>Approved or rejected</span></div>
+        {TABS.map(({ key, label }) => <div key={key}><dt>{label}</dt><dd>{counts[key].toLocaleString('en')}</dd><span>Persisted workflow status</span></div>)}
       </dl>
 
       <div className="rq-toolbar">
@@ -260,6 +260,11 @@ export default function ReviewQueue({ onNavigate }: ReviewQueueProps) {
           ))}
         </div>
         <div className="rq-tools">
+          <label className="rq-search">Rule result
+            <select value={ruleFilter} onChange={(event) => setRuleFilter(event.target.value as typeof ruleFilter)}>
+              <option>All</option><option value="PASSED">Passed</option><option value="FAILED">Failed</option><option value="UNABLE_TO_ASSESS">Unable to Assess</option>
+            </select>
+          </label>
           <label className="rq-search">
             <span className="visually-hidden">Search by claim ID or provider</span>
             <input type="search" placeholder="Claim ID or provider" value={query} onChange={(event) => setQuery(event.target.value)} />
@@ -280,13 +285,7 @@ export default function ReviewQueue({ onNavigate }: ReviewQueueProps) {
           <p className="rq-empty">
             {query
               ? 'No claims match this search.'
-              : tab === 'open'
-                ? 'Every claim has a decision. Nothing is waiting.'
-                : tab === 'waiting'
-                  ? 'No claim is waiting for information.'
-                  : tab === 'recheck'
-                    ? 'No claim is ready for a re-check.'
-                    : 'No claim has been approved or rejected yet.'}
+              : `No claims are in ${STAGE_LABEL[tab].toLowerCase()}.`}
           </p>
         ) : (
           <div className="rq-scroll">
@@ -325,8 +324,8 @@ export default function ReviewQueue({ onNavigate }: ReviewQueueProps) {
                       ) : '—'}
                     </td>
                     <td>
-                      <span className={`rq-stage is-${item.stage}`}>
-                        {item.decision ? `Claim ${item.decision}` : STAGE_LABEL[item.stage]}
+                      <span className={`rq-stage is-${STAGE_CLASS[item.stage]}`}>
+                        {STAGE_LABEL[item.stage]}
                       </span>
                     </td>
                     <td className="rq-date">{formatDate(item.submitted)}</td>

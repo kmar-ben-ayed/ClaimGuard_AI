@@ -17,6 +17,13 @@ Errors always have the shape `{"error": "...", "code": "..."}`.
 | POST | `/fhir/export` | `{claim}` -> FHIR Bundle |
 | POST | `/explanations` | `{claim, rule_id, provider: "mock"|"openai"}` |
 | POST | `/reviews` | Record human decision (201) |
+| GET | `/review-workflows` | Unique claim counts and independent workflow/rule-result categories |
+| GET | `/claims/{claim_id}/workflow` | Claim workflow state, request/response records, and review history |
+| POST | `/claims/{claim_id}/workflow/decision` | Explicit `approve` or `reject` decision; rejection requires a reason |
+| POST | `/claims/{claim_id}/information-requests` | Persist a request and move the claim to `WAITING_FOR_INFORMATION`; no delivery integration is configured |
+| POST | `/claims/{claim_id}/overrides` | Persist a justified claim edit, rerun deterministic rules, and return the workflow to `PENDING_REVIEW` |
+| POST | `/claims/{claim_id}/revalidate` | Rerun rules on the current claim and return it to pending review |
+| POST | `/claims/{claim_id}/physician-responses` | Record an actually received response against the latest request and move the claim to `INFORMATION_RECEIVED`; sender is not externally authenticated |
 | GET | `/audit/events?limit=` | Recent audit events (allow-listed fields) |
 | GET | `/audit/verify` | `{valid, first_broken_index}` |
 | GET | `/config/{file}` | Read a reference file (`rules.json`, `policies.json`, ...) |
@@ -24,6 +31,8 @@ Errors always have the shape `{"error": "...", "code": "..."}`.
 | GET / POST | `/rules`, `/rules/drafts`, ... | Rule catalogue and rule authoring, see [RULE_ENGINE.md](RULE_ENGINE.md#4-api) |
 
 Endpoints that change rules or reference data require the `X-Admin-Token` header (matching `CLAIMGUARD_ADMIN_TOKEN` on the server; if it is not set, they return 503). `X-Actor` names the admin in the audit log.
+
+All reviewer writes (`/reviews`, claim decisions, information requests, overrides, revalidation, and response intake) require `X-Reviewer-Token`, which the server maps to an audit identity from `CLAIMGUARD_REVIEWER_TOKENS` (JSON object of token to reviewer name). The server supplies timestamps and previous state. With no mapping configured, reviewer writes are disabled. The five persisted workflow categories are `PENDING_REVIEW`, `READY_TO_SUBMIT`, `REJECTED`, `WAITING_FOR_INFORMATION`, and `INFORMATION_RECEIVED`, independently of rule evaluation. Information requests use `delivery_status=recorded_not_sent`: they are not sent to a physician. Response intake records text and optional sender reference only after a reviewer reports that a response actually arrived; it does not authenticate the physician. The reviewer must explicitly re-evaluate the claim after receipt. Attachment upload, physician authentication, outbound delivery, and reviewer notifications require external integration.
 
 Review body: `claim_id, rule_id (R + digits), action (confirm_issue | dismiss_with_reason | request_information | mark_corrected_for_recheck), actor, reason, created_at, original_status`.
 

@@ -1,4 +1,5 @@
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -13,10 +14,15 @@ from api_app.schemas import (
     FhirIngestRequest,
     FhirValidateRequest,
     ReviewDecisionRequest,
+    WorkflowDecisionRequest,
+    InformationRequestCreate,
+    PhysicianResponseCreate,
+    ClaimOverrideRequest,
     TextIngestRequest,
 )
 from api_app.security import require_admin
-from api_app.services import DATASET_SPLITS, load_claim_file
+from fastapi import Header
+from api_app.services import ApiProblem, DATASET_SPLITS, load_claim_file
 
 
 v1_router = APIRouter(prefix="/api/v1")
@@ -28,7 +34,6 @@ ALLOWED_CONFIG_FILES = {"rules.json", "policies.json", "diagnoses.json", "provid
 # through /api/v1/rules, which drafts and checks an implementation first.
 READ_ONLY_CONFIG_FILES = {"rules.json"}
 
-MAX_ACTOR_LENGTH = 128
 
 
 def _service(request: Request, name: str) -> Any:
@@ -311,32 +316,11 @@ def explain(payload: ExplanationRequest, request: Request):
     )
 
 
-def _apply_header_actor(decision: dict[str, Any], request: Request) -> None:
-    # The X-Actor header may *name* the actor, but it must not be able to write
-    # an unvalidated identity into the audit trail. Applying it after schema
-    # validation meant a blank or 300-character header silently overrode an
-    # already-validated body field.
-    header_actor = request.headers.get("X-Actor")
-    if header_actor is None:
-        return
-    cleaned = header_actor.strip()
-    if not cleaned:
-        raise HTTPException(
-            status_code=422,
-            detail={"errors": ["X-Actor header must not be blank."]},
-        )
-    if len(cleaned) > MAX_ACTOR_LENGTH:
-        raise HTTPException(
-            status_code=422,
-            detail={"errors": [f"X-Actor header must be at most {MAX_ACTOR_LENGTH} characters."]},
-        )
-    decision["actor"] = cleaned
-
-
 @v1_router.post("/reviews", status_code=201, tags=["reviews"])
 def record_review(payload: ReviewDecisionRequest, request: Request):
     decision = payload.model_dump(mode="json")
-    _apply_header_actor(decision, request)
+    decision["actor"] = _review_actor(request, request.headers.get("X-Reviewer-Token"))
+    decision["created_at"] = datetime.now(timezone.utc)
     return _service(request, "audit_service").record_review(decision)
 
 
@@ -347,8 +331,81 @@ def record_claim_decision(
     claim_id: str = PathParam(min_length=1, max_length=128),
 ):
     decision = payload.model_dump(mode="json")
-    _apply_header_actor(decision, request)
+    decision["actor"] = _review_actor(request, request.headers.get("X-Reviewer-Token"))
+    decision["created_at"] = datetime.now(timezone.utc)
     return _service(request, "audit_service").record_claim_decision(claim_id, decision)
+
+
+def _review_actor(request: Request, x_reviewer_token: str | None) -> str:
+    return _service(request, "review_workflow_service").actor(x_reviewer_token)
+
+
+@v1_router.get("/claims/{claim_id}/workflow", tags=["reviews"])
+def claim_workflow(claim_id: str, request: Request):
+    return _service(request, "review_workflow_service").state(claim_id)
+
+
+@v1_router.get("/review-workflows", tags=["reviews"])
+def review_workflows(request: Request):
+    ingestion = _service(request, "ingestion_service")
+    try:
+        dataset = ingestion.store.latest()
+    except ApiProblem as error:
+        if error.status_code != 404:
+            raise
+        dataset = _service(request, "dataset_service").get_dataset("development")
+    active_rule_ids = {rule.get("rule_id") for rule in request.app.state.claim_service.rules_config.get("rules", []) if rule.get("status") == "active"}
+    seen: set[str] = set()
+    claims = []
+    for claim in dataset.get("claims", []):
+        claim_id = claim.get("claim_id")
+        if not claim_id or claim_id in seen:
+            continue
+        seen.add(claim_id)
+        record = _service(request, "review_workflow_service").store.get(claim_id)
+        latest_results = record.get("latest_evaluation", dataset.get("evaluations", {}).get(claim_id, []))
+        results = [item for item in latest_results if not active_rule_ids or item.get("rule_id") in active_rule_ids]
+        rule_result = "FAILED" if any(item.get("status") == "FAIL" for item in results) else "UNABLE_TO_ASSESS" if any(item.get("status") in {"UNABLE_TO_ASSESS", "NOT_IMPLEMENTED"} for item in results) else "PASSED"
+        claims.append({"claim_id": claim_id, "workflow_state": record["workflow_state"], "rule_result": rule_result})
+    counts = {state: sum(item["workflow_state"] == state for item in claims) for state in _service(request, "review_workflow_service").store.STATES}
+    return {"claims": claims, "counts": counts, "total": len(claims)}
+
+
+@v1_router.post("/claims/{claim_id}/workflow/decision", tags=["reviews"])
+def claim_workflow_decision(payload: WorkflowDecisionRequest, claim_id: str, request: Request, x_reviewer_token: str | None = Header(default=None)):
+    return _service(request, "review_workflow_service").decide(claim_id, payload.decision, _review_actor(request, x_reviewer_token), payload.reason, payload.notes)
+
+
+@v1_router.post("/claims/{claim_id}/workflow/undo-approval", tags=["reviews"])
+def undo_claim_workflow_approval(claim_id: str, request: Request, x_reviewer_token: str | None = Header(default=None)):
+    return _service(request, "review_workflow_service").undo_approval(claim_id, _review_actor(request, x_reviewer_token))
+
+
+@v1_router.post("/claims/{claim_id}/workflow/undo", tags=["reviews"])
+def undo_claim_workflow_action(claim_id: str, request: Request, x_reviewer_token: str | None = Header(default=None)):
+    return _service(request, "review_workflow_service").undo_last_action(claim_id, _review_actor(request, x_reviewer_token))
+
+
+@v1_router.post("/claims/{claim_id}/information-requests", status_code=201, tags=["reviews"])
+def create_information_request(payload: InformationRequestCreate, claim_id: str, request: Request, x_reviewer_token: str | None = Header(default=None)):
+    data = payload.model_dump()
+    data["request_id"] = __import__("uuid").uuid4().hex
+    return _service(request, "review_workflow_service").request_information(claim_id, _review_actor(request, x_reviewer_token), data)
+
+
+@v1_router.post("/claims/{claim_id}/physician-responses", status_code=201, tags=["reviews"])
+def receive_physician_response(payload: PhysicianResponseCreate, claim_id: str, request: Request, x_reviewer_token: str | None = Header(default=None)):
+    return _service(request, "review_workflow_service").receive_response(claim_id, _review_actor(request, x_reviewer_token), payload.model_dump())
+
+
+@v1_router.post("/claims/{claim_id}/overrides", tags=["reviews"])
+def override_claim(payload: ClaimOverrideRequest, claim_id: str, request: Request, x_reviewer_token: str | None = Header(default=None)):
+    return _service(request, "review_workflow_service").override(claim_id, _review_actor(request, x_reviewer_token), payload.claim, payload.justification)
+
+
+@v1_router.post("/claims/{claim_id}/revalidate", tags=["reviews"])
+def revalidate_claim(payload: ClaimRequest, claim_id: str, request: Request, x_reviewer_token: str | None = Header(default=None)):
+    return _service(request, "review_workflow_service").revalidate(claim_id, _review_actor(request, x_reviewer_token), payload.claim)
 
 
 @v1_router.get("/audit/events", tags=["audit"])

@@ -66,7 +66,9 @@ export interface ExplanationAssessment {
   confidence: number | null;
   confidence_kind: 'not_probabilistic' | 'uncalibrated' | 'calibrated';
   evidence_completeness: number | null;
+  missing_paths?: string[];
   explanation_grounding: number | null;
+  explanation_contradicts_status: boolean;
   explanation_source: 'llm' | 'skipped' | 'fallback';
   review_priority: number;
   escalate: boolean;
@@ -203,6 +205,7 @@ export async function postReview(
     }),
     headers: {
       'X-Actor': sessionStorage.getItem('claimguard-demo-actor') || 'unknown-reviewer',
+      ...(sessionStorage.getItem('claimguard-reviewer-token') ? { 'X-Reviewer-Token': sessionStorage.getItem('claimguard-reviewer-token')! } : {}),
     },
     signal,
   });
@@ -216,7 +219,7 @@ export async function postClaimDecision(claimId: string, decision: ClaimDecision
   return apiFetch<ReviewResponse>(`/api/v1/claims/${encodeURIComponent(claimId)}/decision`, {
     method: 'POST',
     body: JSON.stringify({ decision, actor, reason, created_at: new Date().toISOString() }),
-    headers: { 'X-Actor': actor },
+    headers: { 'X-Actor': actor, ...(sessionStorage.getItem('claimguard-reviewer-token') ? { 'X-Reviewer-Token': sessionStorage.getItem('claimguard-reviewer-token')! } : {}) },
     signal,
   });
 }

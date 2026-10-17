@@ -1,7 +1,7 @@
-import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 import json
+import os
 from dotenv import load_dotenv
 
 from fastapi import FastAPI, Request
@@ -96,6 +96,7 @@ def create_app(
     authoring_models: AuthoringModels | None = None,
     authoring_settings: AuthoringSettings | None = None,
     load_models_from_environment: bool = True,
+    reviewer_tokens: dict[str, str] | None = None,
 ) -> FastAPI:
     """Build the API. Tests pass their own models and load_models_from_environment=False,
     so they never reach a real model endpoint."""
@@ -117,13 +118,32 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         app.state.backend_root = backend_root
-        app.state.admin_token = admin_token or configured_admin_token()
+        app.state.admin_token = configured_admin_token() if admin_token is None else admin_token
         rules_config = load_rules_config(backend_root, rules_db)
         claim_schema = json.loads((backend_root / "schemas" / "claim.schema.json").read_text(encoding="utf-8"))
         audit_store = AuditStore(resolved_audit_path)
         audit_logger = AuditLogger(audit_store)
         claim_service = ClaimService(rules_config, claim_schema, audit_logger)
         app.state.audit_service = AuditService(resolved_audit_path, audit_logger)
+        app.state.reviewer_tokens = reviewer_tokens if reviewer_tokens is not None else _reviewer_tokens_from_environment()
+        review_db = Path(audit_log_path).with_name("review_workflow.sqlite3") if audit_log_path is not None else backend_root / "outputs" / "review_workflow.sqlite3"
+        from api_app.services import ReviewWorkflowService
+        def lookup_workflow_claim(claim_id: str):
+            try:
+                return app.state.ingestion_service.store.claim(claim_id)
+            except ApiProblem as error:
+                if error.status_code != 404:
+                    raise
+            dataset = app.state.dataset_service.get_dataset("development")
+            claim = next((item for item in dataset["claims"] if item.get("claim_id") == claim_id), None)
+            if claim is None:
+                raise ApiProblem(404, "claim_not_found", "Claim not found")
+            return {"claim": claim, "evaluation": dataset["evaluations"].get(claim_id, [])}
+        app.state.review_workflow_service = ReviewWorkflowService(
+            review_db, audit_logger, app.state.reviewer_tokens,
+            lookup_workflow_claim,
+            lambda claim: app.state.claim_service.evaluate(claim)["results"],
+        )
         app.state.claim_service = claim_service
         app.state.dataset_service = DatasetService(claim_service, backend_root)
         ingestion_path = (
@@ -169,7 +189,7 @@ def create_app(
         ).split(",")
         if origin.strip()
     ]
-    app.add_middleware(CORSMiddleware, allow_origins=cors_origins, allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"], allow_headers=["Content-Type", "Authorization", "X-Request-ID", "X-Actor", "X-Admin-Token"])
+    app.add_middleware(CORSMiddleware, allow_origins=cors_origins, allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"], allow_headers=["Content-Type", "Authorization", "X-Request-ID", "X-Actor", "X-Admin-Token", "X-Reviewer-Token"])
     app.add_middleware(MaxBodySizeMiddleware, max_bytes=MAX_REQUEST_BODY_BYTES)
 
     @app.exception_handler(ApiProblem)
@@ -226,6 +246,20 @@ def create_app(
     app.include_router(v1_router)
     app.include_router(legacy_router)
     return app
+
+
+def _reviewer_tokens_from_environment() -> dict[str, str]:
+    """Server configured opaque tokens mapped to reviewer identities."""
+    raw = os.getenv("CLAIMGUARD_REVIEWER_TOKENS", "")
+    if not raw:
+        return {}
+    try:
+        value = json.loads(raw)
+    except json.JSONDecodeError:
+        return {}
+    if not isinstance(value, dict):
+        return {}
+    return {str(token): str(actor).strip() for token, actor in value.items() if len(str(token)) >= 16 and str(actor).strip()}
 
 
 app = create_app()

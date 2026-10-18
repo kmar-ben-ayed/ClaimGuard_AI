@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import ShieldLoader from '../components/ShieldLoader';
 import StatusShield, { SHIELD_FOR_STATUS } from '../components/StatusShield';
+import DocumentsPanel from '../components/DocumentsPanel';
 import FindingInspector, { RESULT_LABEL, type Finding } from '../components/FindingInspector';
 import { ApiError } from '../api/client';
 import { getAuditEvents, type BackendAuditEvent } from '../api/audit';
@@ -273,6 +274,8 @@ export default function ClaimReview({ claimId }: ClaimReviewProps) {
   useEffect(() => {
     setApprovalNotice((location.state as { workflowNotice?: { claimId: string; state: WorkflowState } } | null)?.workflowNotice ?? null);
   }, [location.key, location.state]);
+  // Bumped when the claim's documents change, so open evidence is searched again.
+  const [documentsVersion, setDocumentsVersion] = useState(0);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -660,6 +663,8 @@ export default function ClaimReview({ claimId }: ClaimReviewProps) {
               </pre>
             )}
 
+            <DocumentsPanel claim={claim} onChanged={() => setDocumentsVersion((version) => version + 1)} />
+
             <div className="findings-heading">
               <h2>Findings</h2>
               <span>{reviewedCount} of {actionable.length} reviewed</span>
@@ -839,6 +844,7 @@ export default function ClaimReview({ claimId }: ClaimReviewProps) {
           claim={claim}
           finding={selected}
           onBack={backToFindings}
+          documentsVersion={documentsVersion}
         />
       </div>
       {reviewModal && <div className="review-modal-backdrop" role="presentation">

@@ -10,6 +10,8 @@ from api_app.schemas import (
     ClaimRequest,
     ClaimsBatchRequest,
     CsvIngestRequest,
+    DocumentUploadRequest,
+    EvidenceRequest,
     ExplanationRequest,
     FhirIngestRequest,
     FhirValidateRequest,
@@ -20,7 +22,7 @@ from api_app.schemas import (
     ClaimOverrideRequest,
     TextIngestRequest,
 )
-from api_app.security import require_admin
+from api_app.security import MAX_ACTOR_LENGTH, require_admin
 from fastapi import Header
 from api_app.services import ApiProblem, DATASET_SPLITS, load_claim_file
 from rule_engine.engine_core import with_current_confidence
@@ -423,6 +425,70 @@ def override_claim(payload: ClaimOverrideRequest, claim_id: str, request: Reques
 @v1_router.post("/claims/{claim_id}/revalidate", tags=["reviews"])
 def revalidate_claim(payload: ClaimRequest, claim_id: str, request: Request, x_reviewer_token: str | None = Header(default=None)):
     return _current_confidence(request, _service(request, "review_workflow_service").revalidate(claim_id, _review_actor(request, x_reviewer_token), payload.claim))
+
+
+def _apply_header_actor(decision: dict[str, Any], request: Request) -> None:
+    # The X-Actor header may *name* the actor, but it must not be able to write
+    # an unvalidated identity into the audit trail. Applying it after schema
+    # validation meant a blank or 300-character header silently overrode an
+    # already-validated body field.
+    header_actor = request.headers.get("X-Actor")
+    if header_actor is None:
+        return
+    cleaned = header_actor.strip()
+    if not cleaned:
+        raise HTTPException(
+            status_code=422,
+            detail={"errors": ["X-Actor header must not be blank."]},
+        )
+    if len(cleaned) > MAX_ACTOR_LENGTH:
+        raise HTTPException(
+            status_code=422,
+            detail={"errors": [f"X-Actor header must be at most {MAX_ACTOR_LENGTH} characters."]},
+        )
+    decision["actor"] = cleaned
+
+
+DEFAULT_EVIDENCE_ACTOR = "reviewer"
+
+
+def _evidence_actor(request: Request) -> str:
+    holder = {"actor": DEFAULT_EVIDENCE_ACTOR}
+    _apply_header_actor(holder, request)
+    return holder["actor"]
+
+
+@v1_router.post("/claims/evidence", tags=["evidence"])
+def search_evidence(payload: EvidenceRequest, request: Request):
+    actor = _evidence_actor(request)
+    return _service(request, "evidence_service").search(payload.claim, payload.rule_id, actor)
+
+
+@v1_router.post("/claims/{claim_id}/documents", status_code=201, tags=["evidence"])
+def upload_document(
+    payload: DocumentUploadRequest,
+    request: Request,
+    claim_id: str = PathParam(min_length=1, max_length=128),
+):
+    actor = _evidence_actor(request)
+    return _service(request, "evidence_service").upload(
+        claim_id, payload.attachment_id, payload.filename, payload.content_base64, actor
+    )
+
+
+@v1_router.get("/claims/{claim_id}/documents", tags=["evidence"])
+def list_documents(request: Request, claim_id: str = PathParam(min_length=1, max_length=128)):
+    return _service(request, "evidence_service").list_documents(claim_id)
+
+
+@v1_router.delete("/claims/{claim_id}/documents/{document_id}", tags=["evidence"])
+def delete_document(
+    request: Request,
+    claim_id: str = PathParam(min_length=1, max_length=128),
+    document_id: str = PathParam(min_length=1, max_length=64),
+):
+    actor = _evidence_actor(request)
+    return _service(request, "evidence_service").delete(claim_id, document_id, actor)
 
 
 @v1_router.get("/audit/events", tags=["audit"])

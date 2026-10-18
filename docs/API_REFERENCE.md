@@ -16,6 +16,10 @@ Errors always have the shape `{"error": "...", "code": "..."}`.
 | POST | `/fhir/validate` | `{bundle}` or `{text}` |
 | POST | `/fhir/export` | `{claim}` -> FHIR Bundle |
 | POST | `/explanations` | `{claim, rule_id, provider: "mock"|"openai"}` |
+| POST | `/claims/{claim_id}/documents` | Attach a PDF `{attachment_id, filename, content_base64}` (raw PDF up to 3 MB, 30 pages; 201, idempotent) |
+| GET | `/claims/{claim_id}/documents` | Attached documents, metadata only |
+| DELETE | `/claims/{claim_id}/documents/{document_id}` | Remove a document (audited) |
+| POST | `/claims/evidence` | Supporting passages for a finding `{claim, rule_id}`, see [EVIDENCE_RAG.md](EVIDENCE_RAG.md) |
 | POST | `/reviews` | Record human decision (201) |
 | GET | `/review-workflows` | Unique claim counts and independent workflow/rule-result categories |
 | GET | `/claims/{claim_id}/workflow` | Claim workflow state, request/response records, and review history |
@@ -36,6 +40,6 @@ All reviewer writes (`/reviews`, claim decisions, information requests, override
 
 Review body: `claim_id, rule_id (R + digits), action (confirm_issue | dismiss_with_reason | request_information | mark_corrected_for_recheck), actor, reason, created_at, original_status`.
 
-Common error codes: `invalid_claim` 422, `request_validation_error` 422, `body_too_large` 413, `claims_not_found` 404, `rule_not_found` 404, `rule_not_active` 404, `dataset_not_found` 404, `draft_in_progress` 409, `too_many_drafts` 429, `audit_unavailable` 503, `audit_integrity_error` 503.
+Common error codes: `invalid_claim` 422, `request_validation_error` 422, `body_too_large` 413, `claims_not_found` 404, `rule_not_found` 404, `rule_not_active` 404, `dataset_not_found` 404, `draft_in_progress` 409, `too_many_drafts` 429, `audit_unavailable` 503, `audit_integrity_error` 503, `invalid_document` 422, `document_too_large` 422, `document_not_found` 404, `evidence_unavailable` 503.
 
 Legacy routes under `/api/*` (health, datasets, fhir validate/ingest/export) are kept for the first static UI.

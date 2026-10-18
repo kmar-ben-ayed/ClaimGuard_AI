@@ -17,6 +17,14 @@ import '../styles/evidence.css';
 
 const NOTICE = 'Unverified text from attached documents. The rule result is unchanged.';
 
+/** The claim decisions that take a written reason a passage can be cited in. */
+export type ReasonTarget = 'reject' | 'information' | 'override';
+const REASON_TARGET_LABEL: Record<ReasonTarget, string> = {
+  reject: 'Rejection reason',
+  information: 'Information request',
+  override: 'Override justification',
+};
+
 const ADVISORY_TEXT: Partial<Record<AdvisoryFlag, { text: string; tone: 'pass' | 'fail' | 'unable' }>> = {
   possible_resolution: { text: 'Possible resolution found: check before requesting information.', tone: 'pass' },
   contradicting_evidence: { text: 'Contradicting evidence: a passage names another patient or a denial.', tone: 'fail' },
@@ -67,7 +75,12 @@ function SignalChips({ passage }: { passage: EvidencePassage }) {
   );
 }
 
-function PassageCard({ passage, onUseAsReason }: { passage: EvidencePassage; onUseAsReason?: (reference: string) => void }) {
+function PassageCard({ passage, reasonTargets, onUseAsReason }: {
+  passage: EvidencePassage;
+  reasonTargets: ReasonTarget[];
+  onUseAsReason?: (reference: string, target: ReasonTarget) => void;
+}) {
+  const [choosing, setChoosing] = useState(false);
   const where = location(passage);
   const reference = `Evidence: ${passage.attachment_id}${passage.page ? ` p.${passage.page}` : ''} (${passage.passage_id})`;
   const header = (
@@ -96,10 +109,31 @@ function PassageCard({ passage, onUseAsReason }: { passage: EvidencePassage; onU
     <li className="evidence-card">
       <div className="evidence-card-head">
         {header}
-        {onUseAsReason && (
-          <button type="button" className="text-link evidence-use" onClick={() => onUseAsReason(reference)}>
-            Use as reason
-          </button>
+        {onUseAsReason && reasonTargets.length > 0 && (
+          // The reviewer picks which decision the passage supports; the form then opens to decide.
+          <span className="evidence-use-wrap">
+            <button type="button" className="text-link evidence-use" aria-expanded={choosing} onClick={() => setChoosing((open) => !open)}>
+              Use as reason
+            </button>
+            {choosing && (
+              <span className="evidence-use-menu" role="menu" aria-label="Cite this passage in">
+                {reasonTargets.map((target) => (
+                  <button
+                    key={target}
+                    type="button"
+                    role="menuitem"
+                    className="text-link"
+                    onClick={() => {
+                      setChoosing(false);
+                      onUseAsReason(reference, target);
+                    }}
+                  >
+                    {REASON_TARGET_LABEL[target]}
+                  </button>
+                ))}
+              </span>
+            )}
+          </span>
         )}
       </div>
       <p className="evidence-text">{highlighted(passage)}</p>
@@ -113,10 +147,12 @@ interface Props {
   ruleId: string;
   /** Bumped by the documents panel so a fresh search runs after uploads. */
   documentsVersion?: number;
-  onUseAsReason?: (reference: string) => void;
+  /** The decisions open on the claim right now; the passage can be cited in any of them. */
+  reasonTargets?: ReasonTarget[];
+  onUseAsReason?: (reference: string, target: ReasonTarget) => void;
 }
 
-export default function SupportingPassages({ claim, ruleId, documentsVersion = 0, onUseAsReason }: Props) {
+export default function SupportingPassages({ claim, ruleId, documentsVersion = 0, reasonTargets = [], onUseAsReason }: Props) {
   const key = `${claim.claim_id}:${ruleId}`;
   const [result, setResult] = useState<EvidenceResponse | null>(() => evidenceCache.get(key) ?? null);
   const [failed, setFailed] = useState(false);
@@ -168,7 +204,7 @@ export default function SupportingPassages({ claim, ruleId, documentsVersion = 0
           ) : (
             <ol className="evidence-list">
               {result.passages.map((passage) => (
-                <PassageCard key={passage.passage_id} passage={passage} onUseAsReason={onUseAsReason} />
+                <PassageCard key={passage.passage_id} passage={passage} reasonTargets={reasonTargets} onUseAsReason={onUseAsReason} />
               ))}
             </ol>
           )}

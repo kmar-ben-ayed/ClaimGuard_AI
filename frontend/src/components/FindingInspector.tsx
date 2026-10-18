@@ -3,7 +3,7 @@ import { ApiError } from '../api/client';
 import { getExplanation, type BackendClaim, type ExplanationResponse } from '../api/claims';
 import type { CardRuleResult } from '../api/claimCards';
 import type { TrackRecord } from '../api/rules';
-import SupportingPassages from './SupportingPassages';
+import SupportingPassages, { type ReasonTarget } from './SupportingPassages';
 
 // The right-hand column of the claim review: the selected rule's evidence
 // and AI explanation.
@@ -108,6 +108,9 @@ interface InspectorProps {
   onBack: () => void;
   /** Changes when the claim's documents change, so evidence is searched again. */
   documentsVersion?: number;
+  /** Claim decisions a passage can be cited in right now (none: no "Use as reason"). */
+  reasonTargets?: ReasonTarget[];
+  onUseEvidence?: (reference: string, target: ReasonTarget) => void;
 }
 
 const RESULT_WORD: Record<string, string> = {
@@ -183,7 +186,7 @@ function ResultConfidence({ finding, resultChanged }: { finding: Finding; result
 }
 
 const FindingInspector = forwardRef<HTMLElement, InspectorProps>(function FindingInspector(
-  { claim, finding, onBack, documentsVersion = 0 },
+  { claim, finding, onBack, documentsVersion = 0, reasonTargets = [], onUseEvidence },
   ref,
 ) {
   const [explanation, setExplanation] = useState<ExplanationResponse | null>(null);
@@ -288,7 +291,13 @@ const FindingInspector = forwardRef<HTMLElement, InspectorProps>(function Findin
       </section>
 
       {finding.result !== 'PASS' && finding.result !== 'NA' && (
-        <SupportingPassages claim={claim} ruleId={finding.ruleId} documentsVersion={documentsVersion} />
+        <SupportingPassages
+          claim={claim}
+          ruleId={finding.ruleId}
+          documentsVersion={documentsVersion}
+          reasonTargets={reasonTargets}
+          onUseAsReason={onUseEvidence}
+        />
       )}
 
       <section className="inspector-section inspector-quality" aria-labelledby="inspector-quality-heading">

@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import ShieldLoader from '../components/ShieldLoader';
 import StatusShield, { SHIELD_FOR_STATUS } from '../components/StatusShield';
 import DocumentsPanel from '../components/DocumentsPanel';
+import type { ReasonTarget } from '../components/SupportingPassages';
 import FindingInspector, { RESULT_LABEL, type Finding } from '../components/FindingInspector';
 import { ApiError } from '../api/client';
 import { getAuditEvents, type BackendAuditEvent } from '../api/audit';
@@ -382,6 +383,14 @@ export default function ClaimReview({ claimId }: ClaimReviewProps) {
   const blockingFindings = loaded.results.filter((result) => result.status === 'FAIL' && result.severity === 'high').length;
   const approveBlocked = blockingFindings > 0;
   const showingPreviousClaim = claim.claim_id !== claimId;
+  const workflowState = loaded.workflow.workflow_state;
+  const claimDecided = workflowState === 'READY_TO_SUBMIT' || workflowState === 'REJECTED';
+  // Which decisions a passage can be cited in now: the same ones the review actions allow.
+  const reasonTargets: ReasonTarget[] = showingPreviousClaim || reviewBusy || workflowState === 'INFORMATION_RECEIVED'
+    ? []
+    : claimDecided
+      ? ['override']
+      : ['reject', ...(workflowState === 'WAITING_FOR_INFORMATION' ? [] : ['information' as const]), 'override'];
   const ruleOutcome = failedCount ? 'FAILED' : unableCount ? 'UNABLE_TO_ASSESS' : 'PASSED';
   const recentActivity = loaded.auditEvents
     .flatMap((event) => {
@@ -531,6 +540,24 @@ export default function ClaimReview({ claimId }: ClaimReviewProps) {
     setOverrideJustification('');
     setOverrideAdvanced(false);
     setReviewModal('override');
+  };
+
+  // "Use as reason" on a passage: cite it in the decision the reviewer picked and open that form.
+  // The reviewer still writes, reviews and submits the decision.
+  const citing = (reference: string) => (text: string) =>
+    text.includes(reference) ? text : text.trim() ? `${text.trim()}\n${reference}` : reference;
+  const useEvidence = (reference: string, target: ReasonTarget) => {
+    if (target === 'reject') {
+      setRejectionReason(citing(reference));
+      setReviewModal('reject');
+    } else if (target === 'information') {
+      setRequestReason(citing(reference));
+      setRequestPreview(false);
+      setReviewModal('information');
+    } else {
+      startOverride();
+      setOverrideJustification(reference);
+    }
   };
 
   const exportClaim = () => {
@@ -845,6 +872,8 @@ export default function ClaimReview({ claimId }: ClaimReviewProps) {
           finding={selected}
           onBack={backToFindings}
           documentsVersion={documentsVersion}
+          reasonTargets={reasonTargets}
+          onUseEvidence={useEvidence}
         />
       </div>
       {reviewModal && <div className="review-modal-backdrop" role="presentation">

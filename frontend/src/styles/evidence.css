@@ -209,3 +209,28 @@
     transition: none;
   }
 }
+.evidence-use-wrap {
+  position: relative;
+  flex: none;
+}
+.evidence-use-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 6px 10px;
+  border: 1px solid var(--border2);
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: 0 6px 18px rgb(15 23 42 / 0.12);
+  white-space: nowrap;
+  font-size: 0.75rem;
+}
+.evidence-use-menu .text-link {
+  padding: 3px 0;
+  font-size: 0.75rem;
+}

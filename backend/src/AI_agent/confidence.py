@@ -13,7 +13,10 @@ SOURCES = {"llm", "skipped", "mock", "fallback"}
 
 _POSITIVE_CLAIM = re.compile(r"\b(valid|passes?|passed|compliant|approved|no issue)\b", re.IGNORECASE)
 _NEGATIVE_CLAIM = re.compile(r"\b(invalid|fails?|failed|non-compliant|not approved|violation|issue found)\b", re.IGNORECASE)
-_NEGATORS = {"not", "no", "never", "isn't", "doesn't", "cannot", "can't", "without"}
+# UNABLE_TO_ASSESS reached no verdict: saying the claim failed contradicts it as much as saying it passed.
+_FAILURE_CLAIM = re.compile(r"\b(fails|failed|violates|violated|violation)\b", re.IGNORECASE)
+# Negations, and hedges that keep a sentence from asserting the verdict ("whether it failed").
+_NEGATORS = {"not", "no", "never", "isn't", "doesn't", "cannot", "can't", "without", "whether", "if", "may", "might", "could"}
 
 
 def missing_paths(finding: dict[str, Any]) -> list[str]:
@@ -73,16 +76,18 @@ def explanation_contradicts_status(finding: dict[str, Any], explanation: Any) ->
     if not isinstance(text, str):
         return False
     status = str(finding.get("status", "")).upper()
-    pattern = _POSITIVE_CLAIM if status in {"FAIL", "UNABLE_TO_ASSESS", "NOT_IMPLEMENTED"} else (
-        _NEGATIVE_CLAIM if status in {"PASS", "NOT_APPLICABLE"} else None
+    patterns = (
+        [_POSITIVE_CLAIM, _FAILURE_CLAIM] if status == "UNABLE_TO_ASSESS"
+        else [_POSITIVE_CLAIM] if status in {"FAIL", "NOT_IMPLEMENTED"}
+        else [_NEGATIVE_CLAIM] if status in {"PASS", "NOT_APPLICABLE"}
+        else []
     )
-    if pattern is None:
-        return False
-    for match in pattern.finditer(text):
-        preceding = text[max(0, match.start() - 24):match.start()].casefold()
-        words = re.findall(r"[a-z']+", preceding)
-        if not any(word in _NEGATORS for word in words[-3:]):
-            return True
+    for pattern in patterns:
+        for match in pattern.finditer(text):
+            preceding = text[max(0, match.start() - 24):match.start()].casefold()
+            words = re.findall(r"[a-z']+", preceding)
+            if not any(word in _NEGATORS for word in words[-3:]):
+                return True
     return False
 
 

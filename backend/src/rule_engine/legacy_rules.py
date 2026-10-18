@@ -320,7 +320,6 @@ def legacy_check(c,r,cfg):
             paths.extend(line_paths)
             matches=[]
             for attachment_index,attachment in enumerate(c['attachments']):
-                attachment_prefix=f'/attachments/{attachment_index}'
                 if attachment.get('type') != required_type:
                     continue
                 if attachment.get('patient_id') != c['patient_id']:

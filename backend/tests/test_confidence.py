@@ -111,6 +111,20 @@ class ConfidenceAssessmentTests(unittest.TestCase):
                    "evidence": [{"path": p, "value": "x"} for p in ("/policy_id", "/patient_id", "/status")]}
         self.assertEqual(assess(finding, {"cited_evidence_paths": ["/status"]}, "llm")["explanation_grounding"], 1.0)
 
+    def test_an_unable_result_described_as_failed_is_flagged(self):
+        finding = {"status": "UNABLE_TO_ASSESS", "severity": "medium", "evidence": [{"path": "/a", "value": "x"}]}
+        says_failed = {"explanation": "The claim failed the R009 rule check due to missing authorization information.",
+                       "cited_evidence_paths": ["/a"]}
+        hedged = {"explanation": "Without the authorization record it is unclear whether the claim failed.",
+                  "cited_evidence_paths": ["/a"]}
+        self.assertTrue(assess(finding, says_failed, "llm")["explanation_contradicts_status"])
+        self.assertFalse(assess(finding, hedged, "llm")["explanation_contradicts_status"])
+
+    def test_a_fail_described_as_failed_is_consistent(self):
+        finding = {"status": "FAIL", "severity": "medium", "evidence": [{"path": "/a", "value": "x"}]}
+        explanation = {"explanation": "The claim failed: the service code is not in the catalogue.", "cited_evidence_paths": ["/a"]}
+        self.assertFalse(assess(finding, explanation, "llm")["explanation_contradicts_status"])
+
     def test_mock_text_is_not_graded_as_a_model_or_a_failure(self):
         finding = {"status": "FAIL", "severity": "medium", "evidence": [{"path": "/a", "value": "x"}, {"path": "/b", "value": "y"}]}
         assessment = assess(finding, {"cited_evidence_paths": ["/a"]}, "mock")

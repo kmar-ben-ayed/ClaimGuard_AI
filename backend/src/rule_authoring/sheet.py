@@ -360,7 +360,7 @@ class _Compiler:
     def scope_of(self, check: Any) -> str | None:
         """The list whose elements the check reads one by one, if any."""
         if not isinstance(check, dict):
-            raise SheetError([f"a check must be an object like {{\"value\": ..., \"is\": ..., \"to\": ...}}"])
+            raise SheetError(['a check must be an object like {"value": ..., "is": ..., "to": ...}'])
         lists = self._elements_read(check.get("value")) | self._elements_read(check.get("to"))
         lists |= self._elements_read(check.get("needs"))
         if check.get("is") == "unique":
@@ -755,7 +755,7 @@ class _Compiler:
                     f'"is": ..., "to": ...}}]}}'])
             if match is None:
                 if "group_by" in raw:
-                    raise SheetError([f'"group_by" counts the elements of a list, e.g. {{"count": "/lines", "group_by": "service_date"}}'])
+                    raise SheetError(['"group_by" counts the elements of a list, e.g. {"count": "/lines", "group_by": "service_date"}'])
                 return {"count": self.operand(target, scope)}
             if "where" not in raw and "group_by" not in raw:
                 return {"count": {"path": f"/{match['list']}"}}

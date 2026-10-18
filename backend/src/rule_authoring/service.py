@@ -45,7 +45,7 @@ from rule_engine.validation import analyse_spec, check_spec
 
 from .checks import Baseline, CaseOutcome, CheckReport, DraftChecker, claim_key
 from .committee import Candidate, Committee
-from .drafter import FAILED, NEEDS_CLARIFICATION, PROPOSED, UNSUPPORTED, Drafter, DrafterResult, DraftingContext
+from .drafter import NEEDS_CLARIFICATION, PROPOSED, Drafter, DrafterResult, DraftingContext
 from .drafts import (
     ACTIVE,
     AWAITING_AUTHOR,

@@ -1,5 +1,5 @@
 """Create an offline review page with evidence, filters and downloadable reviewer decisions."""
-import argparse,json,html
+import argparse,json
 from pathlib import Path
 import paths
 from rule_engine.engine_core import load_jsonl

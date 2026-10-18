@@ -1,6 +1,5 @@
 import { lazy, Suspense, useState, useEffect, useRef } from 'react';
 import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom';
-import Sentinel from './components/Sentinel';
 import SearchModal from './components/SearchModal';
 import Dock, { DockIcons, type DockItem } from './components/Dock';
 import ClaimGuardCursor from './components/ClaimGuardCursor';

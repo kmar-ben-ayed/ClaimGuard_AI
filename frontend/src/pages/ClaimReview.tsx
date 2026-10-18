@@ -63,7 +63,6 @@ const EDITABLE_FIELDS = [
   { key: 'notes', label: 'Claim notes', type: 'text' },
 ];
 
-type ActionKey = 'confirm' | 'dismiss' | 'request' | 'corrected';
 const ACTIONS = [
   { key: 'confirm' as const, api: 'confirm_issue', recorded: 'Confirmed' },
   { key: 'dismiss' as const, api: 'dismiss_with_reason', recorded: 'Dismissed' },

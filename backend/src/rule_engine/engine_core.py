@@ -3,6 +3,7 @@
 Rules run from data: each active rule has a spec in the rule database
 (rule_engine.spec_store) that rule_engine.interpreter evaluates. See docs/RULE_ENGINE.md.
 """
+import hashlib
 import json
 import logging
 from decimal import Decimal, ROUND_HALF_UP
@@ -14,7 +15,7 @@ from normalisation.schema_subset import validate as validate_claim_schema
 from .catalogue import FieldCatalogue, ReferenceData
 from .interpreter import Outcome, evaluate_rule, iso_date
 from .spec_store import SpecStore, default_database, reference_seed_file
-from .track_record import track_record
+from .track_record import reference_version, track_record
 
 logger = logging.getLogger(__name__)
 
@@ -87,6 +88,16 @@ def config(root, rules_db=None):
 
 def active_rules(cfg):
     return [rule for rule in cfg["rules"] if rule["rule_id"] in cfg["specs"]]
+
+
+def rules_version(cfg):
+    """Changes whenever an evaluation could: an active rule's version or spec, or the reference
+    data. Two evaluations of the same claim under one rules version give the same results."""
+    if "rules_version" not in cfg:
+        parts = [[rule["rule_id"], rule.get("version"), cfg["specs"][rule["rule_id"]].spec_sha256] for rule in active_rules(cfg)]
+        parts.append(list(reference_version(cfg["root"])) if "root" in cfg else None)
+        cfg["rules_version"] = hashlib.sha256(json.dumps(parts).encode("utf-8")).hexdigest()[:16]
+    return cfg["rules_version"]
 
 
 def rule_track_record(cfg, rule_id):

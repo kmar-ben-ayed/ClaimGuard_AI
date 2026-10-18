@@ -144,7 +144,7 @@ def create_app(
         app.state.review_workflow_service = ReviewWorkflowService(
             review_db, audit_logger, app.state.reviewer_tokens,
             lookup_workflow_claim,
-            lambda claim: app.state.claim_service.evaluate(claim)["results"],
+            lambda claim, record_audit=True: app.state.claim_service.evaluate(claim, record_audit=record_audit)["results"],
         )
         app.state.claim_service = claim_service
         app.state.dataset_service = DatasetService(claim_service, backend_root)

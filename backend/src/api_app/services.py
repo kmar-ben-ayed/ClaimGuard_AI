@@ -35,7 +35,7 @@ from normalisation.fhir_adapter import (
     parse_bundles_text,
 )
 from normalisation.schema_subset import validate as validate_claim_schema
-from rule_engine.engine_core import baseline, deciding_paths, load_jsonl, validate_transport
+from rule_engine.engine_core import baseline, deciding_paths, load_jsonl, rules_version, validate_transport
 
 
 BACKEND_ROOT = Path(__file__).resolve().parents[2]
@@ -108,18 +108,24 @@ class IngestionStore:
 
                     stored = deepcopy(response)
                     stored["batch_id"] = uuid4().hex
+                    stored["replaced_claims"] = []
                     latest = self._load_latest(connection)
                     if latest is None:
                         accumulated = stored
                     else:
-                        existing_ids = {claim["claim_id"] for claim in latest["claims"]}
-                        new_claims = [claim for claim in stored["claims"] if claim["claim_id"] not in existing_ids]
-                        latest["claims"].extend(new_claims)
-                        latest["evaluations"].update({
-                            claim_id: results
-                            for claim_id, results in stored["evaluations"].items()
-                            if claim_id not in existing_ids
-                        })
+                        # A claim uploaded again replaces the stored one (a corrected resubmission,
+                        # or the same claim evaluated under changed rules), with its new results.
+                        position = {claim["claim_id"]: index for index, claim in enumerate(latest["claims"])}
+                        replaced = []
+                        for claim in stored["claims"]:
+                            if claim["claim_id"] in position:
+                                if latest["claims"][position[claim["claim_id"]]] != claim:
+                                    replaced.append(claim["claim_id"])
+                                latest["claims"][position[claim["claim_id"]]] = claim
+                            else:
+                                latest["claims"].append(claim)
+                        latest["evaluations"].update(stored["evaluations"])
+                        stored["replaced_claims"] = replaced
                         latest["rejected"].extend(stored.get("rejected", []))
                         if "fhir_findings" in stored:
                             latest.setdefault("fhir_findings", []).extend(stored["fhir_findings"])
@@ -381,8 +387,12 @@ class ReviewWorkflowService:
         if decision == "approve":
             if before != "PENDING_REVIEW":
                 raise ApiProblem(409, "invalid_transition", "Only claims pending review or revalidation can be approved.")
-            _, claim_pack = "", self.get_claim(claim_id)
-            results = record.get("latest_evaluation", claim_pack.get("evaluation", []))
+            claim_pack = self.get_claim(claim_id)
+            # Blockers come from the rules running now: a stored result may predate a rule change.
+            # A check only, so it is not recorded as an evaluation in the audit log.
+            current_claim = record.get("modified_claim", claim_pack.get("claim"))
+            results = (self.evaluate_claim(current_claim, record_audit=False) if self.evaluate_claim and current_claim
+                       else record.get("latest_evaluation", claim_pack.get("evaluation", [])))
             blockers = [r.get("rule_id", "finding") for r in results if r.get("severity") == "high" and r.get("status") == "FAIL"]
             if blockers:
                 raise ApiProblem(409, "blocking_findings", "Approval is blocked by mandatory high severity findings: " + ", ".join(blockers))
@@ -503,6 +513,10 @@ class ReviewWorkflowService:
         if modified_claim.get("claim_id") != claim_id:
             raise ApiProblem(422, "claim_id_immutable", "An override cannot change the claim ID.")
         record = self.store.get(claim_id)
+        if record["workflow_state"] == "WAITING_FOR_INFORMATION":
+            # The open request would be stranded: its response can only be recorded while waiting.
+            raise ApiProblem(409, "information_pending",
+                             "An information request is open. Record the physician response before editing the claim.")
         before_claim = record.get("modified_claim", source)
         changes = {
             key: {"before": before_claim.get(key), "after": value}
@@ -633,6 +647,10 @@ class IngestionService:
         self.store = store or IngestionStore()
 
     def _cached_or_store(self, fingerprint: str, build_response):
+        # An identical upload is answered from the cache only under the same rules: after a rule
+        # or reference-data change it is evaluated again. "source:" stays first (runs() reads it).
+        source, _, content = fingerprint.partition(":")
+        fingerprint = f"{source}:{rules_version(self.claims_service.rules_config)}:{content}"
         cached = self.store.get_cached(fingerprint)
         if cached is not None:
             return cached

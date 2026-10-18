@@ -390,7 +390,9 @@ export default function ClaimReview({ claimId }: ClaimReviewProps) {
     ? []
     : claimDecided
       ? ['override']
-      : ['reject', ...(workflowState === 'WAITING_FOR_INFORMATION' ? [] : ['information' as const]), 'override'];
+      : workflowState === 'WAITING_FOR_INFORMATION'
+        ? ['reject'] // an open request: no new request, no claim edits until its response is recorded
+        : ['reject', 'information', 'override'];
   const ruleOutcome = failedCount ? 'FAILED' : unableCount ? 'UNABLE_TO_ASSESS' : 'PASSED';
   const recentActivity = loaded.auditEvents
     .flatMap((event) => {
@@ -827,7 +829,7 @@ export default function ClaimReview({ claimId }: ClaimReviewProps) {
                     <button type="button" className="button-primary" disabled={showingPreviousClaim || approveBlocked || reviewBusy || loaded.workflow.workflow_state !== 'PENDING_REVIEW'} onClick={() => void decide()}>{reviewBusy ? 'Saving…' : 'Ready to Submit'}</button>
                     <button type="button" className="button-secondary" disabled={showingPreviousClaim || reviewBusy || loaded.workflow.workflow_state === 'WAITING_FOR_INFORMATION'} onClick={() => { setRequestPreview(false); setReviewModal('information'); }}>Request Information</button>
                     <button type="button" className="button-secondary button-danger" disabled={showingPreviousClaim || reviewBusy} onClick={() => setReviewModal('reject')}>Reject Claim</button>
-                    <button type="button" className="button-secondary" disabled={showingPreviousClaim || reviewBusy} onClick={startOverride}>Override / Edit Claim</button>
+                    <button type="button" className="button-secondary" disabled={showingPreviousClaim || reviewBusy || loaded.workflow.workflow_state === 'WAITING_FOR_INFORMATION'} title={loaded.workflow.workflow_state === 'WAITING_FOR_INFORMATION' ? 'Record the physician response before editing the claim' : undefined} onClick={startOverride}>Override / Edit Claim</button>
                   </div>
                 )}
                 {loaded.workflow.workflow_state === 'WAITING_FOR_INFORMATION' && <button type="button" className="button-secondary" disabled={reviewBusy} onClick={() => setReviewModal('response')}>Record received physician response</button>}

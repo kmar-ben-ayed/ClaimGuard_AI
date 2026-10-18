@@ -181,6 +181,12 @@ def _official_outcomes(root: Path, key: tuple) -> dict[tuple[str, str], list[tup
     return _official[key]
 
 
+def reference_version(root: Path) -> tuple:
+    """The current version of the reference data rules read (policies, services, ...)."""
+    with _lock:
+        return tuple(_digest(Path(root) / "rules" / name) for name in DATA_FILES)
+
+
 def data_version(root: Path) -> tuple:
     """The current version of the data measures depend on; pass it to track_record() when
     looking up many rules at once, so the files are checked once instead of once per rule."""

@@ -890,7 +890,9 @@ class AuditService:
 
     def recent_events(self, limit: int) -> dict[str, Any]:
         try:
-            entries = self.store.all_entries()
+            entries = self.store.last_entries(limit)
+            # Indexes run 0, 1, 2... (checked when the log is opened): the newest index gives the total.
+            total = entries[-1].index + 1 if entries else 0
         except (OSError, ValueError, TypeError, KeyError) as error:
             raise ApiProblem(503, "audit_integrity_error", "Audit history could not be read") from error
         allowed_fields = {
@@ -919,7 +921,7 @@ class AuditService:
             "evidence_retrieval": ("rule_id", "query_sha256", "retriever", "result_count", "passage_ids", "document_ids", "advisory"),
         }
         recent = []
-        for entry in reversed(entries[-limit:]):
+        for entry in reversed(entries):
             fields = allowed_fields.get(entry.event_type, ())
             payload = {key: entry.payload[key] for key in fields if key in entry.payload}
             if entry.event_type in ("human_decision", "claim_decision"):
@@ -933,4 +935,4 @@ class AuditService:
                 "payload": payload,
                 "entry_hash": entry.entry_hash,  
             })
-        return {"total_count": len(entries), "events": recent}
+        return {"total_count": total, "events": recent}

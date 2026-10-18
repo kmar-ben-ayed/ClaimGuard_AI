@@ -74,6 +74,27 @@ class AuditStore:
             return None
         return AuditEntry(**json.loads(body.rsplit(b"\n", 1)[-1]))
 
+    def last_entries(self, count: int) -> list[AuditEntry]:
+        """The newest `count` entries, oldest first, read from the end of the file: listing recent
+        events must not parse the whole log, which grows with every evaluation."""
+        if count <= 0:
+            return []
+        with self.path.open("rb") as stream:
+            end = stream.seek(0, os.SEEK_END)
+            position = end
+            lines: list[bytes] = []
+            while position > 0:
+                position = max(0, position - TAIL_BLOCK)
+                stream.seek(position)
+                tail = stream.read(end - position)
+                lines = tail.split(b"\n")
+                if position > 0:
+                    lines = lines[1:]  # the first line may be cut mid-entry
+                if sum(1 for line in lines if line.strip()) >= count:
+                    break
+        rows = [line for line in lines if line.strip()][-count:]
+        return [AuditEntry(**json.loads(row)) for row in rows]
+
     def append(self, entry: AuditEntry) -> None:
         self.append_many([entry])
 

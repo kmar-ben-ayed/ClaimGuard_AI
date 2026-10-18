@@ -5,7 +5,7 @@ import StatusShield, { SHIELD_FOR_STATUS } from '../components/StatusShield';
 import FindingInspector, { RESULT_LABEL, type Finding } from '../components/FindingInspector';
 import { ApiError } from '../api/client';
 import { getAuditEvents, type BackendAuditEvent } from '../api/audit';
-import { listRules } from '../api/rules';
+import { listRules, type TrackRecord } from '../api/rules';
 import { invalidateReviewQueue, loadReviewQueue, onlyActive } from '../api/reviewQueue';
 import {
   exportFhirPayload,
@@ -78,6 +78,9 @@ interface Loaded {
   results: RuleResult[];
   context: CardContext;
   ruleTitles: Map<string, string>;
+  /** Rule ID -> its track record; undefined throughout when the rules could not be read. */
+  ruleRecords: Map<string, TrackRecord | null | undefined>;
+  ruleRevisions: Map<string, number | null>;
   /** Latest recorded review action per rule, from the audit trail. */
   recorded: Map<string, string>;
   /** Active rule IDs; results from other rules are left out. */
@@ -137,13 +140,14 @@ async function loadReview(claimId: string, signal: AbortSignal): Promise<Loaded>
   const [{ claim, results }, context, rules, audit, workflow] = await Promise.all([
     stored,
     loadCardContext(signal),
-    listRules(signal).catch(() => []),
+    listRules(signal).catch(() => null),
     getAuditEvents(500, signal).catch(() => ({ total_count: 0, events: [] })),
     getWorkflow(claimId, signal),
   ]);
+  const ruleList = rules ?? [];
   if (!claim) throw new Error('not-found');
 
-  const active = new Set(rules.filter((rule) => rule.status === 'active').map((rule) => rule.rule_id));
+  const active = new Set(ruleList.filter((rule) => rule.status === 'active').map((rule) => rule.rule_id));
   const displayedClaim = workflow.modified_claim ?? claim;
   const displayedResults = workflow.latest_evaluation ?? results;
   const recorded = new Map<string, string>();
@@ -162,7 +166,10 @@ async function loadReview(claimId: string, signal: AbortSignal): Promise<Loaded>
     claim: displayedClaim,
     results: onlyActive(displayedResults, active),
     context,
-    ruleTitles: new Map(rules.map((rule) => [rule.rule_id, rule.title])),
+    ruleTitles: new Map(ruleList.map((rule) => [rule.rule_id, rule.title])),
+    // Undefined (not null) when the rules could not be read or predate track records: unknown, not "never measured".
+    ruleRecords: new Map(ruleList.map((rule) => [rule.rule_id, rule.track_record])),
+    ruleRevisions: new Map(ruleList.map((rule) => [rule.rule_id, rule.revision])),
     recorded,
     active,
     workflow,
@@ -170,7 +177,24 @@ async function loadReview(claimId: string, signal: AbortSignal): Promise<Loaded>
   };
 }
 
-function toFinding(result: RuleResult, titles: Map<string, string>): Finding {
+/**
+ * The fresh pending queue, with the claim being reviewed kept where it was: once decided it is
+ * no longer pending, but Previous, Next and "n of N" must still count from its place.
+ */
+function keepPlace(previous: string[] | null, fresh: string[], current: string): string[] {
+  if (fresh.includes(current) || !previous?.includes(current)) return fresh;
+  const after = previous.slice(previous.indexOf(current) + 1).find((id) => fresh.includes(id));
+  const at = after === undefined ? fresh.length : fresh.indexOf(after);
+  return [...fresh.slice(0, at), current, ...fresh.slice(at)];
+}
+
+function toFinding(
+  result: RuleResult,
+  titles: Map<string, string>,
+  records: Map<string, TrackRecord | null | undefined>,
+  revisions: Map<string, number | null>,
+): Finding {
+  const record = records.get(result.rule_id);
   const evidence = Array.isArray(result.evidence)
     ? (result.evidence as Array<{ path?: unknown; value?: unknown }>)
       .filter((item) => typeof item?.path === 'string')
@@ -185,6 +209,11 @@ function toFinding(result: RuleResult, titles: Map<string, string>): Finding {
     evidence,
     source: typeof result.rule_source === 'string' ? result.rule_source : '',
     correctiveAction: typeof result.corrective_action === 'string' ? result.corrective_action : '',
+    // From the rule running now, like the basis beside it (a stored result may predate it).
+    confidence: record?.confidence?.[result.status] ?? null,
+    confidenceRecord: record ?? null,
+    confidenceUnavailable: record === undefined,
+    ruleRevision: revisions.get(result.rule_id) ?? null,
   };
 }
 
@@ -299,7 +328,7 @@ export default function ClaimReview({ claimId }: ClaimReviewProps) {
   }, [fhirOpen, loaded]);
 
   const findings = useMemo(
-    () => (loaded ? loaded.results.map((result) => toFinding(result, loaded.ruleTitles)) : []),
+    () => (loaded ? loaded.results.map((result) => toFinding(result, loaded.ruleTitles, loaded.ruleRecords, loaded.ruleRevisions)) : []),
     [loaded],
   );
   const selected = findings.find((finding) => finding.ruleId === selectedId)
@@ -367,17 +396,12 @@ export default function ClaimReview({ claimId }: ClaimReviewProps) {
   const previousId = queue && position > 0 ? queue[position - 1] : null;
   const nextId = queue ? ((position >= 0 ? queue[position + 1] : queue.find((id) => id !== claim.claim_id)) ?? null) : null;
   const openClaim = (id: string) => navigate(`/app/claims/${encodeURIComponent(id)}`);
-  const advanceToNextPending = async (notice?: { claimId: string; state: WorkflowState }) => {
+  // After a decision: the reviewer stays on this claim, and Next leads to a claim still pending.
+  const refreshQueue = () => {
     invalidateReviewQueue();
-    try {
-      const pending = await loadReviewQueue();
-      const next = pending.find((id) => id !== claim.claim_id);
-      const state = notice ? { workflowNotice: notice } : null;
-      if (next) navigate(`/app/claims/${encodeURIComponent(next)}`, { state });
-      else navigate('/app/claims', { state });
-    } catch {
-      navigate('/app/claims', { state: notice ? { workflowNotice: notice } : null });
-    }
+    loadReviewQueue()
+      .then((fresh) => setQueue((previous) => keepPlace(previous, fresh, claim.claim_id)))
+      .catch(() => undefined); // the queue already shown stays usable
   };
   const undoApproval = async (claimIdToUndo = approvalNotice?.claimId) => {
     if (!claimIdToUndo) return;
@@ -424,7 +448,7 @@ export default function ClaimReview({ claimId }: ClaimReviewProps) {
       const result = await decideWorkflow(claim.claim_id, 'approve', 'Reviewer approved for the next submission step.');
       setLoaded({ ...loaded, workflow: result });
       setApprovalNotice({ claimId: claim.claim_id, state: 'READY_TO_SUBMIT' });
-      await advanceToNextPending({ claimId: claim.claim_id, state: 'READY_TO_SUBMIT' });
+      refreshQueue();
     } catch (cause) { setReviewFeedback(cause instanceof Error ? cause.message : 'Approval failed. No workflow change was confirmed.'); }
     finally { setReviewBusy(false); }
   };
@@ -437,7 +461,7 @@ export default function ClaimReview({ claimId }: ClaimReviewProps) {
       const result = await decideWorkflow(claim.claim_id, 'reject', reason, rejectionNotes.trim());
       setLoaded({ ...loaded, workflow: result }); setReviewModal(null);
       setApprovalNotice({ claimId: claim.claim_id, state: 'REJECTED' });
-      await advanceToNextPending({ claimId: claim.claim_id, state: 'REJECTED' });
+      refreshQueue();
     } catch (cause) { setReviewFeedback(cause instanceof Error ? cause.message : 'Rejection failed. No workflow change was confirmed.'); }
     finally { setReviewBusy(false); }
   };
@@ -452,7 +476,7 @@ export default function ClaimReview({ claimId }: ClaimReviewProps) {
       });
       setLoaded({ ...loaded, workflow: result }); setReviewModal(null); setRequestPreview(false);
       setApprovalNotice({ claimId: claim.claim_id, state: 'WAITING_FOR_INFORMATION' });
-      await advanceToNextPending({ claimId: claim.claim_id, state: 'WAITING_FOR_INFORMATION' });
+      refreshQueue();
     } catch (cause) { setReviewFeedback(cause instanceof Error ? cause.message : 'The request could not be saved.'); }
     finally { setReviewBusy(false); }
   };

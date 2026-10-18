@@ -98,7 +98,7 @@ flowchart LR
 | Normalisation | `normalisation/fhir_adapter.py` | FHIR R4 Bundle <-> internal claim envelope, structural checks that never raise |
 | Normalisation | `normalisation/csv_to_jsonl.py` | Rebuilds claims from 5 relational CSV files |
 | Normalisation | `normalisation/schema_subset.py` | Lightweight validation against `claim.schema.json` |
-| Rules | `rule_engine/engine_core.py` | Transport validation, running the active rule specs, evidence pointers, confidence heuristic |
+| Rules | `rule_engine/engine_core.py` | Transport validation, running the active rule specs, evidence pointers; `track_record.py` measures each rule for its findings' confidence |
 | Rules | `rule_engine/language.py`, `validation.py`, `interpreter.py`, `spec_store.py` | The rule language, its static checks, its evaluator and versioned spec storage |
 | Rule authoring | `rule_authoring/*` | Drafter agent, edge cases, oracle, checks and workflow for new rules ([RULE_ENGINE.md](RULE_ENGINE.md)) |
 | AI | `AI_agent/llm_adapter.py` | Grounded explanation providers, output validation, deterministic fallback |

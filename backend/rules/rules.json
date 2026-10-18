@@ -133,14 +133,5 @@
     "corrective_action": "Verify and correct the declared currency against the source bill.",
     "version": "1.0.0",
     "source": "fictional-rulebook/R015@1.0.0"
-  },
-  {
-    "rule_id": "R017",
-    "title": "NEW",
-    "severity": "medium",
-    "logic": "if provider is EDU-PROV-02 accept, if any else output reject",
-    "corrective_action": "reject all",
-    "version": "1.0.0",
-    "source": "rule-authoring/R017@1.0.0"
   }
 ]

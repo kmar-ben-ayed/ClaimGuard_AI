@@ -29,6 +29,7 @@ from uuid import uuid4
 
 from audit.logger import AuditLogger, AuditWriteError
 from rule_engine.catalogue import FieldCatalogue, ReferenceData
+from rule_engine.track_record import data_version, measure, track_record
 from rule_engine.engine_core import validate_transport
 from rule_engine.interpreter import EvaluationLimitExceeded, evaluate_rule
 from rule_engine.language import OUTCOMES, RuleSpec, parse_spec
@@ -218,6 +219,8 @@ class RuleAuthoringService:
     def list_rules(self) -> list[dict[str, Any]]:
         catalogue = self._read_catalogue()
         loaded = self.specs.load_active(catalogue, self.fields)
+        reference = ReferenceData.load(self.rules_dir)
+        version = data_version(self.backend_root)  # checked once for the whole listing
         rows = []
         for rule in catalogue:
             rule_id = rule["rule_id"]
@@ -230,8 +233,17 @@ class RuleAuthoringService:
                 "revision": stored.revision if stored else None,
                 "origin": stored.origin if stored else None,
                 "open_draft_id": open_draft.draft_id if open_draft else None,
+                "track_record": self._track_record(rule, stored, reference, version),
             })
         return rows
+
+    def _track_record(self, rule: dict[str, Any], stored, reference: ReferenceData | None = None,
+                      version: tuple | None = None) -> dict[str, Any] | None:
+        """How the running implementation was validated: the basis of its findings' confidence."""
+        if stored is None:
+            return None
+        record = track_record(self.backend_root, rule, stored, reference or ReferenceData.load(self.rules_dir), version)
+        return None if record is None else record.to_json()
 
     def rule_detail(self, rule_id: str) -> dict[str, Any]:
         rule = next((r for r in self._read_catalogue() if r["rule_id"] == rule_id), None)
@@ -243,6 +255,7 @@ class RuleAuthoringService:
             "rule": rule,
             "active": None if stored is None else {**stored.to_json(), "readback": describe_spec(stored.spec)},
             "inactive_reason": loaded.inactive.get(rule_id),
+            "track_record": self._track_record(rule, stored),
             "history": self.specs.history(rule_id),
         }
 
@@ -897,6 +910,13 @@ class RuleAuthoringService:
             }
             if draft.proposal.get("sheet") is not None:
                 provenance["sheet"] = draft.proposal["sheet"]  # shown as an example for similar rules
+            # The outcomes the author set (corrections, confirmed and given claims), and those they
+            # gave up when choosing this draft: the confidence of the rule's findings until it is
+            # measured on claims with official outcomes (rule_engine.track_record).
+            record = measure(spec, [(example.claim, example.expected_status) for example in draft.examples],
+                             ReferenceData.load(self.rules_dir), "author", contradicted=len(draft.waived))
+            if record is not None:
+                provenance["track_record"] = record.to_json()
             # Audit first: a rule never goes live without a record of it.
             self._audit(draft, "rule_activated", {
                 "spec_sha256": spec_fingerprint(spec),

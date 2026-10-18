@@ -27,6 +27,20 @@ export interface RuleSummary {
   revision: number | null;
   origin: 'reference' | 'agent' | null;
   open_draft_id: string | null;
+  /** How the running implementation was validated: the basis of its findings' confidence. */
+  track_record?: TrackRecord | null;
+}
+
+export interface TrackRecord {
+  method: 'official' | 'author';
+  right: number;
+  total: number;
+  contradicted: number;
+  by_status: Record<string, { right: number; total: number; confidence: number | null }>;
+  /** The confidence a finding with each status gets. */
+  confidence: Record<string, number | null>;
+  /** The most an UNABLE_TO_ASSESS finding is ever given. */
+  unable_cap: number;
 }
 
 export interface RuleDetail {

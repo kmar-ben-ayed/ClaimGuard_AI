@@ -17,7 +17,7 @@ Each rule execution yields one machine-readable finding (`make_result` in `engin
   "rule_source": "Fictional Payer Manual s.4.2",
   "explanation": "service outside coverage period",
   "corrective_action": "Update the coverage status or dates so all services fall within the active coverage period.",
-  "confidence": 0.98,
+  "confidence": 0.9931,
   "confidence_kind": "uncalibrated",
   "requires_human_review": true,
   "method": "deterministic",
@@ -32,7 +32,7 @@ Each rule execution yields one machine-readable finding (`make_result` in `engin
 | `severity` | `low`, `medium`, `high` (from rule definition) |
 | `evidence[]` | JSON-pointer `path` into the claim plus the observed `value` (rule-linked evidence) |
 | `rule_source` | Fictional payer-rule reference |
-| `confidence` / `confidence_kind` | Certainty heuristic; explicitly flagged as not a calibrated probability |
+| `confidence` / `confidence_kind` | The rule's measured track record for this status (95% Wilson lower bound on claims with known outcomes; UNABLE_TO_ASSESS at most 0.40; null when never measured); flagged `uncalibrated`, not a calibrated probability |
 | `requires_human_review` | `true` for FAIL and UNABLE_TO_ASSESS |
 | `corrective_action` | Suggested fix, filled only for FAIL / UNABLE_TO_ASSESS |
 

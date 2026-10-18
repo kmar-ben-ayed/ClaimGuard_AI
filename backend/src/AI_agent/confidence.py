@@ -7,6 +7,9 @@ from review.settings import REVIEW_CONFIG
 
 COMPLETENESS_MIN = REVIEW_CONFIG["completeness_min"]
 GROUNDING_MIN = REVIEW_CONFIG["grounding_min"]
+# Where an explanation came from: a model ("llm"), nothing to review ("skipped"), the scripted
+# provider ("mock"), or the engine's own text where a model explanation was needed ("fallback").
+SOURCES = {"llm", "skipped", "mock", "fallback"}
 
 _POSITIVE_CLAIM = re.compile(r"\b(valid|passes?|passed|compliant|approved|no issue)\b", re.IGNORECASE)
 _NEGATIVE_CLAIM = re.compile(r"\b(invalid|fails?|failed|non-compliant|not approved|violation|issue found)\b", re.IGNORECASE)
@@ -87,8 +90,8 @@ def assess(finding: dict[str, Any], explanation: Any, source: str) -> dict[str, 
     """Return quality signals and review reasons, preserving the deterministic result."""
     if not isinstance(finding, dict):
         raise TypeError("finding must be a dictionary")
-    if source not in {"llm", "skipped", "fallback"}:
-        raise ValueError("source must be one of {'llm', 'skipped', 'fallback'}")
+    if source not in SOURCES:
+        raise ValueError(f"source must be one of {sorted(SOURCES)}")
 
     completeness = evidence_completeness(finding)
     absent_paths = missing_paths(finding)
@@ -124,9 +127,14 @@ def assess(finding: dict[str, Any], explanation: Any, source: str) -> dict[str, 
         else 0
     )
 
+    # The finding's confidence is its rule's measured track record (rule_engine.track_record),
+    # passed on unchanged: how the explanation was written never changes how sure the result is.
+    confidence = finding.get("confidence")
+    if isinstance(confidence, bool) or not isinstance(confidence, (int, float)):
+        confidence = None
     return {
-        "confidence": None,
-        "confidence_kind": "not_probabilistic",
+        "confidence": confidence,
+        "confidence_kind": finding.get("confidence_kind", "uncalibrated") if confidence is not None else "not_probabilistic",
         "evidence_completeness": completeness,
         "missing_paths": absent_paths,
         "explanation_grounding": grounding_score,

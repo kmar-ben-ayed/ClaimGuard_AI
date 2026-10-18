@@ -35,7 +35,7 @@ from normalisation.fhir_adapter import (
     parse_bundles_text,
 )
 from normalisation.schema_subset import validate as validate_claim_schema
-from rule_engine.engine_core import baseline, load_jsonl, validate_transport
+from rule_engine.engine_core import baseline, deciding_paths, load_jsonl, validate_transport
 
 
 BACKEND_ROOT = Path(__file__).resolve().parents[2]
@@ -790,10 +790,17 @@ class ExplanationService:
         if finding is None:
             raise ApiProblem(404, "rule_not_active", "This rule is not active, so it has no finding to explain")
 
+        # Where the text comes from, as assess() reads it: "llm" a model explained a finding that
+        # needs review, "skipped" a PASS or NOT_APPLICABLE (nothing to review), "mock" the scripted
+        # provider was asked for, "fallback" the engine's own text replaced a model explanation
+        # that was needed (no model configured, or its reply was refused).
+        needs_review = finding["status"] in {"FAIL", "UNABLE_TO_ASSESS"}
         fallback_used = False
+        provider = None
         if provider_name == "mock":
             provider = MockExplanationProvider()
             provider_label = "mock"
+            source = "mock"
         elif os.environ.get("OPENAI_API_KEY"):
             model_name = os.environ.get("OPENAI_MODEL", "gpt-4o-mini")
             base_url = os.environ.get("OPENAI_BASE_URL") or None
@@ -801,23 +808,28 @@ class ExplanationService:
                 OpenAI(base_url=base_url), model_name=model_name
             )
             provider_label = model_name
+            source = "llm" if needs_review else "skipped"
         else:
-            provider = MockExplanationProvider()
-            provider_label = "mock"
-            fallback_used = True
+            provider_label = "engine"  # no model configured: the engine's own text
+            source = "fallback" if needs_review else "skipped"
 
-        source = "skipped" if finding["status"] not in {"FAIL", "UNABLE_TO_ASSESS"} else "llm"
-        try:
-            explanation = validate_explanation(provider.explain(finding, rule), finding)
-        except Exception:
+        explanation = None
+        if provider is not None:
+            try:
+                explanation = validate_explanation(provider.explain(finding, rule), finding)
+            except Exception:
+                if needs_review:
+                    source = "fallback"
+        if explanation is None:
             explanation = deterministic_fallback(finding)
             fallback_used = True
-            source = "fallback"
 
         finding_hash = hashlib.sha256(
             json.dumps(finding, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
         ).hexdigest()
-        quality = assess(finding, explanation, source)
+        # Grounding is measured on the values that decided the result, when the engine read any.
+        deciding = deciding_paths(claim, rule_id, self.claims_service.rules_config)
+        quality = assess({**finding, "decisive_evidence_paths": deciding} if deciding else finding, explanation, source)
         try:
             self.audit_logger.log_ai_decision(
                 claim["claim_id"], rule_id, provider_label, finding_hash, fallback_used,
@@ -825,7 +837,11 @@ class ExplanationService:
             )
         except AuditWriteError as error:
             raise ApiProblem(503, "audit_unavailable", "Could not safely record the explanation") from error
-        return {**explanation, "provider": provider_label, "fallback_used": fallback_used, "assessment": quality}
+        # The result this explanation is about, from the rules running now: a page showing an
+        # older stored result can tell that the rules changed since the claim was checked.
+        explained = {"status": finding["status"], "evidence": finding["evidence"]}
+        return {**explanation, "provider": provider_label, "fallback_used": fallback_used, "assessment": quality,
+                "finding": explained}
 
 
 class AuditService:

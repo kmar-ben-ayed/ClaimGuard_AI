@@ -97,9 +97,9 @@ flowchart TD
     A["Normalised claim"] --> B["config(): rules.json, policies.json, services.json"]
     B --> C["baseline(): run R001..R015"]
     C --> D{"Result per rule"}
-    D -->|"data present, check ok"| P["PASS (confidence 0.98)"]
-    D -->|"data present, check violated"| F["FAIL (confidence 0.98)<br/>requires_human_review = true"]
-    D -->|"input missing / unparseable"| U["UNABLE_TO_ASSESS (confidence 0.40)<br/>requires_human_review = true"]
+    D -->|"data present, check ok"| P["PASS (confidence: the rule's PASS track record)"]
+    D -->|"data present, check violated"| F["FAIL (confidence: the rule's FAIL track record)<br/>requires_human_review = true"]
+    D -->|"input missing / unparseable"| U["UNABLE_TO_ASSESS (confidence at most 0.40)<br/>requires_human_review = true"]
     D -->|"rule not applicable"| N["NOT_APPLICABLE"]
     D -->|"no implementation"| NI["NOT_IMPLEMENTED"]
     F --> E["Evidence: JSON-pointer path + value"]
@@ -110,7 +110,14 @@ flowchart TD
     N --> Z
 ```
 
-`confidence_kind` is `"uncalibrated"`: the 0.98 / 0.40 values are a certainty heuristic, not a probability.
+A finding's `confidence` is its rule's measured track record (`rule_engine/track_record.py`): on
+claims whose correct outcome is known, how often the running implementation was right when it gave
+that status, as the 95% Wilson lower bound (600/600 gives 0.994; 14/14 gives 0.785). The known
+outcomes are the official expected results for the challenge's rules, or the outcomes the author
+confirmed while drafting for a rule added later. UNABLE_TO_ASSESS never exceeds 0.40, and a rule
+with no known outcomes has `confidence: null` (`"not_probabilistic"`). `confidence_kind` is
+`"uncalibrated"`: a measured accuracy, not a calibrated probability. The basis of each rule's
+number is served as `track_record` by `GET /api/v1/rules`.
 
 ## 4. AI explanation guardrails
 

@@ -118,20 +118,22 @@ class AuthoringApiTests(unittest.TestCase):
 
     def test_drafted_rule_goes_live_only_after_checks_and_confirmation(self):
         client = self.client(drafter({"action": "check", "spec": TOTAL_LIMIT_SPEC}, PROPOSE_TOTAL_LIMIT))
+        existing = {rule["rule_id"] for rule in json.loads((self.root / "rules" / "rules.json").read_text(encoding="utf-8"))}
         draft = self.submit(client)
-        self.assertEqual(draft["rule_id"], "R018")  # R016 and R017 already exist
+        rule_id = draft["rule_id"]
+        self.assertNotIn(rule_id, existing)  # a new rule gets an id of its own
         self.assertEqual(draft["state"], "awaiting_confirmation")
         self.assertTrue(draft["report"]["passed"], draft["report"]["checks"])
         self.assertIn("claim.total_amount is at most 10000", draft["report"]["readback"])
-        self.assertNotIn("R018", self.evaluated_rule_ids(client))  # not live before confirmation
+        self.assertNotIn(rule_id, self.evaluated_rule_ids(client))  # not live before confirmation
 
         confirmed = client.post(f"/api/v1/rules/drafts/{draft['draft_id']}/confirm", headers=ADMIN).json()
         self.assertEqual(confirmed["state"], "active")
-        self.assertEqual(self.evaluated_rule_ids(client)["R018"], "PASS")  # live without a restart
+        self.assertEqual(self.evaluated_rule_ids(client)[rule_id], "PASS")  # live without a restart
 
         catalogue = json.loads((self.root / "rules" / "rules.json").read_text(encoding="utf-8"))
-        self.assertEqual(catalogue[-1]["rule_id"], "R018")
-        detail = client.get("/api/v1/rules/R018").json()
+        self.assertEqual(catalogue[-1]["rule_id"], rule_id)
+        detail = client.get(f"/api/v1/rules/{rule_id}").json()
         self.assertEqual(detail["active"]["origin"], "agent")
         self.assertEqual(detail["active"]["provenance"]["drafter_model"], "scripted-drafter")
 
@@ -142,8 +144,9 @@ class AuthoringApiTests(unittest.TestCase):
 
     def test_automatic_activation_when_confirmation_is_switched_off(self):
         client = self.client(drafter(PROPOSE_TOTAL_LIMIT), require_author_confirmation=False, independent_reading="advice")
-        self.assertEqual(self.submit(client)["state"], "active")
-        self.assertIn("R018", self.evaluated_rule_ids(client))
+        draft = self.submit(client)
+        self.assertEqual(draft["state"], "active")
+        self.assertIn(draft["rule_id"], self.evaluated_rule_ids(client))
 
     # ------------------------------------------------- questions to the author
 
@@ -299,7 +302,7 @@ class AuthoringApiTests(unittest.TestCase):
         # Nothing was written, so nothing is offered: the admin can only redraft, give examples or cancel.
         self.assertEqual((draft["state"], draft["questions"][-1]["kind"]), ("awaiting_author", "choice"))
         self.assertFalse(any(option.startswith("Use draft") for option in draft["questions"][-1]["options"]))
-        self.assertNotIn("R018", self.evaluated_rule_ids(client))
+        self.assertNotIn(draft["rule_id"], self.evaluated_rule_ids(client))
 
     def test_without_a_model_nothing_is_drafted(self):
         client = self.client()
@@ -333,7 +336,7 @@ class AuthoringApiTests(unittest.TestCase):
         self.assertEqual((draft["state"], draft["questions"][-1]["kind"]), ("awaiting_author", "choice"))
         self.assertFalse(any(option.startswith("Use draft") for option in draft["questions"][-1]["options"]))
         self.assertFalse(next(c for c in draft["report"]["checks"] if c["name"] == "not_constant")["passed"])
-        self.assertNotIn("R018", self.evaluated_rule_ids(client))
+        self.assertNotIn(draft["rule_id"], self.evaluated_rule_ids(client))
 
     # ---------------------------------------------------- access and limits
 
@@ -391,13 +394,21 @@ class AuthoringApiTests(unittest.TestCase):
         self.assertEqual(client.post("/api/v1/rules/R015/deactivate", headers=ADMIN).status_code, 409)
 
     def test_revising_an_existing_rule_bumps_its_version(self):
+        # An admin rule already in the catalogue, not yet implemented.
+        catalogue_path = self.root / "rules" / "rules.json"
+        catalogue = json.loads(catalogue_path.read_text(encoding="utf-8"))
+        rule_id = f"R{max(int(rule['rule_id'][1:]) for rule in catalogue) + 1:03d}"
+        catalogue.append({"rule_id": rule_id, "title": "Earlier admin rule", "severity": "medium",
+                          "logic": "The claim total must be positive.", "corrective_action": "Correct the total.",
+                          "version": "1.0.0", "source": f"rule-authoring/{rule_id}@1.0.0"})
+        catalogue_path.write_text(json.dumps(catalogue, indent=2), encoding="utf-8")
         client = self.client(drafter(PROPOSE_TOTAL_LIMIT), require_author_confirmation=False, independent_reading="advice")
-        draft = self.submit(client, rule_id="R017")
+        draft = self.submit(client, rule_id=rule_id)
         self.assertEqual(draft["state"], "active")
-        catalogue = {rule["rule_id"]: rule for rule in json.loads((self.root / "rules" / "rules.json").read_text(encoding="utf-8"))}
-        self.assertEqual(catalogue["R017"]["version"], "1.0.1")
-        self.assertEqual(catalogue["R017"]["logic"], TOTAL_LIMIT_RULE["logic"])
-        self.assertIn("R017", self.evaluated_rule_ids(client))
+        catalogue = {rule["rule_id"]: rule for rule in json.loads(catalogue_path.read_text(encoding="utf-8"))}
+        self.assertEqual(catalogue[rule_id]["version"], "1.0.1")
+        self.assertEqual(catalogue[rule_id]["logic"], TOTAL_LIMIT_RULE["logic"])
+        self.assertIn(rule_id, self.evaluated_rule_ids(client))
 
     # ------------------------------------------- a small, noisy second reader
 
@@ -472,7 +483,7 @@ class AuthoringApiTests(unittest.TestCase):
         self.assertEqual(draft["state"], "awaiting_confirmation")
         self.assertEqual(oracle_model.calls, [])  # no second reading is made
         self.assertTrue(draft["report"]["cases"])  # the test claims are shown instead
-        self.assertNotIn("R018", self.evaluated_rule_ids(client))
+        self.assertNotIn(draft["rule_id"], self.evaluated_rule_ids(client))
 
     def boundary_case(self, draft):
         """The generated test claim with a total of exactly 10000."""
@@ -500,7 +511,15 @@ class AuthoringApiTests(unittest.TestCase):
         self.assertIn("rule_draft_corrected", self.audit_events(client))
 
         client.post(f"/api/v1/rules/drafts/{draft['draft_id']}/confirm", headers=ADMIN)
-        self.assertEqual(self.evaluated_rule_ids(client)["R018"], "PASS")
+        self.assertEqual(self.evaluated_rule_ids(client)[draft["rule_id"]], "PASS")
+
+        # A new rule has no official outcomes: its confidence is measured on the author's own outcomes.
+        record = client.get(f"/api/v1/rules/{draft['rule_id']}").json()["track_record"]
+        self.assertEqual((record["method"], record["right"], record["total"]), ("author", len(draft["examples"]), len(draft["examples"])))
+        result = next(r for r in client.post("/api/v1/claims/evaluate", json={"claim": self.claim}).json()["results"]
+                      if r["rule_id"] == draft["rule_id"])
+        self.assertEqual(result["confidence_kind"], "uncalibrated")
+        self.assertLess(result["confidence"], 0.5)  # one confirmed outcome is very little evidence
 
     def test_after_a_correction_the_drafter_repairs_its_last_draft(self):
         strictly_below = {**TOTAL_LIMIT_SPEC, "steps": [{"require": {"op": "less_than", "left": {"path": "/total_amount"},
@@ -768,17 +787,17 @@ class AuthoringApiTests(unittest.TestCase):
         self.assertFalse(draft["report"]["passed"])
         self.assertTrue(draft["report"]["code_checks_passed"])
         self.assertTrue(draft["report"]["disagreements"])
-        self.assertNotIn("R018", self.evaluated_rule_ids(client))  # nothing runs before confirmation
+        self.assertNotIn(draft["rule_id"], self.evaluated_rule_ids(client))  # nothing runs before confirmation
         confirmed = client.post(f"/api/v1/rules/drafts/{draft['draft_id']}/confirm", headers=ADMIN)
         self.assertEqual(confirmed.status_code, 200, confirmed.text)
-        self.assertEqual(self.evaluated_rule_ids(client)["R018"], "PASS")
+        self.assertEqual(self.evaluated_rule_ids(client)[draft["rule_id"]], "PASS")
 
     def test_disagreements_are_never_activated_automatically(self):
         client = self.client(drafter(PROPOSE_TOTAL_LIMIT), oracle(strict_reading_until_confirmed),
                              require_author_confirmation=False, independent_reading="advice")
         draft = self.submit(client)
         self.assertEqual(draft["state"], "awaiting_confirmation")
-        self.assertNotIn("R018", self.evaluated_rule_ids(client))
+        self.assertNotIn(draft["rule_id"], self.evaluated_rule_ids(client))
 
     def test_unavailable_second_reading_leaves_the_decision_to_the_author(self):
         def broken(messages):
@@ -786,7 +805,7 @@ class AuthoringApiTests(unittest.TestCase):
         client = self.client(drafter(PROPOSE_TOTAL_LIMIT), ScriptedChatModel([broken] * 50), independent_reading="advice")
         draft = self.submit(client)
         self.assertEqual(draft["state"], "awaiting_confirmation")
-        self.assertNotIn("R018", self.evaluated_rule_ids(client))
+        self.assertNotIn(draft["rule_id"], self.evaluated_rule_ids(client))
 
     def test_a_draft_that_fails_a_code_check_cannot_be_confirmed(self):
         constant = {**TOTAL_LIMIT_SPEC, "steps": [{"require": {"op": "is_present", "value": {"path": "/claim_id"}}}]}

@@ -69,7 +69,7 @@ export interface ExplanationAssessment {
   missing_paths?: string[];
   explanation_grounding: number | null;
   explanation_contradicts_status: boolean;
-  explanation_source: 'llm' | 'skipped' | 'fallback';
+  explanation_source: 'llm' | 'skipped' | 'mock' | 'fallback';
   review_priority: number;
   escalate: boolean;
   escalation_reasons: string[];
@@ -84,6 +84,8 @@ export interface ExplanationResponse {
   provider: string;
   fallback_used: boolean;
   assessment: ExplanationAssessment;
+  /** The result explained, from the rules running now (it may differ from an older stored result). */
+  finding?: { status: string; evidence: Array<{ path: string; value: unknown }> };
 }
 
 export type ReviewAction = 'confirm_issue' | 'dismiss_with_reason' | 'request_information' | 'mark_corrected_for_recheck';

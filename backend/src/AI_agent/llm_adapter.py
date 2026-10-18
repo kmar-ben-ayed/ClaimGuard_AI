@@ -139,11 +139,12 @@ class GroundedExplanationAgent:
         self.provider = provider
 
     def explain(self, finding: dict, rule: dict) -> dict:
+        """The provider's explanation, or the engine's own text, marked by fallback_used."""
         try:
             output = self.provider.explain(finding, rule)
-            return validate_explanation(output, finding)
+            return {**validate_explanation(output, finding), "fallback_used": False}
         except Exception:
-            return deterministic_fallback(finding)
+            return {**deterministic_fallback(finding), "fallback_used": True}
 
 
 class OpenAIExplanationProvider:

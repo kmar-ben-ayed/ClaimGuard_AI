@@ -14,12 +14,12 @@ from normalisation.schema_subset import validate as validate_claim_schema
 from .catalogue import FieldCatalogue, ReferenceData
 from .interpreter import Outcome, evaluate_rule, iso_date
 from .spec_store import SpecStore, default_database, reference_seed_file
+from .track_record import track_record
 
 logger = logging.getLogger(__name__)
 
-# Rule-certainty heuristic (NOT a calibrated probability): exact checks on present data are
-# near-certain; UNABLE_TO_ASSESS means inputs are missing, so confidence is low -> human review.
-CONFIDENCE={'PASS':0.98,'FAIL':0.98,'NOT_APPLICABLE':0.98,'UNABLE_TO_ASSESS':0.40}
+# A result has no confidence of its own: baseline() gives it the rule's measured track record
+# for that status (rule_engine.track_record), or leaves it null when the rule was never measured.
 STATUSES={'PASS','FAIL','UNABLE_TO_ASSESS','NOT_APPLICABLE','NOT_IMPLEMENTED'}
 def load_jsonl(path):
     with open(path,encoding='utf-8') as f:return [json.loads(line) for line in f if line.strip()]
@@ -41,7 +41,7 @@ def make_result(c,r,status,paths,message,line_ids=None):
             'evidence':[{'path':p,'value':pointer(c,p)} for p in dict.fromkeys(paths)],
             'rule_source':r['source'],'explanation':message,
             'corrective_action':r['corrective_action'] if status in ('FAIL','UNABLE_TO_ASSESS') else '',
-            'confidence':CONFIDENCE.get(status),'confidence_kind':'uncalibrated' if status in CONFIDENCE else 'not_probabilistic',
+            'confidence':None,'confidence_kind':'not_probabilistic',
             'requires_human_review':status in ('FAIL','UNABLE_TO_ASSESS'),
             'method':'deterministic','review_status':'unreviewed'}
 
@@ -81,6 +81,7 @@ def config(root, rules_db=None):
         "fields": fields,
         "specs": loaded.active,
         "inactive": loaded.inactive,
+        "root": root,
     }
 
 
@@ -88,12 +89,63 @@ def active_rules(cfg):
     return [rule for rule in cfg["rules"] if rule["rule_id"] in cfg["specs"]]
 
 
+def rule_track_record(cfg, rule_id):
+    """How the active implementation of a rule was validated (None if never measured)."""
+    records = cfg.setdefault("track_records", {})  # per loaded config: rebuilt when the rules change
+    if rule_id not in records:
+        rule = next((r for r in cfg["rules"] if r["rule_id"] == rule_id), None)
+        stored = cfg["specs"].get(rule_id)
+        records[rule_id] = (None if rule is None or stored is None or "root" not in cfg
+                            else track_record(cfg["root"], rule, stored, cfg["reference"]))
+    return records[rule_id]
+
+
 def baseline(c, cfg):
-    """Evaluate every active rule on one claim. Inactive rules are skipped."""
-    return [
-        run_rule(c, rule, cfg["specs"][rule["rule_id"]].spec, cfg["reference"])
-        for rule in active_rules(cfg)
-    ]
+    """Evaluate every active rule on one claim. Inactive rules are skipped.
+
+    Each finding's confidence is its rule's measured track record for the status it gave."""
+    results = []
+    for rule in active_rules(cfg):
+        result = run_rule(c, rule, cfg["specs"][rule["rule_id"]].spec, cfg["reference"])
+        record = rule_track_record(cfg, rule["rule_id"])
+        confidence = record.confidence(result["status"]) if record else None
+        if confidence is not None:
+            result["confidence"], result["confidence_kind"] = confidence, "uncalibrated"
+        results.append(result)
+    return results
+
+
+def with_current_confidence(results, cfg):
+    """Stored results with the confidence their rule has today (copies; the stored ones stay).
+
+    A finding's confidence is its rule's track record, which can change after the result was
+    stored (new measurement, new data). Only a result from the rule's current version (same
+    rule_version and rule_source) is refreshed: one from an older version keeps its own."""
+    rules = {rule["rule_id"]: rule for rule in cfg["rules"]}
+    refreshed = []
+    for result in results:
+        rule = rules.get(result.get("rule_id")) if isinstance(result, dict) else None
+        if rule is None or result.get("rule_version") != rule.get("version") or result.get("rule_source") != rule.get("source"):
+            refreshed.append(result)
+            continue
+        record = rule_track_record(cfg, rule["rule_id"])
+        confidence = record.confidence(result.get("status")) if record else None
+        refreshed.append({**result, "confidence": confidence,
+                          "confidence_kind": "uncalibrated" if confidence is not None else "not_probabilistic"})
+    return refreshed
+
+
+def deciding_paths(claim, rule_id, cfg):
+    """The evidence paths that decided a rule's result on a claim (see interpreter.Outcome).
+
+    Kept out of the result itself, whose shape is fixed by schemas/result.schema.json."""
+    stored = cfg["specs"].get(rule_id)
+    if stored is None:
+        return []
+    try:
+        return evaluate_rule(stored.spec, claim, cfg["reference"]).deciding_paths
+    except Exception:  # as run_rule: the result is UNABLE_TO_ASSESS and nothing decided it
+        return []
 
 
 def run_rule(claim, rule, spec, reference):

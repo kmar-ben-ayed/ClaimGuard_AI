@@ -97,6 +97,11 @@ class Outcome:
     message: str
     affected_line_ids: list[str] = field(default_factory=list)
     evidence: list[tuple[str, Any]] = field(default_factory=list)
+    # The evidence paths read by the steps that decided the status: the failed checks for FAIL,
+    # the undecidable steps for UNABLE_TO_ASSESS, the passed checks for PASS, the scope tests
+    # that excluded the claim for NOT_APPLICABLE. A subset of evidence (missing values have no
+    # entry there, so a step that only read missing values adds nothing).
+    deciding_paths: list[str] = field(default_factory=list)
 
 
 def evaluate_rule(spec: RuleSpec, claim: dict[str, Any], reference: ReferenceData) -> Outcome:
@@ -111,6 +116,7 @@ def evaluate_rule(spec: RuleSpec, claim: dict[str, Any], reference: ReferenceDat
         message=getattr(spec.messages, status),
         affected_line_ids=list(dict.fromkeys(run.failed_line_ids)),
         evidence=list(run.evidence.items()),
+        deciding_paths=[path for path in run.deciding[status] if path in run.evidence],
     )
 
 
@@ -162,6 +168,9 @@ class _Run:
         self.operations = 0
         self.evidence: dict[str, Any] = {}
         self.failed_line_ids: list[str] = []
+        # status -> the evidence paths read by the steps that gave it (insertion-ordered)
+        self.deciding: dict[str, dict[str, None]] = {status: {} for status in (PASS, FAIL, UNABLE, NOT_APPLICABLE)}
+        self._reading: list[dict[str, None]] = []
 
     def tick(self) -> None:
         self.operations += 1
@@ -176,18 +185,19 @@ class _Run:
         for step in steps:
             self.tick()
             if isinstance(step, NeedStep):
-                if self.condition(step.need, scope) is not True:
+                if self.watched(step.need, scope, lambda result: None if result is True else UNABLE) is not True:
                     tally.unknown = True
                     break
             elif isinstance(step, OnlyIfStep):
-                applies = self.condition(step.only_if, scope)
+                applies = self.watched(step.only_if, scope, lambda result: {None: UNABLE, False: NOT_APPLICABLE}.get(result))
                 if applies is None:
                     tally.unknown = True
                     break
                 if applies is False:
                     break
             elif isinstance(step, RequireStep):
-                result = self.condition(step.require, scope)
+                result = self.watched(step.require, scope, lambda result: (
+                    PASS if result is True else FAIL if result is False and step.otherwise == FAIL else UNABLE))
                 if result is True:
                     tally.checked = True
                 elif result is False and step.otherwise == FAIL:
@@ -199,6 +209,18 @@ class _Run:
             elif isinstance(step, ForEachStep):
                 self.for_each(step, scope, tally)
         return tally
+
+    def watched(self, node: Node, scope: Scope, gives) -> bool | None:
+        """Evaluate a step's condition, remembering the paths it read under the status it gives."""
+        self._reading.append({})
+        try:
+            result = self.condition(node, scope)
+        finally:
+            read = self._reading.pop()
+        status = gives(result)
+        if status is not None:
+            self.deciding[status].update(read)
+        return result
 
     def for_each(self, step: ForEachStep, scope: Scope, tally: _Tally) -> None:
         collection = self.resolve(step.for_each, scope)
@@ -370,6 +392,8 @@ class _Run:
         if bound.pointer and not isinstance(bound.value, (dict, list)):
             if bound.pointer in self.evidence or len(self.evidence) < MAX_EVIDENCE:
                 self.evidence[bound.pointer] = bound.value
+            for reading in self._reading:
+                reading[bound.pointer] = None
 
     def config(self, node: ConfigValue, scope: Scope) -> Any:
         if node.config == "providers":

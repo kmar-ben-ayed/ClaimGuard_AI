@@ -1,4 +1,4 @@
-import unittest,sys,json,copy,tempfile
+import unittest,sys,json,copy,tempfile,shutil
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT/'src'));import paths
 from src.rule_engine.engine_core import config,load_jsonl,baseline,validate_transport
@@ -67,10 +67,24 @@ class StarterTests(unittest.TestCase):
         self.c['currency']='USD'
         self.assertEqual(self.result('R015')['status'],'FAIL')
     def test_rules_without_an_active_spec_are_not_evaluated(self):
-        rule_ids = [result["rule_id"] for result in baseline(self.c, self.cfg)]
-        self.assertNotIn("R016", rule_ids)
-        self.assertNotIn("R017", rule_ids)
-        self.assertEqual(self.cfg["inactive"]["R017"], "no active implementation")
+        unimplemented = {"rule_id": "R999", "title": "Not implemented", "severity": "low", "logic": "No spec yet.",
+                         "corrective_action": "None.", "version": "1.0.0", "source": "rule-authoring/R999@1.0.0"}
+        cfg = dict(self.cfg, rules=self.cfg["rules"] + [unimplemented])
+        rule_ids = [result["rule_id"] for result in baseline(self.c, cfg)]
+        self.assertEqual(rule_ids, [rule["rule_id"] for rule in self.cfg["rules"]])
+        self.assertNotIn(unimplemented["rule_id"], rule_ids)
+    def test_a_catalogue_rule_without_a_spec_is_reported_inactive(self):
+        unimplemented = {"rule_id": "R999", "title": "Not implemented", "severity": "low", "logic": "No spec yet.",
+                         "corrective_action": "None.", "version": "1.0.0", "source": "rule-authoring/R999@1.0.0"}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "backend"
+            for folder in ("rules", "schemas"):
+                shutil.copytree(ROOT / folder, root / folder)
+            catalogue = json.loads((root / "rules" / "rules.json").read_text(encoding="utf-8"))
+            (root / "rules" / "rules.json").write_text(json.dumps(catalogue + [unimplemented], indent=2), encoding="utf-8")
+            cfg = config(root)  # through the spec store, as the app loads it
+            self.assertEqual(cfg["inactive"]["R999"], "no active implementation")
+            self.assertNotIn("R999", [result["rule_id"] for result in baseline(self.c, cfg)])
     def test_scorer_rejects_missing_pair(self):
         claims = load_jsonl(ROOT/'data'/'development'/'claims.jsonl')[:10]
         gold = load_jsonl(ROOT/'data'/'development'/'expected_results.jsonl')[:10]

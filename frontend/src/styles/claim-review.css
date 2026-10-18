@@ -1236,3 +1236,38 @@
     transition: opacity 150ms ease;
   }
 }
+.inspector-confidence {
+  padding: 12px 14px;
+  border: 1px solid var(--border2);
+  border-radius: 8px;
+  background: var(--surface-soft, var(--inset));
+}
+.inspector-confidence-figure {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin: 0 0 6px;
+  color: var(--ink);
+}
+.inspector-confidence-figure strong {
+  font-family: var(--font-heading);
+  font-size: 1.5rem;
+  font-weight: 700;
+  line-height: 1.2;
+}
+.inspector-confidence-figure span {
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+.inspector-confidence-why {
+  margin: 4px 0 0;
+  font-size: 0.875rem;
+  line-height: 1.55;
+  color: var(--ink);
+}
+.inspector-confidence-note {
+  margin: 8px 0 0;
+  font-size: 0.75rem;
+  color: var(--muted);
+}

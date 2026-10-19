@@ -1,31 +1,36 @@
 import { useState } from 'react';
+import { useLocation } from 'react-router-dom';
 import Sentinel from '../components/Sentinel';
 
 type LoginState = 'idle' | 'loading' | 'error' | 'forgot' | 'forgot-loading';
 
 interface LoginProps {
-  onLogin: (email: string) => void;
+  onLogin: (email: string, password: string) => Promise<void>;
 }
 
 export default function Login({ onLogin }: LoginProps) {
+  const location = useLocation();
+  const invitationAccepted = Boolean(
+    (location.state as { invitationAccepted?: boolean } | null)?.invitationAccepted,
+  );
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [remember, setRemember] = useState(false);
   const [loginState, setLoginState] = useState<LoginState>('idle');
+  const [loginError, setLoginError] = useState('Invalid email or password.');
   const [forgotEmail, setForgotEmail] = useState('');
   const [forgotSent, setForgotSent] = useState(false);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!email || !password) return;
     setLoginState('loading');
-    setTimeout(() => {
-      if (password === 'wrong') {
-        setLoginState('error');
-      } else {
-        onLogin(email);
-      }
-    }, 1200);
+    try {
+      await onLogin(email, password);
+    } catch (error) {
+      setLoginError(error instanceof Error ? error.message : 'Sign-in failed.');
+      setLoginState('error');
+    }
   };
 
   const handleForgot = (e: React.FormEvent) => {
@@ -199,6 +204,19 @@ export default function Login({ onLogin }: LoginProps) {
                 <p style={{ fontSize: '0.9375rem', color: 'var(--text-secondary)' }}>
                   Sign in to ClaimGuard AI
                 </p>
+                {invitationAccepted && (
+                  <p role="status" style={{
+                    marginTop: 14,
+                    padding: 12,
+                    borderRadius: 8,
+                    color: 'var(--status-pass-ink)',
+                    background: 'var(--status-pass-bg)',
+                    border: '1px solid var(--status-pass-border)',
+                    fontSize: '0.875rem',
+                  }}>
+                    Your invitation is accepted. You can now sign in.
+                  </p>
+                )}
               </div>
 
               {/* Error */}
@@ -222,7 +240,7 @@ export default function Login({ onLogin }: LoginProps) {
                     <path d="M8 5v3.5M8 10.5v.5" stroke="var(--status-fail)" strokeWidth="1.3" strokeLinecap="round" />
                   </svg>
                   <span style={{ fontSize: '0.875rem', color: 'var(--status-fail-ink)', fontWeight: 500 }}>
-                    Invalid email or password.
+                    {loginError}
                   </span>
                 </div>
               )}

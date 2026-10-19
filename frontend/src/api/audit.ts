@@ -6,6 +6,7 @@ export interface BackendAuditEvent {
   event_type: string;
   claim_id?: string | null;
   actor: string;
+  actor_name?: string | null;
   payload: Record<string, unknown>;
   prev_hash: string;
   entry_hash: string;
@@ -29,10 +30,6 @@ export interface AuditChainExport {
   entries: BackendAuditEvent[];
 }
 
-function currentActor(): string {
-  return sessionStorage.getItem('claimguard-demo-actor') || 'unknown-reviewer';
-}
-
 export function getAuditEvents(limit = 100, offset = 0, signal?: AbortSignal): Promise<AuditEventsResponse> {
   return apiFetch<AuditEventsResponse>(`/api/v1/audit/events?limit=${limit}&offset=${offset}`, { signal });
 }
@@ -46,15 +43,12 @@ export function getAuditExport(signal?: AbortSignal): Promise<AuditChainExport> 
 }
 
 export function recordReviewOpened(claimId: string, visitId: string): Promise<void> {
-  const actor = currentActor();
   return apiFetch<void>('/api/v1/reviews/opened', {
     method: 'POST',
     body: JSON.stringify({
       claim_id: claimId,
-      actor,
       visit_id: visitId,
       opened_at: new Date().toISOString(),
     }),
-    headers: { 'X-Actor': actor },
   });
 }

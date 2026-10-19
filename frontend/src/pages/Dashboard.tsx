@@ -1,72 +1,11 @@
 import { useEffect, useState } from 'react';
 import Sentinel from '../components/Sentinel';
-import type { SentinelState } from '../components/Sentinel';
 import { getAuditEvents, type BackendAuditEvent } from '../api/audit';
 import { datasetToClaimRows, getIngestedClaims, type ClaimRow } from '../api/claims';
 
 interface DashboardProps {
   onNavigate: (page: string, claimId?: string) => void;
 }
-
-const QUEUE_ITEMS = [
-  {
-    id: 'CLM-10482',
-    provider: 'Meridian Health Group',
-    service: 'Sep 15, 2026',
-    findings: 4,
-    status: 'review',
-    statusLabel: 'Needs Review',
-    updated: '12 min ago',
-    sentinel: 'review' as SentinelState,
-  },
-  {
-    id: 'CLM-10479',
-    provider: 'Northside Clinic',
-    service: 'Sep 13, 2026',
-    findings: 1,
-    status: 'uncertain',
-    statusLabel: 'Unable to Assess',
-    updated: '1h ago',
-    sentinel: 'uncertain' as SentinelState,
-  },
-  {
-    id: 'CLM-10477',
-    provider: 'Metro Health Partners',
-    service: 'Sep 12, 2026',
-    findings: 3,
-    status: 'review',
-    statusLabel: 'Needs Review',
-    updated: '2h ago',
-    sentinel: 'review' as SentinelState,
-  },
-  {
-    id: 'CLM-10476',
-    provider: 'Riverside Medical Center',
-    findings: 1,
-    status: 'fail',
-    statusLabel: 'Failed',
-    updated: '4h ago',
-    sentinel: 'fail' as SentinelState,
-  },
-  {
-    id: 'CLM-10474',
-    provider: 'Summit Care Associates',
-    service: 'Sep 10, 2026',
-    findings: 2,
-    status: 'review',
-    statusLabel: 'Needs Review',
-    sentinel: 'review' as SentinelState,
-  },
-];
-
-const ACTIVITY = [
-  { time: '10:33:02', event: 'REVIEW_ACTION', actor: 'Marwen Agrebi', detail: 'CLM-10481 · Request information submitted', type: 'human' },
-  { time: '10:31:03', event: 'RUN_COMPLETED', actor: 'System', detail: 'Run RUN-4821 · 24 claims · 98.2% status accuracy', type: 'system' },
-  { time: '10:28:44', event: 'CLAIM_RECEIVED', actor: 'System', detail: 'CLM-10482 · Meridian Health Group · $2,840.00', type: 'system' },
-  { time: '10:15:21', event: 'REVIEW_ACTION', actor: 'James Park', detail: 'CLM-10480 · Issue confirmed → escalated', type: 'human' },
-  { time: '09:58:07', event: 'RULE_EVALUATED', actor: 'System', detail: 'R008 → FAIL · CLM-10479 · Auth reference missing', type: 'rule' },
-  { time: '09:44:12', event: 'RUN_STARTED', actor: 'System', detail: 'Run RUN-4820 · Pacific Medical dataset', type: 'system' },
-];
 
 const STATUS_COLORS: Record<string, { bg: string; text: string; border: string; dot: string }> = {
   review: { bg: 'var(--status-review-bg)', text: 'var(--status-review)', border: 'var(--status-review-border)', dot: 'var(--status-review)' },
@@ -86,6 +25,7 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
   const [claims, setClaims] = useState<ClaimRow[]>([]);
   const [activity, setActivity] = useState<BackendAuditEvent[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -95,9 +35,11 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
     ]).then(([ingested, audit]) => {
       setClaims(datasetToClaimRows(ingested));
       setActivity(audit.events);
-    }).catch(() => {
+      setLoadError(null);
+    }).catch((cause: unknown) => {
       setClaims([]);
       setActivity([]);
+      setLoadError(cause instanceof Error ? cause.message : 'PostgreSQL data could not be loaded.');
     }).finally(() => setLoading(false));
     return () => controller.abort();
   }, []);
@@ -128,7 +70,7 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
     {
       label: 'Claims processed',
       value: String(claims.length),
-      change: 'Accumulated locally',
+      change: 'Stored in PostgreSQL',
       changePos: null,
       sub: `${reviewClaims.length} need review`,
       icon: (
@@ -158,7 +100,7 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
       value: String(statusCounts.uncertain || 0),
       change: 'Awaiting evidence',
       changePos: null,
-      sub: '3 pending info',
+      sub: `${statusCounts.uncertain || 0} pending claims`,
       icon: (
         <svg width="18" height="18" viewBox="0 0 18 18" fill="none">
           <circle cx="9" cy="9" r="7" stroke="var(--status-uta-ink)" strokeWidth="1.5"/>
@@ -170,9 +112,9 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
     {
       label: 'Issues detected',
       value: String(claims.reduce((total, claim) => total + claim.findings, 0)),
-      change: 'Across accumulated claims',
+      change: 'Across ingested claims',
       changePos: null,
-      sub: 'R008 most frequent',
+      sub: 'Based on stored findings',
       icon: (
         <svg width="18" height="18" viewBox="0 0 18 18" fill="none">
           <path d="M9 2l7 13H2L9 2z" stroke="var(--status-fail-ink)" strokeWidth="1.5" strokeLinejoin="round"/>
@@ -193,13 +135,19 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
             Claims operations
           </h1>
           <p style={{ fontSize: '0.9375rem', color: 'var(--text-secondary)' }}>
-            23 claims await review. Three are marked urgent.
+            {loading
+              ? 'Loading claims from PostgreSQL…'
+              : loadError
+                ? `Could not load PostgreSQL data: ${loadError}`
+                : claims.length === 0
+                ? 'No claims have been ingested into PostgreSQL yet.'
+                : `${reviewClaims.length} of ${claims.length} stored claims need review.`}
           </p>
         </div>
         <div className="dashboard-header-actions">
           <div className="sc-badge">
             <span className="sc-dot" />
-            Fri, Sep 25, 2026
+            PostgreSQL
           </div>
           <button
             onClick={() => onNavigate('review-queue')}
@@ -375,7 +323,7 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
               <button onClick={() => onNavigate('runs')} className="text-action">Run details</button>
             </div>
             <dl className="run-context">
-              <div><dt>Source</dt><dd>Accumulated store</dd></div>
+              <div><dt>Source</dt><dd>PostgreSQL</dd></div>
               <div><dt>Claims evaluated</dt><dd>{claims.length}</dd></div>
               <div><dt>Ruleset</dt><dd>Configured backend rules</dd></div>
               <div><dt>Last event</dt><dd>{activity[0] ? new Date(activity[0].timestamp).toLocaleTimeString() : '—'}</dd></div>
@@ -392,6 +340,11 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
               <button onClick={() => onNavigate('audit')} className="text-action">Audit trail</button>
             </div>
             <div className="activity-list">
+              {activity.length === 0 && (
+                <p style={{ color: 'var(--text-tertiary)', fontSize: '0.8125rem' }}>
+                  No audit events have been recorded yet.
+                </p>
+              )}
               {activity.map((a, i) => (
                 <div key={i} style={{ display: 'flex', gap: 10, position: 'relative' }}>
                   {/* Timeline line */}

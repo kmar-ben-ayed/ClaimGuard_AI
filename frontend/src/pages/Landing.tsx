@@ -613,13 +613,13 @@ export default function Landing({ onEnterApp }: LandingProps) {
                   <Sentinel state="review" size={40} />
                   <div>
                     <div style={{ fontSize: '0.6875rem', color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 3 }}>
-                      Claim under review
+                      Illustrative claim preview
                     </div>
                     <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.875rem', fontWeight: 600, color: 'var(--text-primary)' }}>
                       CLM-10482
                     </div>
                     <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginTop: 3 }}>
-                      Meridian Health Group · Sep 15, 2026
+                      Example only · not loaded from the database
                     </div>
                   </div>
                 </div>
@@ -1097,11 +1097,14 @@ export default function Landing({ onEnterApp }: LandingProps) {
           <div className="sc-glass-card" style={{ padding: 24, maxWidth: 800, margin: '0 auto', textAlign: 'left' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20, paddingBottom: 16, borderBottom: '1px solid var(--border)', gap: 12, flexWrap: 'wrap' }}>
               <div>
+                <div style={{ fontSize: '0.625rem', color: 'var(--text-tertiary)', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 3 }}>
+                  Illustrative example · not a stored claim
+                </div>
                 <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.875rem', color: 'var(--accent)', fontWeight: 700 }}>
                   CLM-10482
                 </div>
                 <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginTop: 2 }}>
-                  Meridian Health Group · Dr. Sarah Chen
+                  Example member and provider details
                 </div>
               </div>
               <div

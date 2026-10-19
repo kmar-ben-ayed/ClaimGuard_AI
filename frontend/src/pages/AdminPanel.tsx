@@ -79,6 +79,17 @@ const SECTION_HDR: React.CSSProperties = {
   borderBottom: "1px solid var(--card-border)",
 };
 
+type UserInvitationView = {
+  id: string;
+  email: string;
+  display_name: string;
+  role: string;
+  status: string;
+  email_status: string | null;
+  created_at: string;
+  expires_at: string;
+};
+
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div style={FIELD_WRAP}>
@@ -394,9 +405,18 @@ function blankItem(file: string): any {
 
 export default function AdminPanel() {
   const [activeFile, setActiveFile] = useState("rules.json");
+  const [activeSection, setActiveSection] = useState<"rules" | "invitations">("rules");
   const [data, setData] = useState<any[]>([]);
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
+  const [creatingInvitation, setCreatingInvitation] = useState(false);
+  const [invitationAction, setInvitationAction] = useState<string | null>(null);
+  const [invitations, setInvitations] = useState<UserInvitationView[]>([]);
+  const [newInvitation, setNewInvitation] = useState({
+    email: "",
+    display_name: "",
+    role: "reviewer" as "reviewer" | "auditor",
+  });
   const [toast, setToast] = useState<{ type: "success" | "error"; msg: string } | null>(null);
   const [dirty, setDirty] = useState(false);
 
@@ -423,6 +443,16 @@ export default function AdminPanel() {
 
   useEffect(() => { loadData(); }, [loadData]);
 
+  const loadInvitations = useCallback(() => {
+    apiFetch<{ invitations: UserInvitationView[] }>("/api/v1/auth/invitations")
+      .then(response => setInvitations(response.invitations))
+      .catch(error => showToast("error", error.message));
+  }, []);
+
+  useEffect(() => {
+    if (activeSection === "invitations") loadInvitations();
+  }, [activeSection, loadInvitations]);
+
   const buildPayload = () => {
     if (activeFile === "services.json") {
       const obj: Record<string, any> = {};
@@ -447,6 +477,44 @@ export default function AdminPanel() {
       .then(response => { showToast("success", response.message || "Saved successfully"); setDirty(false); })
       .catch(e => showToast("error", e.message))
       .finally(() => setSaving(false));
+  };
+
+  const handleCreateInvitation = (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setCreatingInvitation(true);
+    apiFetch<{ id: string; email: string; display_name: string; role: string; status: string }>(
+      "/api/v1/auth/invitations",
+      {
+        method: "POST",
+        body: JSON.stringify(newInvitation),
+      },
+    )
+      .then(invitation => {
+        showToast("success", `Invitation queued for ${invitation.email}. They will set their own password.`);
+        setNewInvitation({ email: "", display_name: "", role: "reviewer" });
+        loadInvitations();
+      })
+      .catch(error => {
+        showToast("error", error.message);
+        loadInvitations();
+      })
+      .finally(() => setCreatingInvitation(false));
+  };
+
+  const handleInvitationAction = async (id: string, action: "resend" | "revoke") => {
+    setInvitationAction(`${id}:${action}`);
+    try {
+      await apiFetch(
+        `/api/v1/auth/invitations/${id}/${action}`,
+        { method: "POST" },
+      );
+      showToast("success", action === "resend" ? "Invitation email queued again." : "Invitation revoked.");
+      loadInvitations();
+    } catch (error) {
+      showToast("error", error instanceof Error ? error.message : "Invitation action failed.");
+    } finally {
+      setInvitationAction(null);
+    }
   };
 
   const handleDiscard = () => {
@@ -520,21 +588,166 @@ export default function AdminPanel() {
 
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
         <div>
-          <span className="sc-eyebrow">Configuration</span>
+          <span className="sc-eyebrow">Administration</span>
           <h1 style={{ fontSize: "1.5rem", fontWeight: 700, letterSpacing: "-0.03em", color: "var(--text-primary)", margin: "10px 0 4px" }}>
-            System Rules Admin
+            {activeSection === "invitations" ? "User invitations" : "System Rules Admin"}
           </h1>
           <p style={{ fontSize: "0.875rem", color: "var(--text-secondary)" }}>
-            Manage core configurations. Changes are written directly to the backend JSON files.
+            {activeSection === "invitations"
+              ? "Invite team members. They set their own password using a secure one-time link."
+              : "Manage core rules, policies, diagnoses, providers, and services."}
           </p>
         </div>
-        {dirty && (
+        {activeSection === "rules" && dirty && (
           <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 14px", borderRadius: 8, background: "color-mix(in srgb, var(--accent) 10%, transparent)", border: "1px solid color-mix(in srgb, var(--accent) 30%, transparent)", fontSize: "0.8125rem", fontWeight: 600, color: "var(--accent)" }}>
             Unsaved changes
           </div>
         )}
       </div>
 
+      <div role="tablist" aria-label="Administration sections" style={{ display: "flex", gap: 8 }}>
+        {[
+          { id: "rules" as const, label: "Rules & configuration" },
+          { id: "invitations" as const, label: "User invitations" },
+        ].map(section => (
+          <button
+            key={section.id}
+            type="button"
+            role="tab"
+            aria-selected={activeSection === section.id}
+            onClick={() => setActiveSection(section.id)}
+            style={{
+              border: `1px solid ${activeSection === section.id ? "var(--accent)" : "var(--card-border)"}`,
+              borderRadius: 8,
+              padding: "8px 14px",
+              background: activeSection === section.id ? "var(--accent)" : "var(--card-bg)",
+              color: activeSection === section.id ? "#fff" : "var(--text-secondary)",
+              fontSize: "0.85rem",
+              fontWeight: 600,
+              cursor: "pointer",
+            }}
+          >
+            {section.label}
+          </button>
+        ))}
+      </div>
+
+      {activeSection === "invitations" ? (
+        <section
+          aria-labelledby="invite-user-heading"
+          style={{
+            width: "100%",
+            background: "var(--card-bg)",
+            border: "1px solid var(--card-border)",
+            borderRadius: 12,
+            boxShadow: "var(--card-shadow)",
+            padding: 24,
+          }}
+        >
+          <h2 id="invite-user-heading" style={{ margin: "0 0 8px", color: "var(--text-primary)", fontSize: "1.1rem" }}>
+            Invite a team member
+          </h2>
+          <p style={{ margin: "0 0 22px", color: "var(--text-secondary)", fontSize: "0.875rem", lineHeight: 1.5 }}>
+            The invitee receives a one-time link that expires after 24 hours and chooses their own password. Administrators cannot see or set that password.
+          </p>
+          <form onSubmit={handleCreateInvitation} style={{ display: "grid", gridTemplateColumns: "1fr 1fr 180px auto", gap: "0 16px", alignItems: "end" }}>
+            <Field label="Display name">
+              <input
+                style={INPUT_STYLE}
+                value={newInvitation.display_name}
+                onChange={event => setNewInvitation(current => ({ ...current, display_name: event.target.value }))}
+                autoComplete="name"
+                maxLength={120}
+                required
+              />
+            </Field>
+            <Field label="Email">
+              <input
+                type="email"
+                style={INPUT_STYLE}
+                value={newInvitation.email}
+                onChange={event => setNewInvitation(current => ({ ...current, email: event.target.value }))}
+                autoComplete="email"
+                maxLength={320}
+                required
+              />
+            </Field>
+            <Field label="Access role">
+              <select
+                style={INPUT_STYLE}
+                value={newInvitation.role}
+                onChange={event => setNewInvitation(current => ({ ...current, role: event.target.value as "reviewer" | "auditor" }))}
+              >
+                <option value="reviewer">Reviewer</option>
+                <option value="auditor">Auditor</option>
+              </select>
+            </Field>
+            <button type="submit" disabled={creatingInvitation} className="btn btn-primary" style={{ padding: "9px 18px", marginBottom: 14, opacity: creatingInvitation ? 0.7 : 1 }}>
+              {creatingInvitation ? "Sending..." : "Send invitation"}
+            </button>
+          </form>
+
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", margin: "20px 0 10px" }}>
+            <h3 style={{ margin: 0, color: "var(--text-primary)", fontSize: "0.95rem" }}>Recent invitations</h3>
+            <button type="button" onClick={loadInvitations} className="btn btn-secondary" style={{ padding: "6px 10px", fontSize: "0.78rem" }}>
+              Refresh status
+            </button>
+          </div>
+          <div style={{ overflowX: "auto" }}>
+            <table style={{ width: "100%", borderCollapse: "collapse", textAlign: "left", fontSize: "0.85rem" }}>
+              <thead>
+                <tr style={{ color: "var(--text-secondary)", borderBottom: "1px solid var(--card-border)" }}>
+                  <th style={{ padding: "10px 8px" }}>Person</th>
+                  <th style={{ padding: "10px 8px" }}>Role</th>
+                  <th style={{ padding: "10px 8px" }}>Status</th>
+                  <th style={{ padding: "10px 8px" }}>Email delivery</th>
+                  <th style={{ padding: "10px 8px" }}>Expires</th>
+                  <th style={{ padding: "10px 8px" }}>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {invitations.map(invitation => (
+                  <tr key={invitation.id} style={{ borderBottom: "1px solid var(--card-border)", color: "var(--text-primary)" }}>
+                    <td style={{ padding: "10px 8px" }}>
+                      <div>{invitation.display_name}</div>
+                      <div style={{ color: "var(--text-secondary)", fontSize: "0.78rem" }}>{invitation.email}</div>
+                    </td>
+                    <td style={{ padding: "10px 8px", textTransform: "capitalize" }}>{invitation.role}</td>
+                    <td style={{ padding: "10px 8px", textTransform: "capitalize" }}>{invitation.status}</td>
+                    <td style={{ padding: "10px 8px", textTransform: "capitalize" }}>
+                      {invitation.email_status ?? "not queued"}
+                    </td>
+                    <td style={{ padding: "10px 8px" }}>{new Date(invitation.expires_at).toLocaleString()}</td>
+                    <td style={{ padding: "10px 8px", whiteSpace: "nowrap" }}>
+                      {invitation.status === "pending" || invitation.status === "expired" ? (
+                        <>
+                          <button
+                            type="button"
+                            disabled={invitationAction !== null}
+                            onClick={() => handleInvitationAction(invitation.id, "resend")}
+                            style={{ marginRight: 8, color: "var(--accent)", background: "transparent", border: 0, cursor: "pointer" }}
+                          >Resend</button>
+                          {invitation.status === "pending" && (
+                            <button
+                              type="button"
+                              disabled={invitationAction !== null}
+                              onClick={() => handleInvitationAction(invitation.id, "revoke")}
+                              style={{ color: "var(--status-fail-ink)", background: "transparent", border: 0, cursor: "pointer" }}
+                            >Revoke</button>
+                          )}
+                        </>
+                      ) : "—"}
+                    </td>
+                  </tr>
+                ))}
+                {invitations.length === 0 && (
+                  <tr><td colSpan={6} style={{ padding: 16, textAlign: "center", color: "var(--text-secondary)" }}>No invitations yet.</td></tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      ) : (
       <div style={{ display: "flex", gap: 20, flex: 1, minHeight: 0 }}>
         <div style={{ width: 230, display: "flex", flexDirection: "column", gap: 6 }}>
           {FILES.map(f => {
@@ -627,6 +840,7 @@ export default function AdminPanel() {
           </div>
         </div>
       </div>
+      )}
     </div>
   );
 }

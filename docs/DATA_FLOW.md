@@ -11,7 +11,7 @@ sequenceDiagram
     participant ADP as CSV / FHIR adapters
     participant CLS as ClaimService
     participant RE as Rule engine (R001-R015)
-    participant DB as SQLite ingestion store
+    participant DB as PostgreSQL ingestion store
     participant AUD as AuditLogger
     participant EXS as ExplanationService
     participant LLM as LLM provider
@@ -58,7 +58,7 @@ sequenceDiagram
     API-->>UI: explanation + recommendation + assessment
 
     R->>UI: Choose action + reason
-    UI->>API: POST /api/v1/reviews (X-Actor header)
+    UI->>API: POST /api/v1/reviews (bearer token)
     API->>AUD: log_human_decision (reason stored as SHA-256 hash)
     API-->>UI: 201 audit_index + entry_hash
     UI->>API: GET /api/v1/audit/verify
@@ -94,7 +94,7 @@ Line keys: `line_id, service_code, service_date, modifier, quantity, unit_price,
 
 ```mermaid
 flowchart TD
-    A["Normalised claim"] --> B["config(): rules.json, policies.json, services.json"]
+    A["Normalised claim"] --> B["active ruleset snapshot from PostgreSQL"]
     B --> C["baseline(): run R001..R015"]
     C --> D{"Result per rule"}
     D -->|"data present, check ok"| P["PASS (confidence 0.98)"]

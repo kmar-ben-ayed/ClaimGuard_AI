@@ -220,14 +220,10 @@ export async function postReview(
       claim_id: claimId,
       rule_id: ruleId,
       action,
-      actor: sessionStorage.getItem('claimguard-demo-actor') || 'unknown-reviewer',
       reason,
       created_at: new Date().toISOString(),
       original_status: originalStatus,
     }),
-    headers: {
-      'X-Actor': sessionStorage.getItem('claimguard-demo-actor') || 'unknown-reviewer',
-    },
     signal,
   });
 }

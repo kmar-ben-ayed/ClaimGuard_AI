@@ -4,8 +4,10 @@ import Sentinel from './components/Sentinel';
 import SearchModal from './components/SearchModal';
 import { useTheme, type ThemeMode } from './hooks/useTheme';
 import { getIngestedClaims } from './api/claims';
+import { getCurrentUser, login, type CurrentUser } from './api/client';
 
 const Login = lazy(() => import('./pages/Login'));
+const AcceptInvitation = lazy(() => import('./pages/AcceptInvitation'));
 const Landing = lazy(() => import('./pages/Landing'));
 const Dashboard = lazy(() => import('./pages/Dashboard'));
 const Claims = lazy(() => import('./pages/Claims'));
@@ -177,49 +179,28 @@ const BREADCRUMB_LABELS: Partial<Record<Page, string>> = {
   profile: 'Profile & Preferences',
 };
 
+function userRoleLabel(role: CurrentUser['role']): string {
+  return role === 'admin' ? 'Administrator' : role === 'reviewer' ? 'Reviewer' : 'Auditor';
+}
+
+function userInitials(displayName: string): string {
+  return displayName
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map(part => part[0]?.toLocaleUpperCase() ?? '')
+    .join('') || '?';
+}
+
 // ── Notifications ──────────────────────────────────────────────────────────
-const NOTIFICATIONS = [
-  {
-    id: 1,
-    title: 'New high-priority claim assigned to you',
-    body: 'CLM-10480 — Valley Behavioral Sciences',
-    time: '2 min ago',
-    read: false,
-    icon: 'alert',
-  },
-  {
-    id: 2,
-    title: 'Claim requires review',
-    body: 'CLM-10479 — Summit Psychiatry Clinic flagged by RUN-4821',
-    time: '8 min ago',
-    read: false,
-    icon: 'review',
-  },
-  {
-    id: 3,
-    title: 'Re-check completed',
-    body: 'CLM-10475 — records corrected, ready for re-check',
-    time: '14 min ago',
-    read: false,
-    icon: 'recheck',
-  },
-  {
-    id: 4,
-    title: 'Ingestion completed — 10 claims processed',
-    body: 'Run RUN-4821 created · 8 passed · 2 need review',
-    time: '21 min ago',
-    read: true,
-    icon: 'ingest',
-  },
-  {
-    id: 5,
-    title: 'Validation run completed',
-    body: 'RUN-4820 — 47 claims processed, pass rate 74.5%',
-    time: '1h ago',
-    read: true,
-    icon: 'run',
-  },
-];
+const NOTIFICATIONS: Array<{
+  id: number;
+  title: string;
+  body: string;
+  time: string;
+  read: boolean;
+  icon: string;
+}> = [];
 
 function NotifIcon({ type }: { type: string }) {
   const MAP: Record<string, [React.ReactNode, string]> = {
@@ -272,12 +253,14 @@ function Sidebar({
   theme,
   onSetTheme,
   onSignOut,
+  user,
 }: {
   currentPage: Page;
   onNavigate: (p: Page) => void;
   theme: ThemeMode;
   onSetTheme: (m: ThemeMode) => void;
   onSignOut: () => void;
+  user: CurrentUser | null;
 }) {
   const [profileOpen, setProfileOpen] = useState(false);
   const [showAppearance, setShowAppearance] = useState(false);
@@ -437,9 +420,9 @@ function Sidebar({
             ) : (
               <>
                 <div style={{ padding: '12px 14px', borderBottom: '1px solid rgba(255,255,255,0.06)' }}>
-                  <div style={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--sidebar-text-active)' }}>Marwen Agrebi</div>
-                  <div style={{ fontSize: '0.75rem', color: 'var(--sidebar-text)', marginTop: 2 }}>marwen.agrebi@healthcorp.org</div>
-                  <div style={{ fontSize: '0.75rem', color: 'var(--sidebar-text)', marginTop: 1 }}>Senior Reviewer · HealthCorp</div>
+                  <div style={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--sidebar-text-active)' }}>{user?.display_name || 'Account unavailable'}</div>
+                  <div style={{ fontSize: '0.75rem', color: 'var(--sidebar-text)', marginTop: 2 }}>{user?.email || ''}</div>
+                  <div style={{ fontSize: '0.75rem', color: 'var(--sidebar-text)', marginTop: 1 }}>{user ? userRoleLabel(user.role) : ''}</div>
                 </div>
                 {[
                   { label: 'Profile', action: () => { onNavigate('profile'); setProfileOpen(false); } },
@@ -531,14 +514,14 @@ function Sidebar({
               flexShrink: 0,
             }}
           >
-            MA
+            {user ? userInitials(user.display_name) : '?'}
           </div>
           <div style={{ flex: 1, minWidth: 0 }}>
             <div style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--sidebar-text-active)', letterSpacing: '-0.01em', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-              Marwen Agrebi
+              {user?.display_name || 'Account unavailable'}
             </div>
             <div style={{ fontSize: '0.6875rem', color: 'var(--sidebar-text)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-              Senior Reviewer
+              {user ? userRoleLabel(user.role) : ''}
             </div>
           </div>
           <svg width="14" height="14" viewBox="0 0 14 14" fill="none" style={{ color: 'var(--sidebar-text)', flexShrink: 0, transform: profileOpen ? 'rotate(180deg)' : 'none', transition: 'transform 0.2s ease' }}>
@@ -556,11 +539,13 @@ function TopBar({
   claimId,
   onNavigate,
   onSearchOpen,
+  user,
 }: {
   page: Page;
   claimId?: string;
   onNavigate: (p: Page) => void;
   onSearchOpen: () => void;
+  user: CurrentUser | null;
 }) {
   const [notifOpen, setNotifOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
@@ -699,6 +684,7 @@ function TopBar({
                 <div style={{ fontSize: '0.9375rem', fontWeight: 700, color: 'var(--text-primary)' }}>Notifications</div>
                 <button
                   onClick={() => setReadIds(NOTIFICATIONS.map((n) => n.id))}
+                  disabled={NOTIFICATIONS.length === 0}
                   style={{ background: 'none', border: 'none', fontSize: '0.8125rem', color: 'var(--accent)', cursor: 'pointer', fontFamily: 'inherit', fontWeight: 500 }}
                 >
                   Mark all as read
@@ -727,7 +713,11 @@ function TopBar({
                 ))}
               </div>
               <div style={{ maxHeight: 320, overflowY: 'auto' }}>
-                {NOTIFICATIONS
+                {NOTIFICATIONS.length === 0 ? (
+                  <div style={{ padding: '18px 16px', fontSize: '0.8125rem', color: 'var(--text-secondary)' }}>
+                    Notifications are not configured. No sample alerts are displayed.
+                  </div>
+                ) : NOTIFICATIONS
                   .filter((n) => notifTab === 'all' ? true : (!n.read && !readIds.includes(n.id)))
                   .map((n) => {
                     const isRead = n.read || readIds.includes(n.id);
@@ -895,9 +885,9 @@ function TopBar({
         {/* Profile chip */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '4px 8px', borderRadius: 7, cursor: 'pointer' }}>
           <div style={{ width: 28, height: 28, borderRadius: '50%', background: 'var(--accent)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.6875rem', fontWeight: 700, color: 'var(--card-bg)' }}>
-            MA
+            {user ? userInitials(user.display_name) : '?'}
           </div>
-          <span style={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--text-primary)' }}>Marwen Agrebi</span>
+          <span style={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--text-primary)' }}>{user?.display_name || 'Account unavailable'}</span>
         </div>
       </div>
     </header>
@@ -905,7 +895,25 @@ function TopBar({
 }
 
 // ── Profile page ───────────────────────────────────────────────────────────
-function ProfilePage({ theme, onSetTheme }: { theme: ThemeMode; onSetTheme: (m: ThemeMode) => void }) {
+function ProfilePage({
+  theme,
+  onSetTheme,
+  user,
+}: {
+  theme: ThemeMode;
+  onSetTheme: (m: ThemeMode) => void;
+  user: CurrentUser | null;
+}) {
+  const memberSince = user
+    ? new Date(user.created_at).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })
+    : 'Unavailable';
+  const profileFields = [
+    { label: 'Full name', value: user?.display_name || 'Unavailable' },
+    { label: 'Role', value: user ? userRoleLabel(user.role) : 'Unavailable' },
+    { label: 'Email', value: user?.email || 'Unavailable' },
+    { label: 'Member since', value: memberSince },
+  ];
+
   return (
     <div style={{ padding: '28px 32px', maxWidth: 720 }}>
       <h1 style={{ fontSize: '1.375rem', fontWeight: 700, color: 'var(--text-primary)', letterSpacing: '-0.025em', marginBottom: 4 }}>
@@ -923,22 +931,15 @@ function ProfilePage({ theme, onSetTheme }: { theme: ThemeMode; onSetTheme: (m: 
         <div style={{ padding: '20px' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 18, marginBottom: 24 }}>
             <div style={{ width: 64, height: 64, borderRadius: '50%', background: 'var(--accent)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1.25rem', fontWeight: 700, color: 'var(--card-bg)' }}>
-              MA
+              {user ? userInitials(user.display_name) : '?'}
             </div>
             <div>
-              <div style={{ fontSize: '1.0625rem', fontWeight: 700, color: 'var(--text-primary)' }}>Marwen Agrebi</div>
-              <div style={{ fontSize: '0.875rem', color: 'var(--text-secondary)', marginTop: 2 }}>marwen.agrebi@healthcorp.org</div>
+              <div style={{ fontSize: '1.0625rem', fontWeight: 700, color: 'var(--text-primary)' }}>{user?.display_name || 'Account unavailable'}</div>
+              <div style={{ fontSize: '0.875rem', color: 'var(--text-secondary)', marginTop: 2 }}>{user?.email || ''}</div>
             </div>
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
-            {[
-              { label: 'Full name', value: 'Marwen Agrebi' },
-              { label: 'Role', value: 'Senior Reviewer' },
-              { label: 'Email', value: 'marwen.agrebi@healthcorp.org' },
-              { label: 'Organization', value: 'HealthCorp' },
-              { label: 'Department', value: 'Claims Review' },
-              { label: 'Member since', value: 'January 2025' },
-            ].map((field) => (
+            {profileFields.map((field) => (
               <div key={field.label}>
                 <div style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-tertiary)', textTransform: 'uppercase', letterSpacing: '0.07em', marginBottom: 4 }}>
                   {field.label}
@@ -1039,12 +1040,14 @@ function WorkspaceLayout({
   onSignOut,
   theme,
   onSetTheme,
+  user,
 }: {
   currentPage: Page;
   onNavigate: (page: string, claimId?: string) => void;
   onSignOut: () => void;
   theme: ThemeMode;
   onSetTheme: (mode: ThemeMode) => void;
+  user: CurrentUser | null;
 }) {
   const [searchOpen, setSearchOpen] = useState(false);
   const location = useLocation();
@@ -1081,6 +1084,7 @@ function WorkspaceLayout({
           theme={theme}
           onSetTheme={onSetTheme}
           onSignOut={onSignOut}
+          user={user}
         />
         <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden', minWidth: 0 }}>
           {currentPage !== 'claim-review' && (
@@ -1089,6 +1093,7 @@ function WorkspaceLayout({
               claimId={claimId}
               onNavigate={(page) => onNavigate(page)}
               onSearchOpen={() => setSearchOpen(true)}
+              user={user}
             />
           )}
           <main
@@ -1121,28 +1126,55 @@ function AppRoutes() {
   const navigate = useNavigate();
   const location = useLocation();
   const [isAuthenticated, setIsAuthenticated] = useState(
-    () => sessionStorage.getItem('claimguard-demo-authenticated') === 'true',
+    () => Boolean(sessionStorage.getItem('claimguard-access-token')),
   );
+  const [currentUser, setCurrentUser] = useState<CurrentUser | null>(null);
   const { mode: theme, setMode: setTheme } = useTheme();
   const navigatePage = (page: string, claimId?: string) => navigate(pagePath(page, claimId));
   const requestedPath = (location.state as { from?: { pathname?: string } } | null)?.from?.pathname;
 
-  const handleLogin = (email: string) => {
-    sessionStorage.setItem('claimguard-demo-authenticated', 'true');
-    sessionStorage.setItem('claimguard-demo-actor', email);
+  const handleLogin = async (email: string, password: string) => {
+    await login(email, password);
     setIsAuthenticated(true);
     navigate(requestedPath || '/app/dashboard', { replace: true });
   };
 
   const handleSignOut = () => {
-    sessionStorage.removeItem('claimguard-demo-authenticated');
+    sessionStorage.removeItem('claimguard-access-token');
+    setCurrentUser(null);
     setIsAuthenticated(false);
     navigate('/login', { replace: true });
   };
 
+  useEffect(() => {
+    const handleUnauthorized = () => {
+      setIsAuthenticated(false);
+      navigate('/login', { replace: true });
+    };
+    window.addEventListener('claimguard:unauthorized', handleUnauthorized);
+    return () => window.removeEventListener('claimguard:unauthorized', handleUnauthorized);
+  }, [navigate]);
+
+  useEffect(() => {
+    if (!isAuthenticated) {
+      setCurrentUser(null);
+      return;
+    }
+    let active = true;
+    getCurrentUser()
+      .then(user => {
+        if (active) setCurrentUser(user);
+      })
+      .catch(() => {
+        if (active) setCurrentUser(null);
+      });
+    return () => { active = false; };
+  }, [isAuthenticated]);
+
   return (
     <Routes>
       <Route path="/" element={<LazyPage><Landing onEnterApp={() => navigate('/login')} /></LazyPage>} />
+      <Route path="/accept-invitation" element={<LazyPage><AcceptInvitation /></LazyPage>} />
       <Route
         path="/login"
         element={
@@ -1160,6 +1192,7 @@ function AppRoutes() {
               onSignOut={handleSignOut}
               theme={theme}
               onSetTheme={setTheme}
+              user={currentUser}
             />
           : <Navigate to="/login" state={{ from: location }} replace />}
       >
@@ -1174,7 +1207,7 @@ function AppRoutes() {
         <Route path="rules" element={<LazyPage><Rules onNavigate={navigatePage} /></LazyPage>} />
         <Route path="admin" element={<LazyPage><AdminPanel /></LazyPage>} />
         <Route path="analytics" element={<LazyPage><Analytics onNavigate={navigatePage} /></LazyPage>} />
-        <Route path="profile" element={<ProfilePage theme={theme} onSetTheme={setTheme} />} />
+        <Route path="profile" element={<ProfilePage theme={theme} onSetTheme={setTheme} user={currentUser} />} />
         <Route path="*" element={<NotFound onHome={() => navigate('/app/dashboard')} />} />
       </Route>
       <Route path="*" element={<NotFound onHome={() => navigate('/')} />} />

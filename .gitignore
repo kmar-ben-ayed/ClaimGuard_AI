@@ -4,6 +4,7 @@ __pycache__/
 *.pyo
 *.pyd
 .venv/
+.venv-broken*/
 venv/
 ENV/
 
@@ -18,6 +19,7 @@ __pycache__/
 .env
 *.pyc
 .env
+backups/
 
 
 # Test and coverage

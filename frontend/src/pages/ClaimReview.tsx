@@ -4,7 +4,6 @@ import type { SentinelState } from '../components/Sentinel';
 import {
   evaluationToReviewRules,
   exportFhirPayload,
-  getDataset,
   getExplanation,
   postReview,
   type BackendClaim,
@@ -170,20 +169,11 @@ export default function ClaimReview({ claimId, onNavigate }: ClaimReviewProps) {
     setLoadError(null);
     setAuditError(null);
     getIngestedClaim(claimId, controller.signal)
-      .catch((cause: unknown) => {
-        if (cause instanceof Error && 'status' in cause && (cause as { status?: number }).status === 404) {
-          return getDataset('development', 500, controller.signal).then((dataset) => ({
-            claim: dataset.claims.find((item) => item.claim_id === claimId),
-            evaluation: dataset.evaluations[claimId] || [],
-          }));
-        }
-        throw cause;
-      })
       .then((stored) => {
         const selectedClaim = stored.claim;
         const result = evaluationToReviewRules(stored.evaluation);
         if (!selectedClaim || !result.length) {
-          setLoadError('This claim was not found in the latest ingested batch or development dataset.');
+          setLoadError('This claim is not available in PostgreSQL ingestion data.');
           setLoading(false);
           return;
         }

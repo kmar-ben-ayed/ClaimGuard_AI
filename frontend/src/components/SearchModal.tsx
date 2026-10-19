@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
-import { getDataset, getIngestedClaims } from '../api/claims';
+import { getIngestedClaims } from '../api/claims';
 
 interface SearchModalProps {
   open: boolean;
@@ -17,35 +17,6 @@ interface SearchResult {
   page: string;
   navId?: string;
 }
-
-const ALL_RESULTS: SearchResult[] = [
-  // Rules
-  { id: 'R001', label: 'R001 — Enrollment Verification', subtitle: 'Active · HIGH severity', category: 'Rules', page: 'rules' },
-  { id: 'R002', label: 'R002 — Coverage Window', subtitle: 'Active · HIGH severity', category: 'Rules', page: 'rules' },
-  { id: 'R003', label: 'R003 — Session Count Limits', subtitle: 'Active · MEDIUM severity', category: 'Rules', page: 'rules' },
-  { id: 'R004', label: 'R004 — Diagnosis Code Validation', subtitle: 'Active · HIGH severity', category: 'Rules', page: 'rules' },
-  { id: 'R005', label: 'R005 — Provider NPI Enrollment', subtitle: 'Active · HIGH severity', category: 'Rules', page: 'rules' },
-  { id: 'R006', label: 'R006 — Rendering vs. Billing Provider', subtitle: 'Active · MEDIUM severity', category: 'Rules', page: 'rules' },
-  { id: 'R007', label: 'R007 — Place of Service Validation', subtitle: 'Active · MEDIUM severity', category: 'Rules', page: 'rules' },
-  { id: 'R008', label: 'R008 — Authorization Reference', subtitle: 'Active · HIGH severity', category: 'Rules', page: 'rules' },
-  { id: 'R009', label: 'R009 — Modifier Applicability', subtitle: 'Active · MEDIUM severity', category: 'Rules', page: 'rules' },
-  { id: 'R010', label: 'R010 — Duplicate Claim Detection', subtitle: 'Active · HIGH severity', category: 'Rules', page: 'rules' },
-  { id: 'R011', label: 'R011 — Units per Session', subtitle: 'Active · LOW severity', category: 'Rules', page: 'rules' },
-  { id: 'R012', label: 'R012 — Service Line Consistency', subtitle: 'Active · MEDIUM severity', category: 'Rules', page: 'rules' },
-  { id: 'R013', label: 'R013 — Timely Filing Compliance', subtitle: 'Active · HIGH severity', category: 'Rules', page: 'rules' },
-  { id: 'R014', label: 'R014 — Coordination of Benefits', subtitle: 'Active · MEDIUM severity', category: 'Rules', page: 'rules' },
-  { id: 'R015', label: 'R015 — Telehealth Eligibility', subtitle: 'Active · LOW severity', category: 'Rules', page: 'rules' },
-  // Runs
-  { id: 'RUN-4817', label: 'RUN-4817', subtitle: 'Completed · Sep 15, 2026 · 41 claims', category: 'Runs', page: 'runs' },
-  { id: 'RUN-4818', label: 'RUN-4818', subtitle: 'Completed · Sep 17, 2026 · 38 claims', category: 'Runs', page: 'runs' },
-  { id: 'RUN-4819', label: 'RUN-4819', subtitle: 'Completed · Sep 20, 2026 · 52 claims', category: 'Runs', page: 'runs' },
-  { id: 'RUN-4820', label: 'RUN-4820', subtitle: 'Completed · Sep 24, 2026 · 47 claims', category: 'Runs', page: 'runs' },
-  { id: 'RUN-4821', label: 'RUN-4821', subtitle: 'Completed · Sep 28, 2026 · 63 claims', category: 'Runs', page: 'runs' },
-  // Audit
-  { id: 'EVT-001', label: 'Claim validated — CLM-10482', subtitle: 'Sep 28, 2026 · System', category: 'Audit Events', page: 'audit' },
-  { id: 'EVT-002', label: 'Human review completed — CLM-10479', subtitle: 'Sep 27, 2026 · Marwen Agrebi', category: 'Audit Events', page: 'audit' },
-  { id: 'EVT-003', label: 'Ingestion completed — 10 claims', subtitle: 'Sep 27, 2026 · System', category: 'Audit Events', page: 'audit' },
-];
 
 const CATEGORY_ICONS: Record<ResultCategory, React.ReactNode> = {
   Claims: (
@@ -93,12 +64,6 @@ export default function SearchModal({ open, onClose, onNavigate }: SearchModalPr
       setTimeout(() => inputRef.current?.focus(), 50);
       const controller = new AbortController();
       getIngestedClaims(undefined, controller.signal)
-        .catch((error: unknown) => {
-          if (error instanceof Error && 'status' in error && (error as { status?: number }).status === 404) {
-            return getDataset('development', 500, controller.signal);
-          }
-          throw error;
-        })
         .then((dataset) => {
           setClaimResults(dataset.claims.map((claim) => ({
             id: claim.claim_id,
@@ -114,7 +79,7 @@ export default function SearchModal({ open, onClose, onNavigate }: SearchModalPr
     }
   }, [open]);
 
-  const searchableResults = [...claimResults, ...ALL_RESULTS];
+  const searchableResults = claimResults;
   const results = query.trim().length < 1
     ? []
     : searchableResults.filter((r) => {

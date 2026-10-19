@@ -33,7 +33,7 @@ Key idea: **rules decide, AI explains.** The LLM cannot change a verdict, severi
 
 ## Tech stack
 
-Python 3.11+, FastAPI, Pydantic, Uvicorn, SQLite, OpenAI-compatible client (works with NVIDIA NIM / OpenAI) - React, TypeScript, Vite.
+Python 3.11+, FastAPI, Pydantic, Uvicorn, PostgreSQL, OpenAI-compatible client (works with NVIDIA NIM / OpenAI) - React, TypeScript, Vite.
 
 ## Prerequisites
 
@@ -42,29 +42,65 @@ Python 3.11+, FastAPI, Pydantic, Uvicorn, SQLite, OpenAI-compatible client (work
 
 ## Installation and run
 
-### Backend
+### Backend: first-time setup
+
+Set up the PostgreSQL database and `backend/.env` by following the
+[PostgreSQL operations runbook](docs/POSTGRES_OPERATIONS.md). Then create the
+Python environment and install dependencies once:
+
+**Windows PowerShell**
+
+```powershell
+cd backend
+py -3.13 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+```
+
+**macOS/Linux**
 
 ```bash
 cd backend
-python -m venv .venv
-source .venv/bin/activate        # Windows: .venv\Scripts\activate
-pip install fastapi uvicorn pydantic openai python-dotenv httpx pytest   # or: pip install -r requirements.txt
-cp .env.example .env             # optional: add your API key
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+```
+
+### Backend: daily startup
+
+Start Docker/PostgreSQL if it is not already running, then open a terminal in
+`backend` and activate the existing environment.
+
+**Windows PowerShell**
+
+```powershell
+cd backend
+.\.venv\Scripts\Activate.ps1
 python src/api.py --host 127.0.0.1 --port 8000
 ```
+
+**macOS/Linux**
+
+```bash
+cd backend
+source .venv/bin/activate
+python src/api.py --host 127.0.0.1 --port 8000
+```
+When running commands on modules under backend/src; run `$env:PYTHONPATH = "src"` before that.
+Do not recreate `.venv` or reinstall requirements on each startup. Keep this
+terminal open while using the API.
 
 API docs: http://127.0.0.1:8000/docs - health: `GET /api/v1/health`.
 
 Without `OPENAI_API_KEY` the explanation layer uses the deterministic mock provider, so everything works offline.
 
-`.env` variables:
+Key `.env` variables:
 
 | Variable | Purpose |
 |---|---|
 | `OPENAI_API_KEY` | LLM key (optional) |
 | `OPENAI_BASE_URL` | OpenAI-compatible endpoint (e.g. `https://integrate.api.nvidia.com/v1`) |
 | `OPENAI_MODEL` | Model name |
-| `CLAIMGUARD_AUDIT_LOG` | Audit log path (default `outputs/audit_log.jsonl`) |
 | `CLAIMGUARD_CORS_ORIGINS` | Comma-separated allowed origins |
 
 ### Frontend

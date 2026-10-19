@@ -49,16 +49,15 @@ flowchart LR
         subgraph AUD["audit/"]
             LOGGER["logger.py AuditLogger"]
             CHAIN["chain.py SHA-256 chain"]
-            STORE["store.py append-only JSONL"]
+            STORE["pg_store.py PostgreSQL append-only"]
         end
     end
 
     subgraph DATA["Storage"]
-        RULESF[("rules/*.json<br/>rules, policies, services")]
+        RULESF[("rules/*.json<br/>bootstrap/backfill source only")]
         SCH[("schemas/claim.schema.json")]
-        DS[("data/development | validation | stress<br/>claims.jsonl")]
-        SQL[("outputs/ingestion.sqlite3<br/>fingerprint cache + accumulated claims")]
-        ALOG[("outputs/audit_log.jsonl")]
+        SQL[("PostgreSQL<br/>claims, findings, rulesets, reviews")]
+        ALOG[("PostgreSQL audit.events")]
     end
 
     EXT["LLM provider<br/>OpenAI-compatible API"]
@@ -75,9 +74,8 @@ flowchart LR
     EXS --> CORE
     EXS --> LLM
     EXS --> CONF
-    CORE --> RULESF
+    RULESF -.->|"explicit seed only"| SQL
     SUB --> SCH
-    DSS --> DS
     ING --> SQL
     CLS --> LOGGER
     EXS --> LOGGER
@@ -94,14 +92,16 @@ flowchart LR
 | API | `api_app/main.py` | App factory, CORS, 5 MB body limit, uniform JSON errors `{error, code}` |
 | API | `api_app/routes.py` | Versioned routes (`/api/v1`) plus legacy `/api/*` compatibility routes |
 | API | `api_app/schemas.py` | Strict Pydantic request models (`extra="forbid"`, rule-id regex, review actions enum) |
-| Service | `api_app/services.py` | `IngestionService`, `ClaimService`, `DatasetService`, `ExplanationService`, `AuditService`, `IngestionStore` (SQLite) |
+| Service | `api_app/services.py` | `IngestionService`, `ClaimService`, `DatasetService`, `ExplanationService`, `AuditService`; API runtime is PostgreSQL-only |
+| Database | `db/pg_ingestion_store.py` | PostgreSQL ingestion batches, claims, validation runs, findings, explanations, and review cases |
+| Evaluation | `db/evaluation.py` | Runs dataset splits and persists SQL-derived evaluation metrics and per-rule scores |
 | Normalisation | `normalisation/fhir_adapter.py` | FHIR R4 Bundle <-> internal claim envelope, structural checks that never raise |
 | Normalisation | `normalisation/csv_to_jsonl.py` | Rebuilds claims from 5 relational CSV files |
 | Normalisation | `normalisation/schema_subset.py` | Lightweight validation against `claim.schema.json` |
 | Rules | `rule_engine/engine_core.py` | Transport validation, 15 deterministic rules, evidence pointers, confidence heuristic |
 | AI | `AI_agent/llm_adapter.py` | Grounded explanation providers, output validation, deterministic fallback |
 | AI | `AI_agent/confidence.py` | Evidence completeness, citation grounding, escalation reasons, review priority |
-| Audit | `audit/*` | SHA-256 hash chain, thread-safe logger, fsync'd append-only JSONL store |
+| Audit | `audit/*` | SHA-256 hash chain, thread-safe logger, PostgreSQL runtime store, and external-key HMAC anchors |
 | UI | `frontend/src/pages/*` | Reviewer interface (queue, claim review, ingestion, audit trail, analytics) |
 
 ## 4. Deployment / runtime view
@@ -110,9 +110,8 @@ flowchart LR
 flowchart TB
     U["Reviewer browser"] -->|"HTTP :5173 (Vite dev)"| FE["Frontend<br/>VITE_API_BASE_URL"]
     FE -->|"REST JSON :8000"| BE["Uvicorn + FastAPI<br/>python src/api.py"]
-    BE --> FS[("Local files<br/>rules, schemas, data, outputs")]
-    BE --> DB[("SQLite<br/>ingestion.sqlite3")]
-    BE --> AL[("audit_log.jsonl")]
+    BE --> DB[("PostgreSQL<br/>claims, findings, reviews, rulesets, audit")]
+    BE --> FS[("Local schema and bootstrap files<br/>not runtime claim/audit stores")]
     BE -.->|"HTTPS, optional"| LLM["LLM provider<br/>OPENAI_BASE_URL"]
 ```
 

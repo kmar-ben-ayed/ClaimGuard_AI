@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import Sentinel from '../components/Sentinel';
 import { ApiError } from '../api/client';
-import { datasetToClaimRows, getDataset, getIngestedClaims, type ClaimRow } from '../api/claims';
+import { datasetToClaimRows, getIngestedClaims, type ClaimRow } from '../api/claims';
 
 interface ClaimsProps {
   onNavigate: (page: string, claimId?: string) => void;
@@ -44,10 +44,6 @@ export default function Claims({ onNavigate }: ClaimsProps) {
     setLoading(true);
     setError(null);
     getIngestedClaims(undefined, controller.signal)
-      .catch((cause: unknown) => {
-        if (cause instanceof ApiError && cause.status === 404) return getDataset('development', 500, controller.signal);
-        throw cause;
-      })
       .then((dataset) => {
         setClaims(datasetToClaimRows(dataset));
         setLoading(false);
@@ -185,7 +181,11 @@ export default function Claims({ onNavigate }: ClaimsProps) {
           <div className="claims-card-state">
             <Sentinel state="idle" size={48} />
             <strong>No claims found</strong>
-            <span>Try adjusting your search or filters</span>
+            <span>
+              {claims.length === 0
+                ? 'No claims have been ingested into PostgreSQL yet.'
+                : 'Try adjusting your search or filters.'}
+            </span>
           </div>
         ) : (
           filtered.map((claim) => {

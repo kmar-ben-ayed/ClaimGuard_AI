@@ -75,11 +75,6 @@
       "version": "1.0.0",
       "kind": "builtin",
       "source_sha256": "30fa1774c28dec4248503c6994655d66f6f7dcb1369158bb46583aa0cdb68e2a"
-    },
-    "R017": {
-      "version": "1.0.0",
-      "kind": "expression",
-      "source_sha256": "6fd420624744f1cb02b94d55ec1c3bf24bbacd4cf10bfe3b96d4f8730093ae7b"
     }
   }
 }

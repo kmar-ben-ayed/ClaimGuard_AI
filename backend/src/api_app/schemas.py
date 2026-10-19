@@ -54,14 +54,14 @@ class ReviewDecisionRequest(StrictModel):
         "request_information",
         "mark_corrected_for_recheck",
     ]
-    actor: str = Field(min_length=1, max_length=128)
+    actor: str | None = Field(default=None, max_length=128)
     reason: str = Field(min_length=1, max_length=2000)
     created_at: datetime
     original_status: Literal[
         "PASS", "FAIL", "UNABLE_TO_ASSESS", "NOT_APPLICABLE", "NOT_IMPLEMENTED"
     ]
 
-    @field_validator("actor", "reason")
+    @field_validator("reason")
     @classmethod
     def reject_whitespace_only(cls, value: str) -> str:
         value = value.strip()
@@ -72,11 +72,11 @@ class ReviewDecisionRequest(StrictModel):
 
 class ReviewOpenedRequest(StrictModel):
     claim_id: str = Field(min_length=1, max_length=128)
-    actor: str = Field(min_length=1, max_length=128)
+    actor: str | None = Field(default=None, max_length=128)
     visit_id: str = Field(min_length=1, max_length=128)
     opened_at: datetime
 
-    @field_validator("actor", "visit_id")
+    @field_validator("visit_id")
     @classmethod
     def reject_whitespace_only(cls, value: str) -> str:
         value = value.strip()

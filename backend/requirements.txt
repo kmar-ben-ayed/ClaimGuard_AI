@@ -1,7 +1,22 @@
 # Python 3.10+ is the teaching target.
+# Environment configuration and AI
 python-dotenv
 openai
+
+# API
 fastapi>=0.115,<1
 uvicorn[standard]>=0.30,<1
 httpx>=0.27,<1
+
+# Database
+SQLAlchemy==2.1.4
+psycopg[binary]>=3.2,<4
+
+# Authentication and password hashing
+argon2-cffi==25.1.0
+PyJWT==2.15.1
+cryptography>=42,<47
+python-multipart>=0.0.20,<1
+
+# Testing
 pytest>=8,<9

@@ -11,7 +11,9 @@ sys.path.insert(0, str(BACKEND_ROOT / "src"))
 
 from AI_agent.confidence import assess
 from api_app.main import create_app
+from api_app.services import IngestionStore
 from rule_engine.engine_core import load_jsonl
+from tests.auth_support import authenticated_test_client
 
 
 class ConfidenceAssessmentTests(unittest.TestCase):
@@ -102,7 +104,13 @@ class ConfidenceAssessmentTests(unittest.TestCase):
         claim = load_jsonl(BACKEND_ROOT / "data" / "development" / "claims.jsonl")[0]
         with tempfile.TemporaryDirectory() as tmpdir:
             audit_path = Path(tmpdir) / "audit.jsonl"
-            client = TestClient(create_app(audit_log_path=audit_path))
+            client, _, _ = authenticated_test_client(
+                create_app(
+                    audit_log_path=audit_path,
+                    audit_store_mode="files",
+                    ingestion_store=IngestionStore(Path(tmpdir) / "ingestion.sqlite3"),
+                )
+            )
             with client:
                 response = client.post(
                     "/api/v1/explanations",

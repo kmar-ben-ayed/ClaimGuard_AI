@@ -1,9 +1,17 @@
 import json
 import re
+from copy import deepcopy
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from auth.deps import ALL_ROLES, REVIEWER_OR_ADMIN, require_role
+from db.models import User, UserRole
+from db.session import get_db
 
 from api_app.schemas import (
     ClaimRequest,
@@ -16,7 +24,7 @@ from api_app.schemas import (
     ReviewOpenedRequest,
     TextIngestRequest,
 )
-from api_app.services import BACKEND_ROOT, DATASET_SPLITS, load_claim_file
+from api_app.services import BACKEND_ROOT
 from rule_engine.generator import (
     generate_missing_specs,
     verify as verify_rule_generation,
@@ -30,13 +38,18 @@ v1_router = APIRouter(prefix="/api/v1")
 legacy_router = APIRouter()
 
 ALLOWED_CONFIG_FILES = {"rules.json", "policies.json", "diagnoses.json", "providers.json", "services.json"}
+RULESET_CONTENT_FILES = (
+    "rules.json",
+    "policies.json",
+    "providers.json",
+    "services.json",
+    "diagnoses.json",
+    "implementation_specs.json",
+)
 
 # The config documents live in backend/rules/. Kept as a module constant so the
 # config routes and the cross-file validator read the same directory.
 RULES_DIR = BACKEND_ROOT / "rules"
-
-MAX_ACTOR_LENGTH = 128
-
 
 def _service(request: Request, name: str) -> Any:
     return getattr(request.app.state, name)
@@ -52,10 +65,30 @@ def _load_rules_data(filename: str, overrides: dict[str, Any] | None = None):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def _refresh_runtime_config(request: Request, *, rules_changed: bool = False) -> None:
+def _load_ruleset_snapshot(request: Request) -> dict[str, Any]:
+    store = _service(request, "ingestion_service").store
+    load_snapshot = getattr(store, "get_active_ruleset_snapshot", None)
+    if load_snapshot is not None:
+        return load_snapshot()
+    return {
+        filename.removesuffix(".json"): _load_rules_data(filename)
+        for filename in RULESET_CONTENT_FILES
+    }
+
+
+def _refresh_runtime_config(
+    request: Request,
+    *,
+    rules_changed: bool = False,
+    snapshot: dict[str, Any] | None = None,
+) -> None:
     """Make successful Admin Panel saves visible to the running API process."""
-    rules_config = load_rules_config(RULES_DIR.parent)
-    request.app.state.claim_service.rules_config = rules_config
+    rules_config = (
+        {name: snapshot[name] for name in ("rules", "policies", "services")}
+        if snapshot is not None
+        else load_rules_config(RULES_DIR.parent)
+    )
+    request.app.state.claim_service.install_ruleset(rules_config)
     request.app.state.explanation_service.rules = {
         rule["rule_id"]: rule for rule in rules_config["rules"]
     }
@@ -236,29 +269,46 @@ def _validate_config(filename: str, data: Any, overrides: dict[str, Any] | None 
     return errors
 
 
-@v1_router.get("/config/{filename}", tags=["config"])
-def get_config(filename: str):
+@v1_router.get("/config/{filename}", tags=["config"], dependencies=[Depends(require_role(*ALL_ROLES))])
+def get_config(filename: str, request: Request):
     if filename not in ALLOWED_CONFIG_FILES:
         raise HTTPException(status_code=400, detail="Invalid config file")
+    store = _service(request, "ingestion_service").store
+    load_snapshot = getattr(store, "get_active_ruleset_snapshot", None)
+    if load_snapshot is not None:
+        config_data = load_snapshot().get(filename.removesuffix(".json"))
+        if config_data is None:
+            raise HTTPException(status_code=404, detail="Config file not found in active ruleset")
+        return config_data
     file_path = RULES_DIR / filename
     if not file_path.exists():
         raise HTTPException(status_code=404, detail="File not found")
     return json.loads(file_path.read_text(encoding="utf-8"))
 
-@v1_router.post("/config/{filename}", tags=["config"])
-async def save_config(filename: str, request: Request):
+@v1_router.post("/config/{filename}", tags=["config"], dependencies=[Depends(require_role(UserRole.admin))])
+async def save_config(
+    filename: str,
+    request: Request,
+    user: User = Depends(require_role(UserRole.admin)),
+):
     if filename not in ALLOWED_CONFIG_FILES:
         raise HTTPException(status_code=400, detail="Invalid config file")
     data = await request.json()
 
-    errors = _validate_config(filename, data, {filename: data})
+    snapshot = _load_ruleset_snapshot(request)
+    overrides = {
+        f"{name}.json": value for name, value in snapshot.items()
+    }
+    overrides[filename] = data
+    errors = _validate_config(filename, data, overrides)
     # Provider and service edits can invalidate references from existing policies.
     if filename in {"providers.json", "services.json"}:
-        policies = _load_rules_data("policies.json")
-        errors.extend(_validate_config("policies.json", policies, {filename: data}))
+        policies = overrides.get("policies.json")
+        errors.extend(_validate_config("policies.json", policies, overrides))
     if errors:
         raise HTTPException(status_code=422, detail={"errors": errors})
 
+    generated_specs = None
     if filename == "rules.json":
         try:
             generated_specs = generate_missing_specs(data)
@@ -271,11 +321,39 @@ async def save_config(filename: str, request: Request):
                 detail={"errors": [f"Rule generation failed: {message}"]},
             ) from exc
 
+    updated_snapshot = deepcopy(snapshot)
+    updated_snapshot[filename.removesuffix(".json")] = data
+    if generated_specs is not None:
+        updated_snapshot["implementation_specs"] = generated_specs
+    store = _service(request, "ingestion_service").store
+    activate_ruleset = getattr(store, "activate_ruleset", None)
+    if activate_ruleset is not None:
+        version = activate_ruleset(
+            updated_snapshot,
+            created_by=user.id,
+            note=f"Admin panel update: {filename}",
+        )
+        _refresh_runtime_config(
+            request,
+            rules_changed=filename == "rules.json",
+            snapshot=updated_snapshot,
+        )
+        return {
+            "status": "ok",
+            "message": f"{filename} saved as an immutable PostgreSQL ruleset version.",
+            "ruleset_id": version["id"],
+            "ruleset_hash": version["content_hash"],
+        }
+
     file_path = RULES_DIR / filename
     temporary_path = file_path.with_suffix(f"{file_path.suffix}.tmp")
     temporary_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     temporary_path.replace(file_path)
-    _refresh_runtime_config(request, rules_changed=filename == "rules.json")
+    _refresh_runtime_config(
+        request,
+        rules_changed=filename == "rules.json",
+        snapshot=updated_snapshot,
+    )
     response = {"status": "ok", "message": f"{filename} saved successfully."}
     if filename == "rules.json":
         response["generation"] = {
@@ -290,63 +368,63 @@ def health(request: Request) -> dict[str, str]:
     return {"status": "ok", "service": "claimguard-api", "version": request.app.version}
 
 
-@v1_router.get("/datasets/{split}", tags=["datasets"])
+@v1_router.get("/datasets/{split}", tags=["datasets"], dependencies=[Depends(require_role(*ALL_ROLES))])
 def get_dataset(split: str, request: Request, limit: int | None = Query(default=None, ge=1, le=500)):
     return _service(request, "dataset_service").get_dataset(split, limit)
 
 
-@v1_router.get("/claims", tags=["claims"])
+@v1_router.get("/claims", tags=["claims"], dependencies=[Depends(require_role(*REVIEWER_OR_ADMIN))])
 def get_ingested_claims(request: Request, limit: int | None = Query(default=None, ge=1)):
     return _service(request, "ingestion_service").store.latest(limit)
 
 
-@v1_router.get("/claims/{claim_id}", tags=["claims"])
+@v1_router.get("/claims/{claim_id}", tags=["claims"], dependencies=[Depends(require_role(*REVIEWER_OR_ADMIN))])
 def get_ingested_claim(claim_id: str, request: Request):
     return _service(request, "ingestion_service").store.claim(claim_id)
 
 
-@v1_router.get("/runs", tags=["ingestion"])
+@v1_router.get("/runs", tags=["ingestion"], dependencies=[Depends(require_role(*REVIEWER_OR_ADMIN))])
 def get_ingestion_runs(request: Request):
     return {"runs": _service(request, "ingestion_service").store.runs()}
 
 
-@v1_router.post("/claims/evaluate", tags=["claims"])
+@v1_router.post("/claims/evaluate", tags=["claims"], dependencies=[Depends(require_role(*REVIEWER_OR_ADMIN))])
 def evaluate_claim(payload: ClaimRequest, request: Request):
     return _service(request, "claim_service").evaluate(payload.claim)
 
 
-@v1_router.post("/claims/evaluate/batch", tags=["claims"])
+@v1_router.post("/claims/evaluate/batch", tags=["claims"], dependencies=[Depends(require_role(*REVIEWER_OR_ADMIN))])
 def evaluate_claims(payload: ClaimsBatchRequest, request: Request):
     return {"evaluations": _service(request, "claim_service").evaluate_many(payload.claims)}
 
 
-@v1_router.post("/ingest/jsonl", tags=["ingestion"])
+@v1_router.post("/ingest/jsonl", tags=["ingestion"], dependencies=[Depends(require_role(*REVIEWER_OR_ADMIN))])
 def ingest_jsonl(payload: TextIngestRequest, request: Request):
     return _service(request, "ingestion_service").ingest_jsonl(payload.text)
 
 
-@v1_router.post("/ingest/csv", tags=["ingestion"])
+@v1_router.post("/ingest/csv", tags=["ingestion"], dependencies=[Depends(require_role(*REVIEWER_OR_ADMIN))])
 def ingest_csv(payload: CsvIngestRequest, request: Request):
     return _service(request, "ingestion_service").ingest_csv(payload.files)
 
 
-@v1_router.post("/ingest/fhir", tags=["ingestion"])
+@v1_router.post("/ingest/fhir", tags=["ingestion"], dependencies=[Depends(require_role(*REVIEWER_OR_ADMIN))])
 def ingest_fhir(payload: FhirIngestRequest, request: Request):
     return _service(request, "ingestion_service").ingest_fhir(payload.text, payload.sidecar_split)
 
 
-@v1_router.post("/fhir/validate", tags=["fhir"])
+@v1_router.post("/fhir/validate", tags=["fhir"], dependencies=[Depends(require_role(*REVIEWER_OR_ADMIN))])
 def validate_fhir(payload: FhirValidateRequest, request: Request):
     text = payload.text if payload.text is not None else json.dumps(payload.bundle)
     return _service(request, "ingestion_service").validate_fhir(text)
 
 
-@v1_router.post("/fhir/export", tags=["fhir"])
+@v1_router.post("/fhir/export", tags=["fhir"], dependencies=[Depends(require_role(*REVIEWER_OR_ADMIN))])
 def export_fhir(payload: ClaimRequest, request: Request):
     return _service(request, "ingestion_service").export_fhir(payload.claim)
 
 
-@v1_router.post("/explanations", tags=["explanations"])
+@v1_router.post("/explanations", tags=["explanations"], dependencies=[Depends(require_role(*REVIEWER_OR_ADMIN))])
 def explain(payload: ExplanationRequest, request: Request):
     return _service(request, "explanation_service").explain(
         payload.claim, payload.rule_id, payload.provider
@@ -354,66 +432,75 @@ def explain(payload: ExplanationRequest, request: Request):
 
 
 @v1_router.post("/reviews", status_code=201, tags=["reviews"])
-def record_review(payload: ReviewDecisionRequest, request: Request):
-    decision = payload.model_dump(mode="json")
-
-    # The X-Actor header may *name* the actor, but it must not be able to write
-    # an unvalidated identity into the audit trail. Applying it after schema
-    # validation meant a blank or 300-character header silently overrode an
-    # already-validated body field.
-    header_actor = request.headers.get("X-Actor")
-    if header_actor is not None:
-        cleaned = header_actor.strip()
-        if not cleaned:
-            raise HTTPException(
-                status_code=422,
-                detail={"errors": ["X-Actor header must not be blank."]},
-            )
-        if len(cleaned) > MAX_ACTOR_LENGTH:
-            raise HTTPException(
-                status_code=422,
-                detail={"errors": [f"X-Actor header must be at most {MAX_ACTOR_LENGTH} characters."]},
-            )
-        decision["actor"] = cleaned
+def record_review(
+    payload: ReviewDecisionRequest,
+    request: Request,
+    user: User = Depends(require_role(*REVIEWER_OR_ADMIN)),
+):
+    decision = payload.model_dump(mode="python")
+    decision["actor"] = str(user.id)
 
     return _service(request, "audit_service").record_review(decision)
 
 
+@v1_router.get(
+    "/reviews/reconcile",
+    tags=["reviews"],
+    dependencies=[Depends(require_role(UserRole.admin, UserRole.auditor))],
+)
+def reconcile_reviews(request: Request):
+    return _service(request, "audit_service").reconcile_reviews()
+
+
 @v1_router.post("/reviews/opened", status_code=201, tags=["reviews"])
-def record_review_opened(payload: ReviewOpenedRequest, request: Request):
+def record_review_opened(
+    payload: ReviewOpenedRequest,
+    request: Request,
+    user: User = Depends(require_role(*REVIEWER_OR_ADMIN)),
+):
     visit = payload.model_dump(mode="python")
-    header_actor = request.headers.get("X-Actor")
-    if header_actor is not None:
-        cleaned = header_actor.strip()
-        if not cleaned:
-            raise HTTPException(
-                status_code=422,
-                detail={"errors": ["X-Actor header must not be blank."]},
-            )
-        if len(cleaned) > MAX_ACTOR_LENGTH:
-            raise HTTPException(
-                status_code=422,
-                detail={"errors": [f"X-Actor header must be at most {MAX_ACTOR_LENGTH} characters."]},
-            )
-        visit["actor"] = cleaned
+    visit["actor"] = str(user.id)
     return _service(request, "audit_service").record_review_open(visit)
 
 
-@v1_router.get("/audit/events", tags=["audit"])
+@v1_router.get("/audit/events", tags=["audit"], dependencies=[Depends(require_role(*ALL_ROLES))])
 def audit_events(
     request: Request,
+    db: Session = Depends(get_db),
     limit: int = Query(default=100, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
 ):
-    return _service(request, "audit_service").recent_events(limit, offset)
+    response = _service(request, "audit_service").recent_events(limit, offset)
+    actor_ids = set()
+    for event in response["events"]:
+        try:
+            actor_ids.add(UUID(event["actor"]))
+        except (TypeError, ValueError):
+            continue
+    if actor_ids:
+        actors = db.execute(
+            select(User.id, User.display_name, User.role).where(
+                User.id.in_(actor_ids)
+            )
+        ).all()
+        actor_names = {
+            str(user_id): f"{display_name} ({role.value})"
+            for user_id, display_name, role in actors
+        }
+        for event in response["events"]:
+            event["actor_name"] = actor_names.get(event["actor"])
+    else:
+        for event in response["events"]:
+            event["actor_name"] = None
+    return response
 
 
-@v1_router.get("/audit/export", tags=["audit"])
+@v1_router.get("/audit/export", tags=["audit"], dependencies=[Depends(require_role(*ALL_ROLES))])
 def export_audit(request: Request):
     return _service(request, "audit_service").export_chain()
 
 
-@v1_router.get("/audit/verify", tags=["audit"])
+@v1_router.get("/audit/verify", tags=["audit"], dependencies=[Depends(require_role(*ALL_ROLES))])
 def verify_audit(request: Request):
     return _service(request, "audit_service").verify()
 
@@ -444,20 +531,14 @@ def legacy_models():
     return {"object": "list", "data": []}
 
 
-@legacy_router.get("/api/datasets/{split}", include_in_schema=False)
+@legacy_router.get("/api/datasets/{split}", include_in_schema=False, dependencies=[Depends(require_role(*ALL_ROLES))])
 def legacy_dataset(split: str, request: Request, limit: int | None = Query(default=None, ge=1, le=500)):
     return _service(request, "dataset_service").get_dataset(split, limit)
 
 
-@legacy_router.get("/api/fhir/export/{split}/{claim_id}", include_in_schema=False)
+@legacy_router.get("/api/fhir/export/{split}/{claim_id}", include_in_schema=False, dependencies=[Depends(require_role(*REVIEWER_OR_ADMIN))])
 def legacy_export_fhir(split: str, claim_id: str, request: Request):
-    if split not in DATASET_SPLITS:
-        raise HTTPException(status_code=404, detail="Claim not found")
-    backend_root = _service(request, "ingestion_service").backend_root
-    claims = load_claim_file(backend_root / "data" / split / "claims.jsonl")
-    claim = next((row for row in claims if row.get("claim_id") == claim_id), None)
-    if claim is None:
-        raise HTTPException(status_code=404, detail="Claim not found")
+    claim = _service(request, "dataset_service").get_stored_claim(split, claim_id)
     return _service(request, "ingestion_service").export_fhir(claim)
 
 
@@ -471,17 +552,17 @@ async def _legacy_text_body(request: Request) -> str:
         raise HTTPException(status_code=400, detail="Request body must be UTF-8 text") from error
 
 
-@legacy_router.post("/api/fhir/validate", include_in_schema=False)
+@legacy_router.post("/api/fhir/validate", include_in_schema=False, dependencies=[Depends(require_role(*REVIEWER_OR_ADMIN))])
 async def legacy_validate_fhir(request: Request):
     return _service(request, "ingestion_service").validate_fhir(await _legacy_text_body(request))
 
 
-@legacy_router.post("/api/fhir/ingest", include_in_schema=False)
+@legacy_router.post("/api/fhir/ingest", include_in_schema=False, dependencies=[Depends(require_role(*REVIEWER_OR_ADMIN))])
 async def legacy_ingest_fhir(request: Request, sidecar: str | None = None):
     return _service(request, "ingestion_service").ingest_fhir(await _legacy_text_body(request), sidecar)
 
 
-@legacy_router.post("/api/fhir/export", include_in_schema=False)
+@legacy_router.post("/api/fhir/export", include_in_schema=False, dependencies=[Depends(require_role(*REVIEWER_OR_ADMIN))])
 async def legacy_export_fhir_post(request: Request):
     try:
         claim = json.loads(await _legacy_text_body(request))

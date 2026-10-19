@@ -5,9 +5,9 @@ import sqlite3
 import threading
 from contextlib import closing
 from copy import deepcopy
-from json import JSONDecoder, JSONDecodeError
+from json import JSONDecodeError
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 from uuid import uuid4
 
 from openai import OpenAI
@@ -21,7 +21,7 @@ from AI_agent.llm_adapter import (
 )
 from audit.chain import verify_chain
 from audit.logger import AuditLogger, AuditWriteError
-from audit.store import AuditStore
+from audit.store import AuditStore, AuditStoreProtocol
 from normalisation.csv_to_jsonl import convert_files
 from normalisation.fhir_adapter import (
     FhirError,
@@ -31,14 +31,15 @@ from normalisation.fhir_adapter import (
     parse_bundles_text,
 )
 from normalisation.schema_subset import validate as validate_claim_schema
-from rule_engine.engine_core import baseline, validate_transport
+from rule_engine.engine_core import baseline, reload_generated_rules, validate_transport
+from rule_engine.ruleset_hash import ruleset_hash
 
 
 BACKEND_ROOT = Path(__file__).resolve().parents[2]
 DATASET_SPLITS = {
-    "development": ("Development Suite", BACKEND_ROOT / "data" / "development" / "claims.jsonl"),
-    "validation": ("Validation Suite", BACKEND_ROOT / "data" / "validation" / "claims.jsonl"),
-    "stress": ("Stress Test Suite", BACKEND_ROOT / "data" / "stress" / "claims.jsonl"),
+    "development": "Development Suite",
+    "validation": "Validation Suite",
+    "stress": "Stress Test Suite",
 }
 
 
@@ -103,6 +104,8 @@ class IngestionStore:
                         return deepcopy(self._read_response(cached[0]))
 
                     stored = deepcopy(response)
+                    stored.pop("_evaluation_ids", None)
+                    stored.pop("_ruleset_hash", None)
                     stored["batch_id"] = uuid4().hex
                     latest = self._load_latest(connection)
                     if latest is None:
@@ -191,40 +194,109 @@ class IngestionStore:
         raise ApiProblem(404, "claim_not_found", "Claim not found in accumulated ingested claims")
 
 
-def load_claim_file(path: Path) -> list[dict[str, Any]]:
-    text = path.read_text(encoding="utf-8")
-    try:
-        parsed = json.loads(text)
-        if isinstance(parsed, list):
-            return parsed
-        if isinstance(parsed, dict):
-            return [parsed]
-    except JSONDecodeError:
-        pass
+class DualIngestionStore:
+    """Write to PostgreSQL and the legacy store while keeping legacy reads."""
 
-    decoder = JSONDecoder()
-    claims = []
-    position = 0
-    while position < len(text):
-        while position < len(text) and text[position].isspace():
-            position += 1
-        if position >= len(text):
-            break
-        claim, position = decoder.raw_decode(text, position)
-        if not isinstance(claim, dict):
-            raise ValueError("Dataset records must be JSON objects")
-        claims.append(claim)
-    return claims
+    def __init__(self, legacy_store: Any, postgres_store: Any):
+        self.legacy_store = legacy_store
+        self.postgres_store = postgres_store
+
+    @staticmethod
+    def _comparable(response: dict[str, Any]) -> dict[str, Any]:
+        comparable = deepcopy(response)
+        comparable.pop("batch_id", None)
+        return comparable
+
+    def get_cached(self, fingerprint: str) -> dict[str, Any] | None:
+        from db.pg_ingestion_store import IngestionStoreError
+
+        try:
+            legacy_response = self.legacy_store.get_cached(fingerprint)
+        except (OSError, sqlite3.Error) as error:
+            raise IngestionStoreError("Could not read the legacy ingestion cache") from error
+        if legacy_response is None:
+            return None
+        postgres_response = self.postgres_store.get_cached(fingerprint)
+        if postgres_response is not None and self._comparable(
+            legacy_response
+        ) != self._comparable(postgres_response):
+            raise IngestionStoreError(
+                f"Ingestion response parity check failed for {fingerprint}"
+            )
+        return legacy_response
+
+    def save(self, fingerprint: str, response: dict[str, Any]) -> dict[str, Any]:
+        from db.pg_ingestion_store import IngestionStoreError
+
+        postgres_response = self.postgres_store.save(fingerprint, response)
+        try:
+            legacy_response = self.legacy_store.save(fingerprint, response)
+        except (OSError, sqlite3.Error) as error:
+            raise IngestionStoreError(
+                "PostgreSQL write succeeded but the legacy cache write failed"
+            ) from error
+        if self._comparable(legacy_response) != self._comparable(postgres_response):
+            raise IngestionStoreError(
+                f"Ingestion response parity check failed for {fingerprint}"
+            )
+        return legacy_response
+
+    def latest(self, limit: int | None = None) -> dict[str, Any]:
+        return self.legacy_store.latest(limit)
+
+    def runs(self) -> list[dict[str, Any]]:
+        return self.legacy_store.runs()
+
+    def claim(self, claim_id: str) -> dict[str, Any]:
+        return self.legacy_store.claim(claim_id)
+
+    def save_explanation(self, **kwargs: Any) -> None:
+        self.postgres_store.save_explanation(**kwargs)
+
+    def get_active_ruleset_snapshot(self) -> dict[str, Any]:
+        return self.postgres_store.get_active_ruleset_snapshot()
+
+    def get_active_engine_rules(self) -> dict[str, Any]:
+        return self.postgres_store.get_active_engine_rules()
+
+    def activate_ruleset(self, snapshot: dict[str, Any], **kwargs: Any) -> dict[str, Any]:
+        return self.postgres_store.activate_ruleset(snapshot, **kwargs)
+
+    def validate_review(self, decision: dict[str, Any]) -> None:
+        self.postgres_store.validate_review(decision)
+
+    def record_review(self, decision: dict[str, Any], audit_idx: int) -> None:
+        self.postgres_store.record_review(decision, audit_idx)
+
+    def reconcile_reviews(self) -> dict[str, list[dict[str, Any]]]:
+        return self.postgres_store.reconcile_reviews()
 
 
 class ClaimService:
-    def __init__(self, rules_config: dict[str, Any], claim_schema: dict[str, Any], audit_logger: AuditLogger):
+    def __init__(
+        self,
+        rules_config: dict[str, Any],
+        claim_schema: dict[str, Any],
+        audit_logger: AuditLogger,
+        ruleset_loader=None,
+    ):
         self.rules_config = rules_config
-        self.ruleset_hash = hashlib.sha256(
-            json.dumps(rules_config, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
-        ).hexdigest()
+        self.ruleset_hash = ruleset_hash(rules_config)
         self.claim_schema = claim_schema
         self.audit_logger = audit_logger
+        self.ruleset_loader = ruleset_loader
+
+    def install_ruleset(self, rules_config: dict[str, Any]) -> None:
+        self.rules_config = deepcopy(rules_config)
+        self.ruleset_hash = ruleset_hash(self.rules_config)
+
+    def refresh_ruleset(self) -> None:
+        if self.ruleset_loader is None:
+            return
+        loaded = self.ruleset_loader()
+        if ruleset_hash(loaded) != self.ruleset_hash:
+            self.install_ruleset(loaded)
+            reload_generated_rules()
 
     def validate_claim(self, claim: dict[str, Any]) -> None:
         try:
@@ -243,6 +315,7 @@ class ClaimService:
         record_audit: bool = True,
         run_id: str | None = None,
     ) -> list[dict[str, Any]]:
+        self.refresh_ruleset()
         for claim in claims:
             self.validate_claim(claim)
 
@@ -297,9 +370,17 @@ class ClaimService:
 
 
 class DatasetService:
-    def __init__(self, claims_service: ClaimService, backend_root: Path = BACKEND_ROOT):
+    def __init__(
+        self,
+        claims_service: ClaimService,
+        backend_root: Path = BACKEND_ROOT,
+        claims_loader: Callable[
+            [str, int | None], list[dict[str, Any]]
+        ] | None = None,
+    ):
         self.claims_service = claims_service
         self.backend_root = Path(backend_root)
+        self.claims_loader = claims_loader
 
     def get_dataset(self, split: str, limit: int | None = None) -> dict[str, Any]:
         if split not in DATASET_SPLITS:
@@ -307,9 +388,14 @@ class DatasetService:
         if limit is not None and not 1 <= limit <= 500:
             raise ApiProblem(422, "invalid_limit", "limit must be between 1 and 500")
 
-        name, path = DATASET_SPLITS[split]
-        path = self.backend_root / "data" / split / "claims.jsonl"
-        claims = load_claim_file(path)
+        name = DATASET_SPLITS[split]
+        if self.claims_loader is None:
+            raise ApiProblem(
+                503,
+                "dataset_store_unavailable",
+                "Dataset claims are not available from PostgreSQL",
+            )
+        claims = self.claims_loader(split, limit)
         if limit is not None:
             claims = claims[:limit]
         evaluations = self.claims_service.evaluate_many(claims, record_audit=False)
@@ -319,6 +405,27 @@ class DatasetService:
             "claims": claims,
             "evaluations": {row["claim_id"]: row["results"] for row in evaluations},
         }
+
+    def get_stored_claim(self, split: str, claim_id: str) -> dict[str, Any]:
+        if split not in DATASET_SPLITS:
+            raise ApiProblem(404, "dataset_not_found", "Unknown dataset")
+        if self.claims_loader is None:
+            raise ApiProblem(
+                503,
+                "dataset_store_unavailable",
+                "Dataset claims are not available from PostgreSQL",
+            )
+        claim = next(
+            (
+                row
+                for row in self.claims_loader(split, None)
+                if row.get("claim_id") == claim_id
+            ),
+            None,
+        )
+        if claim is None:
+            raise ApiProblem(404, "claim_not_found", "Claim not found in stored dataset")
+        return claim
 
 
 def _decode_records(text: str) -> tuple[list[Any], list[dict[str, Any]]]:
@@ -350,22 +457,40 @@ def _decode_records(text: str) -> tuple[list[Any], list[dict[str, Any]]]:
 
 
 class IngestionService:
-    def __init__(self, claims_service: ClaimService, backend_root: Path = BACKEND_ROOT, store: IngestionStore | None = None):
+    def __init__(
+        self,
+        claims_service: ClaimService,
+        backend_root: Path = BACKEND_ROOT,
+        store: IngestionStore | None = None,
+        dataset_claims_loader: Callable[
+            [str, int | None], list[dict[str, Any]]
+        ] | None = None,
+    ):
         self.claims_service = claims_service
         self.backend_root = Path(backend_root)
         self.store = store or IngestionStore()
+        self.dataset_claims_loader = dataset_claims_loader
 
     def _cached_or_store(self, fingerprint: str, build_response):
         cached = self.store.get_cached(fingerprint)
         if cached is not None:
             return cached
-        return self.store.save(fingerprint, build_response())
+        response = self.store.save(fingerprint, build_response())
+        response.pop("_evaluation_ids", None)
+        response.pop("_ruleset_hash", None)
+        return response
 
     def _evaluate_imports(
         self,
         records: list[Any],
         rejected: list[dict[str, Any]] | None = None,
-    ) -> tuple[list[dict[str, Any]], dict[str, list[dict[str, Any]]], list[dict[str, Any]]]:
+    ) -> tuple[
+        list[dict[str, Any]],
+        dict[str, list[dict[str, Any]]],
+        list[dict[str, Any]],
+        dict[str, str],
+    ]:
+        self.claims_service.refresh_ruleset()
         rejected = list(rejected or [])
         accepted = []
         seen_ids = set()
@@ -390,7 +515,11 @@ class IngestionService:
 
         evaluated = self.claims_service.evaluate_many(accepted) if accepted else []
         results = {row["claim_id"]: row["results"] for row in evaluated}
-        return accepted, results, rejected
+        evaluation_ids = {
+            row["claim_id"]: row["evaluation_id"]
+            for row in evaluated
+        }
+        return accepted, results, rejected, evaluation_ids
 
     def ingest_jsonl(self, text: str) -> dict[str, Any]:
         fingerprint = hashlib.sha256(text.encode("utf-8")).hexdigest()
@@ -398,8 +527,14 @@ class IngestionService:
 
     def _ingest_jsonl(self, text: str) -> dict[str, Any]:
         records, rejected = _decode_records(text)
-        claims, evaluations, rejected = self._evaluate_imports(records, rejected)
-        return {"claims": claims, "evaluations": evaluations, "rejected": rejected}
+        claims, evaluations, rejected, evaluation_ids = self._evaluate_imports(records, rejected)
+        return {
+            "claims": claims,
+            "evaluations": evaluations,
+            "rejected": rejected,
+            "_evaluation_ids": evaluation_ids,
+            "_ruleset_hash": self.claims_service.ruleset_hash,
+        }
 
     def ingest_csv(self, files: dict[str, str]) -> dict[str, Any]:
         fingerprint = hashlib.sha256(json.dumps(files, sort_keys=True).encode("utf-8")).hexdigest()
@@ -410,8 +545,14 @@ class IngestionService:
             claims = convert_files(files)
         except (ValueError, KeyError, TypeError) as error:
             raise ApiProblem(422, "invalid_csv_pack", str(error)) from error
-        claims, evaluations, rejected = self._evaluate_imports(claims)
-        return {"claims": claims, "evaluations": evaluations, "rejected": rejected}
+        claims, evaluations, rejected, evaluation_ids = self._evaluate_imports(claims)
+        return {
+            "claims": claims,
+            "evaluations": evaluations,
+            "rejected": rejected,
+            "_evaluation_ids": evaluation_ids,
+            "_ruleset_hash": self.claims_service.ruleset_hash,
+        }
 
     def validate_fhir(self, text: str) -> dict[str, Any]:
         bundles, parse_errors = parse_bundles_text(text)
@@ -432,18 +573,24 @@ class IngestionService:
 
     def _ingest_fhir(self, text: str, sidecar_split: str | None = None) -> dict[str, Any]:
         bundles, parse_errors = parse_bundles_text(text)
+        claims = []
+        findings_by_claim = []
+        rejected = []
         sidecars = {}
         if sidecar_split:
             if sidecar_split not in DATASET_SPLITS:
                 raise ApiProblem(422, "invalid_sidecar", "Unknown dataset sidecar")
+            if self.dataset_claims_loader is None:
+                raise ApiProblem(
+                    503,
+                    "dataset_store_unavailable",
+                    "Dataset sidecars are not available from PostgreSQL",
+                )
             sidecars = {
                 claim["claim_id"]: claim
-                for claim in load_claim_file(self.backend_root / "data" / sidecar_split / "claims.jsonl")
+                for claim in self.dataset_claims_loader(sidecar_split, None)
             }
 
-        claims = []
-        findings_by_claim = []
-        rejected = []
         for index, bundle in enumerate(bundles):
             try:
                 claim, findings = claim_and_findings(bundle, None)
@@ -480,7 +627,7 @@ class IngestionService:
                 }],
             })
 
-        claims, evaluations, rejected = self._evaluate_imports(claims, rejected)
+        claims, evaluations, rejected, evaluation_ids = self._evaluate_imports(claims, rejected)
         accepted_ids = set(evaluations)
         return {
             "claims": claims,
@@ -488,6 +635,8 @@ class IngestionService:
             "fhir_findings": [item for item in findings_by_claim if item["claim_id"] in accepted_ids],
             "rejected": rejected,
             "authorization_warning": None if sidecar_split else "FHIR authorization registry details are carried in the bundle extension when present; without them, R009 may be UNABLE_TO_ASSESS.",
+            "_evaluation_ids": evaluation_ids,
+            "_ruleset_hash": self.claims_service.ruleset_hash,
         }
 
     def export_fhir(self, claim: dict[str, Any]) -> dict[str, Any]:
@@ -496,12 +645,23 @@ class IngestionService:
 
 
 class ExplanationService:
-    def __init__(self, rules_config: dict[str, Any], claims_service: ClaimService, audit_logger: AuditLogger):
+    def __init__(
+        self,
+        rules_config: dict[str, Any],
+        claims_service: ClaimService,
+        audit_logger: AuditLogger,
+        explanation_store: Any | None = None,
+    ):
         self.rules = {rule["rule_id"]: rule for rule in rules_config["rules"]}
         self.claims_service = claims_service
         self.audit_logger = audit_logger
+        self.explanation_store = explanation_store
 
     def explain(self, claim: dict[str, Any], rule_id: str, provider_name: str) -> dict[str, Any]:
+        self.claims_service.refresh_ruleset()
+        self.rules = {
+            rule["rule_id"]: rule for rule in self.claims_service.rules_config["rules"]
+        }
         self.claims_service.validate_claim(claim)
         rule = self.rules.get(rule_id)
         if rule is None:
@@ -537,7 +697,7 @@ class ExplanationService:
         ).hexdigest()
         quality = assess(finding, explanation, source)
         try:
-            self.audit_logger.log_ai_decision(
+            audit_entry = self.audit_logger.log_ai_decision(
                 claim["claim_id"], rule_id, provider_label, finding_hash, fallback_used,
                 explanation=explanation.get("explanation"),
                 recommendation=explanation.get("recommendation"),
@@ -545,13 +705,38 @@ class ExplanationService:
             )
         except AuditWriteError as error:
             raise ApiProblem(503, "audit_unavailable", "Could not safely record the explanation") from error
+        if self.explanation_store is not None:
+            save_explanation = getattr(self.explanation_store, "save_explanation", None)
+            if save_explanation is not None:
+                save_explanation(
+                    claim_id=claim["claim_id"],
+                    rule_id=rule_id,
+                    input_hash=finding_hash,
+                    provider=provider_label,
+                    claim=claim,
+                    finding_data=finding,
+                    ruleset_hash=self.claims_service.ruleset_hash,
+                    explanation={
+                        **explanation,
+                        "fallback_used": fallback_used,
+                        "assessment": quality,
+                    },
+                    audit_idx=audit_entry.index,
+                )
         return {**explanation, "provider": provider_label, "fallback_used": fallback_used, "assessment": quality}
 
 
 class AuditService:
-    def __init__(self, audit_path: Path, audit_logger: AuditLogger | None = None):
-        self.store = AuditStore(audit_path)
+    def __init__(
+        self,
+        audit_path: Path,
+        audit_logger: AuditLogger | None = None,
+        audit_store: AuditStoreProtocol | None = None,
+        review_store: Any | None = None,
+    ):
+        self.store = audit_store or (audit_logger.store if audit_logger else AuditStore(audit_path))
         self.logger = audit_logger or AuditLogger(self.store)
+        self.review_store = review_store
 
     def verify(self) -> dict[str, Any]:
         try:
@@ -561,11 +746,27 @@ class AuditService:
         return {"valid": valid, "first_broken_index": first_broken_index}
 
     def record_review(self, decision: dict[str, Any]) -> dict[str, Any]:
+        validate_review = getattr(self.review_store, "validate_review", None)
+        if validate_review is not None:
+            validate_review(decision)
         try:
             entry = self.logger.log_human_decision(decision)
         except AuditWriteError as error:
             raise ApiProblem(503, "audit_unavailable", "Could not safely record the review decision") from error
+        persist_review = getattr(self.review_store, "record_review", None)
+        if persist_review is not None:
+            persist_review(decision, entry.index)
         return {"audit_index": entry.index, "entry_hash": entry.entry_hash}
+
+    def reconcile_reviews(self) -> dict[str, list[dict[str, Any]]]:
+        reconcile = getattr(self.review_store, "reconcile_reviews", None)
+        if reconcile is None:
+            raise ApiProblem(
+                503,
+                "reviews_not_persisted",
+                "Review reconciliation requires PostgreSQL review persistence",
+            )
+        return reconcile()
 
     def record_review_open(self, visit: dict[str, Any]) -> dict[str, Any]:
         try:

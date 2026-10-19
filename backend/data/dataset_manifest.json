@@ -180,7 +180,7 @@
       }
     },
     "stress": {
-      "claims": 50,
+      "claims": 52,
       "rule_results": 750,
       "statuses": {
         "PASS": 599,
@@ -262,6 +262,39 @@
     "No real patient records, payer policies, clinical codes or adjudication outcomes.",
     "Development labels are open; validation labels are open but should be consulted after a frozen development run.",
     "Stress labels are open. All splits use disjoint patient, claim and invoice IDs.",
+    "Stress contains 52 claims and 750 expected-result rows; two stress claims have no ground-truth labels and are excluded from labeled evaluation.",
+    "Stress records 51 and 52 had split-overlapping identities. Their identity fields were corrected and logged below; all non-identity payload fields were preserved. Existing development labels, FHIR, and CSV references remain attached to their development records.",
     "A separate mentor-held set exists. Do not use IDs as model features."
+  ],
+  "identity_corrections": [
+    {
+      "split": "stress",
+      "record_number": 51,
+      "previous_claim_id": "CG-BEA31D25ED3F",
+      "corrected_claim_id": "CG-A057F2321D30",
+      "fields_updated": [
+        "claim_id",
+        "invoice_number",
+        "patient_id",
+        "member_id",
+        "coverage.coverage_id",
+        "coverage.beneficiary_patient_id",
+        "coverage.member_id"
+      ],
+      "reason": "The previous claim ID and linked invoice, patient, member, and coverage IDs overlapped with a different development record."
+    },
+    {
+      "split": "stress",
+      "record_number": 52,
+      "claim_id": "CG-5053841E5ED4",
+      "fields_updated": [
+        "patient_id",
+        "member_id",
+        "coverage.coverage_id",
+        "coverage.beneficiary_patient_id",
+        "coverage.member_id"
+      ],
+      "reason": "Its patient, member, and coverage IDs overlapped with a development record despite its distinct claim ID."
+    }
   ]
 }

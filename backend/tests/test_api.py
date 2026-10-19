@@ -4,6 +4,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
@@ -13,6 +14,14 @@ sys.path.insert(0, str(BACKEND_ROOT / "src"))
 
 from src.api_app.main import create_app
 from src.rule_engine.engine_core import load_jsonl
+from db.models import UserRole
+from api_app.services import IngestionStore
+from tests.auth_support import authenticated_test_client
+
+
+def load_test_dataset_claims(split, limit):
+    claims = load_jsonl(BACKEND_ROOT / "data" / split / "claims.jsonl")
+    return claims[:limit] if limit is not None else claims
 
 
 class ApiRouteTests(unittest.TestCase):
@@ -25,7 +34,14 @@ class ApiRouteTests(unittest.TestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
         self.audit_path = Path(self.temp_dir.name) / "audit.jsonl"
-        self.client = TestClient(create_app(audit_log_path=self.audit_path))
+        self.client, self.test_db, self.test_user = authenticated_test_client(
+            create_app(
+                audit_log_path=self.audit_path,
+                audit_store_mode="files",
+                ingestion_store=IngestionStore(Path(self.temp_dir.name) / "ingestion.sqlite3"),
+                dataset_claims_loader=load_test_dataset_claims,
+            )
+        )
         self.client.__enter__()
 
     def tearDown(self):
@@ -38,6 +54,35 @@ class ApiRouteTests(unittest.TestCase):
         current = self.client.get("/api/datasets/development?limit=1")
         self.assertEqual(current.status_code, 200)
         self.assertEqual(len(current.json()["claims"]), 1)
+
+    def test_runtime_rejects_legacy_file_ingestion_mode(self):
+        from fastapi.testclient import TestClient
+
+        with patch.dict(
+            "os.environ", {"CLAIMGUARD_INGESTION_STORE": "files"}
+        ):
+            app = create_app(
+                audit_log_path=self.audit_path,
+                audit_store_mode="files",
+            )
+            with self.assertRaisesRegex(RuntimeError, "PostgreSQL-only"):
+                with TestClient(app):
+                    pass
+
+    def test_runtime_rejects_legacy_file_audit_mode(self):
+        from fastapi.testclient import TestClient
+
+        with patch.dict(
+            "os.environ",
+            {
+                "CLAIMGUARD_INGESTION_STORE": "postgres",
+                "CLAIMGUARD_AUDIT_STORE": "files",
+            },
+        ):
+            app = create_app()
+            with self.assertRaisesRegex(RuntimeError, "Audit persistence is PostgreSQL-only"):
+                with TestClient(app):
+                    pass
 
     def test_claim_evaluation_records_minimized_audit_events(self):
         response = self.client.post("/api/v1/claims/evaluate", json={"claim": self.claim})
@@ -75,9 +120,15 @@ class ApiRouteTests(unittest.TestCase):
             "version": "1.0.0",
             "source": "fictional-rulebook/R016@1.0.0",
         }
-        with TestClient(
-            create_app(backend_root=isolated_root, audit_log_path=isolated_audit_path)
-        ) as client:
+        app = create_app(
+            backend_root=isolated_root,
+            audit_log_path=isolated_audit_path,
+            audit_store_mode="files",
+            ingestion_store=IngestionStore(Path(self.temp_dir.name) / "isolated.sqlite3"),
+            dataset_claims_loader=load_test_dataset_claims,
+        )
+        client, _, _ = authenticated_test_client(app, role=UserRole.admin)
+        with client:
             self.assertEqual(
                 client.post(
                     "/api/v1/config/rules.json",
@@ -186,7 +237,14 @@ class ApiRouteTests(unittest.TestCase):
         self.assertEqual(first.status_code, 200)
         self.client.__exit__(None, None, None)
 
-        restarted_client = TestClient(create_app(audit_log_path=self.audit_path))
+        restarted_client, _, _ = authenticated_test_client(
+            create_app(
+                audit_log_path=self.audit_path,
+                audit_store_mode="files",
+                ingestion_store=IngestionStore(Path(self.temp_dir.name) / "ingestion.sqlite3"),
+                dataset_claims_loader=load_test_dataset_claims,
+            )
+        )
         with restarted_client:
             response = restarted_client.get("/api/v1/claims")
 
@@ -293,6 +351,7 @@ class ApiRouteTests(unittest.TestCase):
         events = self.client.get("/api/v1/audit/events").json()
         self.assertNotIn("source record checked", json.dumps(events))
         self.assertTrue(events["events"][0]["payload"]["reason_recorded"])
+        self.assertEqual(events["events"][0]["actor"], str(self.test_user.id))
         self.assertEqual(self.client.get("/api/v1/audit/verify").json(), {
             "valid": True,
             "first_broken_index": None,
@@ -312,21 +371,23 @@ class ApiRouteTests(unittest.TestCase):
         self.assertEqual(response.status_code, 201)
         event = self.client.get("/api/v1/audit/events").json()["events"][0]
         self.assertEqual(event["event_type"], "review_opened")
-        self.assertEqual(event["actor"], "reviewer-1")
+        self.assertEqual(event["actor"], str(self.test_user.id))
         self.assertEqual(event["payload"]["visit_id"], "visit-1")
         self.assertTrue(self.client.get("/api/v1/audit/verify").json()["valid"])
+        ignored_spoof = self.client.post(
+            "/api/v1/reviews/opened",
+            headers={"X-Actor": " "},
+            json={
+                "claim_id": "CG-TEST",
+                "actor": "spoofed-body-actor",
+                "visit_id": "visit-2",
+                "opened_at": "2026-10-01T12:00:00Z",
+            },
+        )
+        self.assertEqual(ignored_spoof.status_code, 201)
         self.assertEqual(
-            self.client.post(
-                "/api/v1/reviews/opened",
-                headers={"X-Actor": " "},
-                json={
-                    "claim_id": "CG-TEST",
-                    "actor": "reviewer-1",
-                    "visit_id": "visit-2",
-                    "opened_at": "2026-10-01T12:00:00Z",
-                },
-            ).status_code,
-            422,
+            self.client.get("/api/v1/audit/events").json()["events"][0]["actor"],
+            str(self.test_user.id),
         )
 
     def test_audit_events_paginate_and_export_full_chain(self):
@@ -360,7 +421,14 @@ class ApiRouteTests(unittest.TestCase):
         response = self.client.post("/api/v1/claims/evaluate", json={"claim": self.claim})
         self.assertEqual(response.status_code, 200)
 
-        restarted_client = TestClient(create_app(audit_log_path=self.audit_path))
+        restarted_client, _, _ = authenticated_test_client(
+            create_app(
+                audit_log_path=self.audit_path,
+                audit_store_mode="files",
+                ingestion_store=IngestionStore(Path(self.temp_dir.name) / "ingestion.sqlite3"),
+                dataset_claims_loader=load_test_dataset_claims,
+            )
+        )
         with restarted_client:
             events = restarted_client.get("/api/v1/audit/events")
             self.assertEqual(events.status_code, 200)

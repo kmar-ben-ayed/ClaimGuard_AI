@@ -14,6 +14,7 @@ import paths
 from src.rule_engine.engine_core import baseline, config, load_jsonl
 from src.normalisation.fhir_adapter import (FhirError, bundle_to_claim, check_bundle, claim_and_findings,
                           claim_to_bundle, merge_sidecar, parse_bundles_text, EXT_AUTH_DETAILS)
+from tests.auth_support import authenticated_test_client
 
 SPLITS = ("development", "validation", "stress")
 
@@ -22,6 +23,11 @@ def load(split):
     claims = load_jsonl(ROOT / "data" / split / "claims.jsonl")
     bundles = load_jsonl(ROOT / "data" / split / "fhir_bundles.jsonl")
     return claims, bundles
+
+
+def load_test_dataset_claims(split, limit):
+    claims = load(split)[0]
+    return claims[:limit] if limit is not None else claims
 
 
 def codes(findings):
@@ -195,10 +201,16 @@ class ApiTests(unittest.TestCase):
     def setUpClass(cls):
         import tempfile
         from api_app.main import create_app
+        from api_app.services import IngestionStore
 
         cls.temp_dir = tempfile.TemporaryDirectory()
-        app = create_app(audit_log_path=Path(cls.temp_dir.name) / "audit.jsonl")
-        cls.client = TestClient(app)
+        app = create_app(
+            audit_log_path=Path(cls.temp_dir.name) / "audit.jsonl",
+            audit_store_mode="files",
+            ingestion_store=IngestionStore(Path(cls.temp_dir.name) / "ingestion.sqlite3"),
+            dataset_claims_loader=load_test_dataset_claims,
+        )
+        cls.client, cls.test_db, cls.test_user = authenticated_test_client(app)
         cls.client.__enter__()
         cls.claims, cls.bundles = load("development")
 

@@ -27,7 +27,6 @@ type AuditEvent = {
   detail: string;
   reason: string | null;
   note: string | null;
-  prevHash: string;
   eventHash: string;
 };
 
@@ -70,7 +69,6 @@ function toAuditEvent(event: BackendAuditEvent): AuditEvent {
     detail,
     reason: null,
     note: null,
-    prevHash: 'Unavailable from minimized audit response',
     eventHash: event.entry_hash,
   };
 }
@@ -84,21 +82,21 @@ export default function AuditTrail() {
   const [filterActor, setFilterActor] = useState('');
   const [filterEvent, setFilterEvent] = useState('');
   const [verifying, setVerifying] = useState(false);
-  const [verified, setVerified] = useState<boolean | null>(null);
+  const [verification, setVerification] = useState<'loading' | 'verified' | 'invalid' | 'unavailable'>('loading');
+  const [brokenIndex, setBrokenIndex] = useState<number | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
     setLoading(true);
     setLoadError(null);
-    Promise.all([getAuditEvents(500, controller.signal), verifyAudit(controller.signal)])
-      .then(([audit, verification]) => {
-        setEvents(audit.events.map(toAuditEvent));
-        setVerified(verification.valid);
-        setLoading(false);
-      })
-      .catch((cause: unknown) => {
-        if (cause instanceof DOMException && cause.name === 'AbortError') return;
-        setLoadError('The audit history could not be loaded.');
+    Promise.allSettled([getAuditEvents(500, controller.signal), verifyAudit(controller.signal)])
+      .then(([auditResult, verificationResult]) => {
+        if (auditResult.status === 'fulfilled') setEvents(auditResult.value.events.map(toAuditEvent));
+        else if (!(auditResult.reason instanceof DOMException && auditResult.reason.name === 'AbortError')) setLoadError('The audit history could not be loaded.');
+        if (verificationResult.status === 'fulfilled') {
+          setVerification(verificationResult.value.status);
+          setBrokenIndex(verificationResult.value.first_broken_index);
+        } else if (!(verificationResult.reason instanceof DOMException && verificationResult.reason.name === 'AbortError')) setVerification('unavailable');
         setLoading(false);
       });
 
@@ -109,9 +107,11 @@ export default function AuditTrail() {
     setVerifying(true);
     try {
       const result = await verifyAudit();
-      setVerified(result.valid);
+      setVerification(result.status);
+      setBrokenIndex(result.first_broken_index);
     } catch {
-      setVerified(false);
+      setVerification('unavailable');
+      setBrokenIndex(null);
     } finally {
       setVerifying(false);
     }
@@ -141,18 +141,28 @@ export default function AuditTrail() {
         </div>
         <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
           {/* Chain integrity indicator */}
-          {verified && !verifying && (
+          {verification === 'verified' && !verifying && (
             <div className="chain-verified">
               <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
                 <circle cx="6" cy="6" r="5" fill="var(--status-pass)"/>
                 <path d="M3.5 6l2 2 3-4" stroke="var(--card-bg)" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round"/>
               </svg>
-              Audit chain verified
+              Ledger integrity verified against its configured checkpoint
+            </div>
+          )}
+          {verification === 'invalid' && !verifying && (
+            <div role="alert" className="chain-integrity-warning">
+              Integrity failure{brokenIndex !== null ? ` at event index ${brokenIndex}` : ''}. Do not rely on this audit history.
+            </div>
+          )}
+          {verification === 'unavailable' && !verifying && (
+            <div role="status" className="chain-verification-unavailable">
+              Verification unavailable. The ledger could not be verified against a trusted checkpoint.
             </div>
           )}
           <button
             onClick={handleVerify}
-            disabled={verifying}
+            disabled={verifying || verification === 'loading'}
             style={{
               background: 'var(--card-bg)',
               border: '1px solid var(--border)',
@@ -476,20 +486,11 @@ export default function AuditTrail() {
                           <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
                             <path d="M6 1l5 2v3c0 3-2.5 5.5-5 6C3.5 11.5 1 9 1 6V3L6 1z" stroke="var(--accent-ink)" strokeWidth="1.1" strokeLinejoin="round"/>
                           </svg>
-                          <span style={{ fontSize: '0.6875rem', fontWeight: 700, color: 'var(--accent-ink)', textTransform: 'uppercase', letterSpacing: '0.08em' }}>Hash chain</span>
-                          <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 5 }}>
-                            <div style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--status-pass)' }} />
-                            <span style={{ fontSize: '0.6875rem', fontWeight: 600, color: 'var(--status-pass-ink)' }}>Verified</span>
-                          </div>
+                          <span style={{ fontSize: '0.6875rem', fontWeight: 700, color: 'var(--accent-ink)', textTransform: 'uppercase', letterSpacing: '0.08em' }}>Recorded event hash</span>
                         </div>
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                           <div>
-                            <div style={{ fontSize: '0.6rem', fontWeight: 600, color: 'var(--text-tertiary)', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 2 }}>Previous hash</div>
-                            <div style={{ fontFamily: "var(--font-sans)", fontSize: '0.6875rem', color: 'var(--text-secondary)', wordBreak: 'break-all', lineHeight: 1.4 }}>{event.prevHash}</div>
-                          </div>
-                          <div style={{ height: 1, background: 'var(--canvas-bg-secondary)' }} />
-                          <div>
-                            <div style={{ fontSize: '0.6rem', fontWeight: 600, color: 'var(--text-tertiary)', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 2 }}>Event hash</div>
+                            <div style={{ fontSize: '0.6rem', fontWeight: 600, color: 'var(--text-tertiary)', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 2 }}>Hash value (not independently verified)</div>
                             <div style={{ fontFamily: "var(--font-sans)", fontSize: '0.6875rem', color: 'var(--text-primary)', wordBreak: 'break-all', lineHeight: 1.4, fontWeight: 600 }}>{event.eventHash}</div>
                           </div>
                         </div>

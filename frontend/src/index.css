@@ -2178,6 +2178,24 @@ div:has(> div > .data-table) {
   letter-spacing: 0.02em;
 }
 
+.chain-integrity-warning,
+.chain-verification-unavailable {
+  max-width: 340px;
+  padding: 7px 10px;
+  border: 1px solid var(--status-fail-border);
+  border-radius: var(--r-lg);
+  color: var(--status-fail-ink);
+  background: var(--status-fail-bg);
+  font-size: 0.75rem;
+  line-height: 1.4;
+}
+
+.chain-verification-unavailable {
+  color: var(--text-secondary);
+  border-color: var(--border);
+  background: var(--canvas-bg-secondary);
+}
+
 /* ══════════════════════════════════════════════════════════════════════
    SmartCare design system — futuristic, glassmorphic, high-tech.
    Applied to the landing page and the workspace shell.

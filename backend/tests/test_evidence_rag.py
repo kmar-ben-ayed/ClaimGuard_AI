@@ -13,6 +13,8 @@ from src.api_app.main import create_app  # noqa: E402
 from src.rule_engine.engine_core import load_jsonl  # noqa: E402
 from tests.evidence_fixtures import b64, encrypted_pdf, make_pdf  # noqa: E402
 
+AUDIT_REVIEW_TOKEN = "evidence-audit-reviewer-token-0001"
+
 
 class EvidenceApiBase(unittest.TestCase):
     @classmethod
@@ -22,7 +24,7 @@ class EvidenceApiBase(unittest.TestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
         self.audit_path = Path(self.temp_dir.name) / "audit.jsonl"
-        self.client = TestClient(create_app(audit_log_path=self.audit_path, load_models_from_environment=False))
+        self.client = TestClient(create_app(audit_log_path=self.audit_path, load_models_from_environment=False, reviewer_tokens={AUDIT_REVIEW_TOKEN: "Evidence Reviewer"}), headers={"X-Reviewer-Token": AUDIT_REVIEW_TOKEN})
         self.client.__enter__()
 
     def tearDown(self):
@@ -114,7 +116,7 @@ class DocumentUploadTests(EvidenceApiBase):
         removed = [e for e in self.client.get("/api/v1/audit/events").json()["events"]
                    if e["event_type"] == "evidence_document_removed"]
         self.assertEqual(removed[0]["actor"], "alice")
-        self.assertTrue(self.client.get("/api/v1/audit/verify").json()["valid"])
+        self.assertEqual(self.client.get("/api/v1/audit/verify").json()["status"], "unavailable")
 
 
 if __name__ == "__main__":

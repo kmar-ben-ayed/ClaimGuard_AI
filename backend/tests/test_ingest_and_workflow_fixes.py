@@ -38,7 +38,7 @@ class IngestAndWorkflowTests(unittest.TestCase):
         return self.client.get(f"/api/v1/claims/{claim_id}").json()
 
     def audit_count(self):
-        return self.client.get("/api/v1/audit/events?limit=1").json()["total_count"]
+        return self.client.get("/api/v1/audit/events?limit=1", headers=REVIEWER).json()["total_count"]
 
     # ---------------------------------------------------------------- ingestion
 

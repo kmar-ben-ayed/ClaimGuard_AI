@@ -1,10 +1,11 @@
 import { useState } from 'react';
 import Sentinel from '../components/Sentinel';
+import { getAuditEvents } from '../api/audit';
 
 type LoginState = 'idle' | 'loading' | 'error' | 'forgot' | 'forgot-loading';
 
 interface LoginProps {
-  onLogin: (email: string) => void;
+  onLogin: (email: string, reviewerToken: string) => void;
 }
 
 export default function Login({ onLogin }: LoginProps) {
@@ -15,17 +16,18 @@ export default function Login({ onLogin }: LoginProps) {
   const [forgotEmail, setForgotEmail] = useState('');
   const [forgotSent, setForgotSent] = useState(false);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!email || !password) return;
     setLoginState('loading');
-    setTimeout(() => {
-      if (password === 'wrong') {
-        setLoginState('error');
-      } else {
-        onLogin(email);
-      }
-    }, 1200);
+    sessionStorage.setItem('claimguard-reviewer-token', password);
+    try {
+      await getAuditEvents(1);
+      onLogin(email, password);
+    } catch {
+      sessionStorage.removeItem('claimguard-reviewer-token');
+      setLoginState('error');
+    }
   };
 
   const handleForgot = (e: React.FormEvent) => {
@@ -222,7 +224,7 @@ export default function Login({ onLogin }: LoginProps) {
                     <path d="M8 5v3.5M8 10.5v.5" stroke="var(--status-fail)" strokeWidth="1.3" strokeLinecap="round" />
                   </svg>
                   <span style={{ fontSize: '0.875rem', color: 'var(--status-fail-ink)', fontWeight: 500 }}>
-                    Invalid email or password.
+                    Reviewer token was rejected or audit access is unavailable. Check your token and contact an administrator if needed.
                   </span>
                 </div>
               )}
@@ -264,7 +266,7 @@ export default function Login({ onLogin }: LoginProps) {
                 <div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6 }}>
                     <label htmlFor="login-password" style={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--text-primary)' }}>
-                      Password
+                      Reviewer access token
                     </label>
                     <button
                       type="button"
@@ -280,7 +282,7 @@ export default function Login({ onLogin }: LoginProps) {
                         fontWeight: 500,
                       }}
                     >
-                      Forgot password?
+                      Need access?
                     </button>
                   </div>
                   <input

@@ -533,15 +533,17 @@ function AppRoutes() {
   const navigatePage = (page: string, claimId?: string) => navigate(pagePath(page, claimId));
   const requestedPath = (location.state as { from?: { pathname?: string } } | null)?.from?.pathname;
 
-  const handleLogin = (email: string) => {
+  const handleLogin = (email: string, reviewerToken: string) => {
     sessionStorage.setItem('claimguard-demo-authenticated', 'true');
     sessionStorage.setItem('claimguard-demo-actor', email);
+    sessionStorage.setItem('claimguard-reviewer-token', reviewerToken);
     setIsAuthenticated(true);
     navigate(requestedPath || '/app/dashboard', { replace: true });
   };
 
   const handleSignOut = () => {
     sessionStorage.removeItem('claimguard-demo-authenticated');
+    sessionStorage.removeItem('claimguard-reviewer-token');
     setIsAuthenticated(false);
     navigate('/login', { replace: true });
   };

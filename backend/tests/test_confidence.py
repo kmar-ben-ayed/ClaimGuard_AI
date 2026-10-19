@@ -152,7 +152,7 @@ class ConfidenceAssessmentTests(unittest.TestCase):
                 self.assertIn("provider", payload)
                 self.assertIn("fallback_used", payload)
                 self.assertIn("explanation_source", payload["assessment"])
-                self.assertTrue(client.get("/api/v1/audit/verify").json()["valid"])
+                self.assertEqual(client.get("/api/v1/audit/verify").status_code, 503)
 
 
 class ExplanationSourceTests(unittest.TestCase):

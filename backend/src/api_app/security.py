@@ -45,3 +45,22 @@ def acting_admin(x_actor: str | None = Header(default=None)) -> str:
             detail={"errors": [f"X-Actor must be 1 to {MAX_ACTOR_LENGTH} characters."]},
         )
     return actor
+
+
+def require_audit_reader(
+    request: Request,
+    x_reviewer_token: str | None = Header(default=None),
+    x_admin_token: str | None = Header(default=None),
+) -> str:
+    """Authenticate audit readers using server-mapped reviewer or admin credentials."""
+    admin_token = request.app.state.admin_token
+    if admin_token and x_admin_token and hmac.compare_digest(x_admin_token.encode("utf-8"), admin_token.encode("utf-8")):
+        return "admin"
+    tokens = getattr(request.app.state, "reviewer_tokens", {})
+    if not tokens:
+        raise HTTPException(status_code=503, detail="Audit access is disabled until reviewer authentication is configured.")
+    if x_reviewer_token:
+        for secret, actor in tokens.items():
+            if hmac.compare_digest(x_reviewer_token.encode("utf-8"), secret.encode("utf-8")):
+                return actor
+    raise HTTPException(status_code=401, detail="A valid reviewer or admin credential is required to read audit data.")

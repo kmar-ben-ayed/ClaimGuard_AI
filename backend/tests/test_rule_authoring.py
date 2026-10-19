@@ -93,6 +93,7 @@ class AuthoringApiTests(unittest.TestCase):
             backend_root=self.root,
             audit_log_path=self.root / "outputs" / "audit.jsonl",
             admin_token=ADMIN_TOKEN,
+            reviewer_tokens={"rule-authoring-reviewer-token-0001": "Rule Reviewer"},
             authoring_models=models,
             authoring_settings=AuthoringSettings(**settings),
             load_models_from_environment=False,
@@ -112,7 +113,7 @@ class AuthoringApiTests(unittest.TestCase):
         return {result["rule_id"]: result["status"] for result in results}
 
     def audit_events(self, client):
-        return [event["event_type"] for event in client.get("/api/v1/audit/events?limit=500").json()["events"]]
+        return [event["event_type"] for event in client.get("/api/v1/audit/events?limit=500", headers={"X-Reviewer-Token": "rule-authoring-reviewer-token-0001"}).json()["events"]]
 
     # ------------------------------------------------------------ happy path
 
@@ -140,7 +141,7 @@ class AuthoringApiTests(unittest.TestCase):
         events = self.audit_events(client)
         for event in ("rule_draft_submitted", "rule_draft_checked", "rule_activated"):
             self.assertIn(event, events)
-        self.assertTrue(client.get("/api/v1/audit/verify").json()["valid"])
+        self.assertEqual(client.get("/api/v1/audit/verify", headers={"X-Reviewer-Token": "rule-authoring-reviewer-token-0001"}).json()["status"], "unavailable")
 
     def test_automatic_activation_when_confirmation_is_switched_off(self):
         client = self.client(drafter(PROPOSE_TOTAL_LIMIT), require_author_confirmation=False, independent_reading="advice")

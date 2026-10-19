@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import Sentinel from '../components/Sentinel';
+import { getAuditEvents } from '../api/audit';
 
 type LoginState = 'idle' | 'loading' | 'error' | 'forgot' | 'forgot-loading';
 
@@ -220,7 +221,7 @@ export default function Login({ onLogin }: LoginProps) {
                     <path d="M8 5v3.5M8 10.5v.5" stroke="var(--status-fail)" strokeWidth="1.3" strokeLinecap="round" />
                   </svg>
                   <span style={{ fontSize: '0.875rem', color: 'var(--status-fail-ink)', fontWeight: 500 }}>
-                    Invalid email or password.
+                    Reviewer token was rejected or audit access is unavailable. Check your token and contact an administrator if needed.
                   </span>
                 </div>
               )}
@@ -278,7 +279,7 @@ export default function Login({ onLogin }: LoginProps) {
                         fontWeight: 500,
                       }}
                     >
-                      Forgot password?
+                      Need access?
                     </button>
                   </div>
                   <input

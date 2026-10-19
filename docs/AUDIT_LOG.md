@@ -1,44 +1,51 @@
-# Audit Log Engine
+# Audit ledger security
 
-Implementation: `backend/src/audit/`  append-only JSONL, SHA-256 hash chain.
+The application records audit events in append-only JSONL at `CLAIMGUARD_AUDIT_LOG` (default `backend/outputs/audit_log.jsonl`). Each event keeps the existing format and canonicalization: SHA-256 of compact, sorted-key JSON containing `index`, `timestamp`, `event_type`, `claim_id`, `actor`, `payload`, and `prev_hash`. The genesis link is 64 zeroes. Do not change these fields or JSON encoding without a versioned migration.
 
-## Entry format
+## Threat model and limits
 
-| Field | Description |
-|---|---|
-| `index` | Sequential position starting at 0 |
-| `timestamp` | UTC ISO-8601 |
-| `event_type` | `rule_execution`, `ai_decision`, `human_decision` |
-| `claim_id` | Claim concerned |
-| `actor` | `system`, `ai`, or the reviewer id (`X-Actor` header / request) |
-| `payload` | Event-specific data (see below) |
-| `prev_hash` | Hash of previous entry (`"0"*64` for genesis) |
-| `entry_hash` | `SHA256(canonical_json({index, timestamp, event_type, claim_id, actor, payload, prev_hash}))` |
+The ledger supports traceability of claim evaluations, reviewer decisions, rule changes, evidence operations, and AI explanation activity. AI events record whether an explanation was produced, its source/quality assessment, and a finding hash; they do not store explanation text. Event payloads are minimized and API responses use event-specific allowlists. Free-text AI explanations, rule rejection text, clinical records, reviewer reasons, physician messages, and tokens are not returned in the audit list. Hashes of low-entropy text are not encryption and may be guessable.
 
-### Payloads
+The chain detects changed event data, broken links, malformed entries, reordered or missing interior records, and bad hashes. An unkeyed chain alone does not prevent an attacker who can write the file from rebuilding hashes. It cannot detect a deleted suffix or a full reconstruction if no independent head is available. A valid hash is not proof of actor identity.
 
-- `rule_execution`: `evaluation_id, rule_id, rule_version, status, severity, requires_human_review, confidence, confidence_kind, method`
-- `ai_decision`: `rule_id, provider, finding_hash, fallback_used, explanation, assessment{explanation_source, evidence_completeness, explanation_grounding, review_priority, escalate, escalation_reasons}`
-- `human_decision`: `rule_id, action, original_status, decision_timestamp, reason_hash` (free-text reason is stored only as a SHA-256 hash: data minimisation)
+`AuditLogger` rereads and checks the complete ledger under the cross-process lock before each append. It refuses malformed, broken, or checkpoint-mismatched histories. It never repairs hashes automatically. Append data is flushed and fsynced before the checkpoint update. A crash between those steps intentionally leaves a mismatch and blocks later writes until an operator investigates.
 
-## Chain
+## Independent checkpoint
 
-```mermaid
-flowchart LR
-    G["Genesis hash<br/>000...0"] --> E0["Entry 0<br/>prev = genesis<br/>hash0 = SHA256(content)"]
-    E0 --> E1["Entry 1<br/>prev = hash0<br/>hash1"]
-    E1 --> E2["Entry 2<br/>prev = hash1<br/>hash2"]
-    E2 --> EN["Entry N ..."]
-    EN --> V["verify_chain()<br/>check index, prev_hash, recomputed hash"]
-```
+For deployments requiring truncation and reconstruction detection, configure all of:
 
-## Guarantees and behaviour
+- `CLAIMGUARD_AUDIT_CHECKPOINT_KEY`: at least 32 characters of high-entropy secret, injected by the deployment secret manager. Never commit it or place it beside the writable JSONL file.
+- `CLAIMGUARD_AUDIT_CHECKPOINT_PATH`: optional checkpoint location. Place it on separately permissioned storage or a separately protected mount. If omitted, the checkpoint is adjacent to the ledger and offers weaker separation.
+- `CLAIMGUARD_AUDIT_REQUIRE_CHECKPOINT=true`: required when a production ledger path is passed explicitly to `create_app`. The default application audit path requires an anchor automatically.
+- `CLAIMGUARD_AUDIT_CHECKPOINT_INITIALIZE=true`: one-time explicit first-run initialization, accepted only when the ledger is empty and the checkpoint does not exist. Remove this setting after initialization.
 
-- **Tamper evidence:** editing, deleting or reordering any line breaks `verify_chain`; `GET /api/v1/audit/verify` returns `{valid, first_broken_index}`.
-- **Durability:** each batch is written with `flush()` + `os.fsync()`.
-- **Concurrency:** a thread lock serialises chain extension.
-- **Fail closed:** if the existing chain is invalid at startup, `AuditLogger` raises `AuditIntegrityError`; if a write fails, the API returns `503 audit_unavailable`.
-- **Read API:** `GET /api/v1/audit/events?limit=` returns an allow-listed projection of each payload.
-- **CLI:** `python src/audit/audit.py --log outputs/audit_log.jsonl` verifies the chain.
+The checkpoint stores version, event count, head hash, and HMAC-SHA-256. It is atomically replaced after each successful ledger append. The same secret is required to verify it after restart. Without a configured key and trusted checkpoint, the API reports verification as unavailable and the UI must not show `Verified`. Production deployments should require a key and protect the checkpoint separately from the ledger.
 
-Limitation : hash chaining is tamper-*evident*, not tamper-*proof*; an attacker with file write access could rewrite the whole chain. We will be anchoring the head hash externally would close this.
+The checkpoint detects deletion, replacement, and complete chain reconstruction relative to its trusted last head. A local checkpoint does not protect against an administrator with unrestricted write access to both files and access to the HMAC key. Keep protected backups of the checkpoint and key separately. Key loss makes the checkpoint unverifiable; restore the backed-up key where possible. If it cannot be recovered, only an explicit incident-reviewed re-anchoring can establish a new baseline.
+
+### Initialization, backup, and recovery
+
+1. Choose a new empty audit path and a checkpoint path on storage with restrictive service-account permissions.
+2. Inject a random 32+ character checkpoint key through the runtime secret manager. Back it up separately under the deployment's key-recovery policy.
+3. Set the checkpoint path and the one-time initialization flag, start the service, confirm verification succeeds, then remove the initialization flag.
+4. Back up the checkpoint and key using protected storage and record backup timestamps outside the application host.
+5. On any integrity failure, stop writers, preserve read-only copies of the ledger, checkpoint, and logs, and verify copies. Do not reset or overwrite the checkpoint. Restore a mutually consistent trusted ledger/checkpoint backup, or after incident review run `python src/audit/recover_checkpoint.py --ledger <ledger> --evidence-dir <new-incident-directory> --confirm-current-chain`. The command refuses invalid JSONL/hash chains and matching checkpoints, copies the pre-recovery ledger/checkpoint into a new evidence directory, records the old head/count/status, and only then establishes a new checkpoint. Restrict this command to authorized operators and retain the evidence directory. If the key was lost, use this re-anchoring path only after an explicit review of the preserved records; it cannot prove that the new baseline was previously trusted.
+
+The application refuses to append if the current ledger does not match the checkpoint. Checkpoint updates happen only as part of append after the full chain verifies. No application API can edit or delete historical audit events.
+
+## API authorization and response minimization
+
+`GET /api/v1/audit/events` and `GET /api/v1/audit/verify` require either a valid server-mapped `X-Reviewer-Token` or configured `X-Admin-Token`. The reviewer enters the provisioned token at sign-in; the browser holds it in session storage and sends it as a header. The reviewer identity is derived from the server token map; `X-Actor` is ignored for audit-read authorization. Without configured reviewer tokens, audit reads fail closed. The event endpoint returns only an allowlisted projection and the stored event hash; it does not return `prev_hash` or full payloads. Verification returns the state and first broken index only; no raw records, tokens, or full medical details are returned.
+
+This is bearer-token access control, not user login or per-claim authorization. Deploy behind TLS, restrict token distribution, and configure an upstream network access policy. A reverse proxy is not assumed to enforce authorization.
+
+## UI verification states
+
+- **Verified** means the complete JSONL chain was read, its structure and all event hashes/links passed, and the signed head/count matched the configured HMAC checkpoint.
+- **Integrity failure** means the backend confirmed an invalid chain or checkpoint mismatch. The first broken index is shown when known. The UI does not label individual event hashes as verified.
+- **Verification unavailable** means the check could not be completed or there is no usable trusted checkpoint. This is distinct from a confirmed integrity failure and from a failure to load the event list.
+- An empty ledger can be verified only after an explicit first-run checkpoint has been initialized. An empty file with no checkpoint is not shown as verified.
+
+## Terms
+
+**Tamper-evident** means alterations break the available hash checks. **Independently anchored** means the chain head is compared with a separately protected checkpoint. **Tamper-proof** is not a guarantee this local-file design can make.

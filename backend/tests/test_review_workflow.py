@@ -32,7 +32,7 @@ class ClaimWorkflowTests(unittest.TestCase):
         self.assertEqual(response.status_code, 201)
         self.assertEqual(response.json()["workflow_state"], "WAITING_FOR_INFORMATION")
         self.assertEqual(response.json()["latest_request"]["delivery_status"], "recorded_not_sent")
-        audit = self.client.get("/api/v1/audit/events").json()["events"][0]
+        audit = self.client.get("/api/v1/audit/events", headers=self.headers).json()["events"][0]
         self.assertEqual(audit["actor"], "Reviewer One")
         self.assertEqual(audit["event_type"], "information_request_created")
         self.assertNotIn("missing document", json.dumps(audit))
@@ -44,7 +44,7 @@ class ClaimWorkflowTests(unittest.TestCase):
         response = self.client.post(f"/api/v1/claims/{self.claim_id}/workflow/decision", headers=self.headers, json={"decision": "reject", "reason": "Policy exclusion confirmed.", "notes": "Verified against the policy record."})
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["workflow_state"], "REJECTED")
-        event = self.client.get("/api/v1/audit/events").json()["events"][0]
+        event = self.client.get("/api/v1/audit/events", headers=self.headers).json()["events"][0]
         self.assertEqual(event["actor"], "Reviewer One")
         self.assertEqual(event["payload"]["previous_state"], "PENDING_REVIEW")
         self.assertEqual(event["payload"]["new_state"], "REJECTED")
@@ -163,7 +163,7 @@ class ClaimWorkflowTests(unittest.TestCase):
         self.assertEqual(response.json()["workflow_state"], "INFORMATION_RECEIVED")
         self.assertEqual(response.json()["responses"][0]["sender"], "unverified-sender-ref")
         self.assertEqual(response.json()["responses"][0]["intake_channel"], "reviewer_recorded")
-        event = self.client.get("/api/v1/audit/events").json()["events"][0]
+        event = self.client.get("/api/v1/audit/events", headers=self.headers).json()["events"][0]
         self.assertEqual(event["event_type"], "physician_response_recorded")
         self.assertNotIn("requested note is attached", json.dumps(event))
         revalidated = self.client.post(f"/api/v1/claims/{self.claim_id}/revalidate", headers=self.headers, json={"claim": self.claim})

@@ -196,7 +196,7 @@ class EvidenceRetrievalTests(EvidenceApiBase):
             {"rule_id", "query_sha256", "retriever", "result_count", "passage_ids", "document_ids", "advisory"},
         )
         self.assertEqual(retrieval[0]["payload"]["result_count"], len(response.json()["passages"]))
-        self.assertTrue(self.client.get("/api/v1/audit/verify").json()["valid"])
+        self.assertEqual(self.client.get("/api/v1/audit/verify").json()["status"], "unavailable")
 
     # 9. offline + fallback
     def test_offline_and_forced_embedding_failure(self):

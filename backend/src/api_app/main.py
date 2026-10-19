@@ -130,7 +130,9 @@ def create_app(
         rules_config = load_rules_config(backend_root, rules_db)
         claim_schema = json.loads((backend_root / "schemas" / "claim.schema.json").read_text(encoding="utf-8"))
         audit_store = AuditStore(resolved_audit_path)
-        audit_logger = AuditLogger(audit_store)
+        require_checkpoint_default = "true" if audit_log_path is None else "false"
+        require_checkpoint = os.getenv("CLAIMGUARD_AUDIT_REQUIRE_CHECKPOINT", require_checkpoint_default).strip().lower() in {"1", "true", "yes"}
+        audit_logger = AuditLogger(audit_store, require_checkpoint=require_checkpoint)
         claim_service = ClaimService(rules_config, claim_schema, audit_logger)
         app.state.audit_service = AuditService(resolved_audit_path, audit_logger)
         app.state.reviewer_tokens = reviewer_tokens if reviewer_tokens is not None else _reviewer_tokens_from_environment()

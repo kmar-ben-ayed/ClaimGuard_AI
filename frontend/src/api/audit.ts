@@ -16,16 +16,35 @@ export interface AuditEventsResponse {
 }
 
 export interface AuditVerificationResponse {
-  valid: boolean;
+  status: 'verified' | 'invalid' | 'unavailable';
+  valid: boolean | null;
+  chain_valid: boolean | null;
   first_broken_index: number | null;
 }
 
+function auditHeaders(): HeadersInit {
+  const reviewerToken = sessionStorage.getItem('claimguard-reviewer-token');
+  return reviewerToken ? { 'X-Reviewer-Token': reviewerToken } : {};
+}
+
 export function getAuditEvents(limit = 500, signal?: AbortSignal): Promise<AuditEventsResponse> {
-  return apiFetch<AuditEventsResponse>(`/api/v1/audit/events?limit=${limit}`, { signal });
+  return apiFetch<AuditEventsResponse>(`/api/v1/audit/events?limit=${limit}`, { signal, headers: auditHeaders() });
 }
 
 export function verifyAudit(signal?: AbortSignal): Promise<AuditVerificationResponse> {
-  return apiFetch<AuditVerificationResponse>('/api/v1/audit/verify', { signal });
+  return apiFetch<unknown>('/api/v1/audit/verify', { signal, headers: auditHeaders() }).then(result => {
+    if (!result || typeof result !== 'object') throw new Error('Unusable audit verification response');
+    const value = result as Partial<AuditVerificationResponse>;
+    const validStatus = value.status === 'verified' || value.status === 'invalid' || value.status === 'unavailable';
+    const validIndex = value.first_broken_index === null || (Number.isInteger(value.first_broken_index) && Number(value.first_broken_index) >= 0);
+    const validFlags = (value.valid === true || value.valid === false || value.valid === null)
+      && (value.chain_valid === true || value.chain_valid === false || value.chain_valid === null);
+    if (!validStatus || !validIndex || !validFlags) throw new Error('Unusable audit verification response');
+    if (value.status === 'verified' && (value.valid !== true || value.chain_valid !== true)) throw new Error('Inconsistent audit verification response');
+    if (value.status === 'invalid' && value.valid !== false) throw new Error('Inconsistent audit verification response');
+    if (value.status === 'unavailable' && value.valid !== null) throw new Error('Inconsistent audit verification response');
+    return value as AuditVerificationResponse;
+  });
 }
 
 /** One line describing an audit event for people, e.g. "Review action: confirm issue on R004". */

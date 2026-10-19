@@ -516,12 +516,12 @@ def delete_document(
 
 
 @v1_router.get("/audit/events", tags=["audit"])
-def audit_events(request: Request, limit: int = Query(default=100, ge=1, le=500)):
+def audit_events(request: Request, limit: int = Query(default=100, ge=1, le=500), _reader: str = Depends(require_audit_reader)):
     return _service(request, "audit_service").recent_events(limit)
 
 
 @v1_router.get("/audit/verify", tags=["audit"])
-def verify_audit(request: Request):
+def verify_audit(request: Request, _reader: str = Depends(require_audit_reader)):
     return _service(request, "audit_service").verify()
 
 

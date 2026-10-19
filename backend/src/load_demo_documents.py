@@ -9,9 +9,11 @@ All documents are fictional. Uploads go through the API, so they are validated a
 import argparse
 import base64
 import json
+import os
 import sys
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 import paths  # noqa: F401
 from fastapi.testclient import TestClient
@@ -25,6 +27,7 @@ DEMO_DIR = BACKEND_ROOT / "data" / "demo_documents"
 MANIFEST = DEMO_DIR / "manifest.json"
 CLAIMS = BACKEND_ROOT / "data" / "development" / "claims.jsonl"
 ACTOR = {"X-Actor": "demo-loader"}
+REVIEW_TOKEN = "isolated-demo-review-token-00000001"
 
 
 def generate() -> dict:
@@ -80,37 +83,44 @@ def verify(manifest: dict) -> bool:
     claims = {claim["claim_id"]: claim for claim in load_jsonl(CLAIMS)}
     ok = True
     with tempfile.TemporaryDirectory() as temp:
-        app = create_app(audit_log_path=Path(temp) / "audit.jsonl", load_models_from_environment=False)
-        with TestClient(app) as client:
-            def results(claim_id):
-                body = client.post("/api/v1/claims/evaluate", json={"claim": claims[claim_id]}).json()
-                return json.dumps(body["results"], sort_keys=True)
+        with patch.dict(os.environ, {
+            "CLAIMGUARD_AUDIT_CHECKPOINT_KEY": "isolated-demo-checkpoint-key-32-bytes",
+            "CLAIMGUARD_AUDIT_CHECKPOINT_INITIALIZE": "true",
+            "CLAIMGUARD_AUDIT_CHECKPOINT_PATH": str(Path(temp) / "protected" / "audit.checkpoint"),
+        }):
+            app = create_app(audit_log_path=Path(temp) / "audit.jsonl", load_models_from_environment=False,
+                             reviewer_tokens={REVIEW_TOKEN: "Demo verifier"})
+            with TestClient(app) as client:
+                def results(claim_id):
+                    body = client.post("/api/v1/claims/evaluate", json={"claim": claims[claim_id]}).json()
+                    return json.dumps(body["results"], sort_keys=True)
 
-            for entry in manifest["scenarios"]:
-                claim = claims[entry["claim_id"]]
-                before = results(entry["claim_id"])
-                document = upload(client, entry)
-                body = client.post("/api/v1/claims/evidence", json={"claim": claim, "rule_id": entry["rule_id"]},
-                                   headers=ACTOR).json()
-                after = results(entry["claim_id"])
-                problems = [f"missing advisory {flag}" for flag in entry["expect_advisory"] if flag not in body["advisory"]]
-                hints = {p["signals"]["status_hint"] for p in body["passages"] if p["source"] == "pdf"}
-                if entry.get("expect_status_hint") and entry["expect_status_hint"] not in hints:
-                    problems.append(f"status hint {entry['expect_status_hint']} not found (got {sorted(map(str, hints))})")
-                if entry.get("expect_warning") and entry["expect_warning"] not in document["warnings"] \
-                        and document["method"] == "none":
-                    problems.append(f"missing warning {entry['expect_warning']}")
-                if before != after:
-                    problems.append("rule results changed")
-                ok = ok and not problems
-                print(f"{'PASS' if not problems else 'FAIL'}  {entry['scenario']}. {entry['title']:<44} "
-                      f"{entry['claim_id']} {entry['rule_id']} {body['finding_status']:<17} "
-                      f"advisory={body['advisory']} method={document['method']} warnings={document['warnings']}")
-                for problem in problems:
-                    print(f"      - {problem}")
-            valid = client.get("/api/v1/audit/verify").json()["valid"]
-            print(f"Audit chain valid: {valid}")
-            ok = ok and valid
+                for entry in manifest["scenarios"]:
+                    claim = claims[entry["claim_id"]]
+                    before = results(entry["claim_id"])
+                    document = upload(client, entry)
+                    body = client.post("/api/v1/claims/evidence", json={"claim": claim, "rule_id": entry["rule_id"]},
+                                       headers=ACTOR).json()
+                    after = results(entry["claim_id"])
+                    problems = [f"missing advisory {flag}" for flag in entry["expect_advisory"] if flag not in body["advisory"]]
+                    hints = {p["signals"]["status_hint"] for p in body["passages"] if p["source"] == "pdf"}
+                    if entry.get("expect_status_hint") and entry["expect_status_hint"] not in hints:
+                        problems.append(f"status hint {entry['expect_status_hint']} not found (got {sorted(map(str, hints))})")
+                    if entry.get("expect_warning") and entry["expect_warning"] not in document["warnings"] \
+                            and document["method"] == "none":
+                        problems.append(f"missing warning {entry['expect_warning']}")
+                    if before != after:
+                        problems.append("rule results changed")
+                    ok = ok and not problems
+                    print(f"{'PASS' if not problems else 'FAIL'}  {entry['scenario']}. {entry['title']:<44} "
+                          f"{entry['claim_id']} {entry['rule_id']} {body['finding_status']:<17} "
+                          f"advisory={body['advisory']} method={document['method']} warnings={document['warnings']}")
+                    for problem in problems:
+                        print(f"      - {problem}")
+                verification = client.get("/api/v1/audit/verify", headers={"X-Reviewer-Token": REVIEW_TOKEN}).json()
+                valid = verification.get("status") == "verified"
+                print(f"Audit ledger verified: {valid}")
+                ok = ok and valid
     return ok
 
 

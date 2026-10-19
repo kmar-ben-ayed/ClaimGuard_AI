@@ -22,7 +22,7 @@ ALLOWED_ACTIONS = {
 def verify(path: str | Path) -> tuple[str, int]:
     audit_path = Path(path)
     if not audit_path.exists():
-        return GENESIS_HASH, 0
+        raise FileNotFoundError(f"Audit ledger does not exist: {audit_path}")
     entries = AuditStore(audit_path).all_entries()
     valid, broken_index = verify_chain(entries)
     if not valid:

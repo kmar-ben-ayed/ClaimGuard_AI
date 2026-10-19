@@ -57,7 +57,7 @@ class ApiRouteTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(len(response.json()["results"]), self.rule_count)
 
-        events = self.client.get("/api/v1/audit/events").json()
+        events = self.client.get("/api/v1/audit/events", headers={"X-Reviewer-Token": REVIEW_TOKEN}).json()
         self.assertEqual(events["total_count"], self.rule_count)
         self.assertNotIn("invoice_number", json.dumps(events))
         self.assertNotIn("patient_id", json.dumps(events))
@@ -140,7 +140,7 @@ class ApiRouteTests(unittest.TestCase):
         self.assertEqual(second.status_code, 200)
         self.assertEqual(second.json()["batch_id"], first.json()["batch_id"])
         self.assertEqual(
-            self.client.get("/api/v1/audit/events").json()["total_count"],
+            self.client.get("/api/v1/audit/events", headers={"X-Reviewer-Token": REVIEW_TOKEN}).json()["total_count"],
             self.rule_count,
         )
 
@@ -242,7 +242,7 @@ class ApiRouteTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["cited_rule_ids"], ["R001"])
         self.assertEqual(response.json()["provider"], "mock")
-        self.assertEqual(self.client.get("/api/v1/audit/events").json()["total_count"], 1)
+        self.assertEqual(self.client.get("/api/v1/audit/events", headers={"X-Reviewer-Token": REVIEW_TOKEN}).json()["total_count"], 1)
 
     def test_explanation_rejects_rule_outside_engine_catalogue(self):
         unknown = self.client.post(
@@ -275,13 +275,12 @@ class ApiRouteTests(unittest.TestCase):
         }
         response = self.client.post("/api/v1/reviews", json=review, headers={"X-Reviewer-Token": REVIEW_TOKEN})
         self.assertEqual(response.status_code, 201)
-        events = self.client.get("/api/v1/audit/events").json()
+        events = self.client.get("/api/v1/audit/events", headers={"X-Reviewer-Token": REVIEW_TOKEN}).json()
         self.assertNotIn("source record checked", json.dumps(events))
         self.assertTrue(events["events"][0]["payload"]["reason_recorded"])
-        self.assertEqual(self.client.get("/api/v1/audit/verify").json(), {
-            "valid": True,
-            "first_broken_index": None,
-        })
+        verification = self.client.get("/api/v1/audit/verify", headers={"X-Reviewer-Token": REVIEW_TOKEN}).json()
+        self.assertEqual(verification["status"], "unavailable")
+        self.assertTrue(verification["chain_valid"])
 
     def test_claim_decision_is_audited_and_reason_hashed(self):
         decision = {
@@ -299,13 +298,13 @@ class ApiRouteTests(unittest.TestCase):
         )
         self.assertEqual(reopened.status_code, 201)
 
-        events = self.client.get("/api/v1/audit/events").json()["events"]
+        events = self.client.get("/api/v1/audit/events", headers={"X-Reviewer-Token": REVIEW_TOKEN}).json()["events"]
         self.assertEqual([e["payload"]["decision"] for e in events], ["reopen", "approve"])
         self.assertEqual(events[0]["actor"], "Reviewer Two")
         self.assertEqual(events[0]["claim_id"], "CG-TEST")
         self.assertTrue(events[0]["payload"]["reason_recorded"])
         self.assertNotIn("approved by mistake", json.dumps(events))
-        self.assertTrue(self.client.get("/api/v1/audit/verify").json()["valid"])
+        self.assertEqual(self.client.get("/api/v1/audit/verify", headers={"X-Reviewer-Token": REVIEW_TOKEN}).json()["status"], "unavailable")
 
     def test_claim_decision_rejects_unknown_decision_and_blank_actor(self):
         decision = {
@@ -320,7 +319,7 @@ class ApiRouteTests(unittest.TestCase):
         self.assertEqual(denied.status_code, 401)
         authorized = self.client.post("/api/v1/claims/CG-TEST/decision", json=decision, headers={"X-Actor": "  ", "X-Reviewer-Token": REVIEW_TOKEN})
         self.assertEqual(authorized.status_code, 201)
-        event = self.client.get("/api/v1/audit/events").json()["events"][0]
+        event = self.client.get("/api/v1/audit/events", headers={"X-Reviewer-Token": REVIEW_TOKEN}).json()["events"][0]
         self.assertEqual(event["actor"], "Reviewer One")
 
     def test_quality_scores_the_engine_against_ground_truth(self):
@@ -332,7 +331,7 @@ class ApiRouteTests(unittest.TestCase):
         self.assertEqual(overall["tp"] + overall["fp"] + overall["fn"] + overall["tn"], overall["count"])
         self.assertTrue(set(quality["by_rule"]) <= {f"R{i:03}" for i in range(1, 16)})
         # Scoring is read-only: nothing is written to the audit trail.
-        self.assertEqual(self.client.get("/api/v1/audit/events").json()["total_count"], 0)
+        self.assertEqual(self.client.get("/api/v1/audit/events", headers={"X-Reviewer-Token": REVIEW_TOKEN}).json()["total_count"], 0)
         self.assertEqual(self.client.get("/api/v1/quality/nope").status_code, 404)
 
     def test_runs_report_order_rejections_and_invalid_statuses(self):
@@ -352,15 +351,15 @@ class ApiRouteTests(unittest.TestCase):
         response = self.client.post("/api/v1/claims/evaluate", json={"claim": self.claim})
         self.assertEqual(response.status_code, 200)
 
-        restarted_client = TestClient(create_app(audit_log_path=self.audit_path))
+        restarted_client = TestClient(create_app(audit_log_path=self.audit_path, reviewer_tokens={REVIEW_TOKEN: "Reviewer One"}))
         with restarted_client:
-            events = restarted_client.get("/api/v1/audit/events")
+            events = restarted_client.get("/api/v1/audit/events", headers={"X-Reviewer-Token": REVIEW_TOKEN})
             self.assertEqual(events.status_code, 200)
             self.assertEqual(
                 events.json()["total_count"],
                 self.rule_count,
             )
-            self.assertTrue(restarted_client.get("/api/v1/audit/verify").json()["valid"])
+            self.assertEqual(restarted_client.get("/api/v1/audit/verify", headers={"X-Reviewer-Token": REVIEW_TOKEN}).json()["status"], "unavailable")
 
     def test_audit_endpoint_detects_tampered_history(self):
         self.client.post(
@@ -372,11 +371,11 @@ class ApiRouteTests(unittest.TestCase):
         record["payload"]["status"] = "TAMPERED"
         self.audit_path.write_text(json.dumps(record) + "\n" + "\n".join(records[1:]), encoding="utf-8")
 
-        verification = self.client.get("/api/v1/audit/verify")
+        verification = self.client.get("/api/v1/audit/verify", headers={"X-Reviewer-Token": REVIEW_TOKEN})
         self.assertEqual(verification.status_code, 200)
         self.assertFalse(verification.json()["valid"])
         self.assertEqual(verification.json()["first_broken_index"], 0)
-        self.assertEqual(self.client.get("/api/v1/audit/events").status_code, 200)
+        self.assertEqual(self.client.get("/api/v1/audit/events", headers={"X-Reviewer-Token": REVIEW_TOKEN}).status_code, 200)
 
     def test_rejects_oversized_request(self):
         response = self.client.post("/api/v1/ingest/jsonl", content=b"x" * (5 * 1024 * 1024 + 1))

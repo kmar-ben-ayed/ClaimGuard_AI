@@ -882,7 +882,7 @@ class ExplanationService:
                 if needs_review:
                     source = "fallback"
         if explanation is None:
-            explanation = deterministic_fallback(finding)
+            explanation = deterministic_fallback(finding, rule)
             fallback_used = True
 
         finding_hash = hashlib.sha256(
@@ -912,10 +912,23 @@ class AuditService:
 
     def verify(self) -> dict[str, Any]:
         try:
-            valid, first_broken_index = verify_chain(self.store.all_entries())
-        except (OSError, ValueError, TypeError, KeyError) as error:
-            raise ApiProblem(503, "audit_integrity_error", "Audit history could not be read") from error
-        return {"valid": valid, "first_broken_index": first_broken_index}
+            entries = self.store.all_entries()
+        except OSError:
+            return {"status": "unavailable", "valid": None, "chain_valid": None, "first_broken_index": None}
+        except (ValueError, TypeError, KeyError):
+            return {"status": "invalid", "valid": False, "chain_valid": False, "first_broken_index": None}
+        valid, first_broken_index = verify_chain(entries)
+        if not valid:
+            return {"status": "invalid", "valid": False, "chain_valid": False, "first_broken_index": first_broken_index}
+        if self.logger is None or not self.logger.checkpoint.enabled:
+            return {"status": "unavailable", "valid": None, "chain_valid": True, "first_broken_index": None}
+        head_hash = entries[-1].entry_hash if entries else "0" * 64
+        anchored = self.logger.checkpoint.check(len(entries), head_hash)
+        if anchored == "invalid":
+            return {"status": "invalid", "valid": False, "chain_valid": True, "first_broken_index": None}
+        if anchored != "verified":
+            return {"status": "unavailable", "valid": None, "chain_valid": True, "first_broken_index": None}
+        return {"status": "verified", "valid": True, "chain_valid": True, "first_broken_index": None}
 
     def record_review(self, decision: dict[str, Any]) -> dict[str, Any]:
         try:
@@ -940,7 +953,7 @@ class AuditService:
             raise ApiProblem(503, "audit_integrity_error", "Audit history could not be read") from error
         allowed_fields = {
             "rule_execution": ("evaluation_id", "rule_id", "rule_version", "status", "severity", "requires_human_review", "confidence", "confidence_kind", "method"),
-            "ai_decision": ("rule_id", "provider", "fallback_used", "finding_hash", "explanation", "assessment"),
+            "ai_decision": ("rule_id", "provider", "fallback_used", "explanation_recorded", "finding_hash", "assessment"),
             "human_decision": ("rule_id", "action", "original_status", "decision_timestamp"),
             "claim_decision": ("decision", "decision_timestamp"),
             "reviewer_approval": ("decision", "reason_hash", "notes_hash", "previous_state", "new_state"),
@@ -954,7 +967,7 @@ class AuditService:
             "rule_draft_question": ("draft_id", "question_id", "question_kind"),
             "rule_draft_answered": ("draft_id", "question_id", "question_kind", "answer_sha256"),
             "rule_draft_checked": ("draft_id", "passed", "spec_sha256", "report_sha256", "disagreements"),
-            "rule_draft_rejected": ("draft_id", "reason"),
+            "rule_draft_rejected": ("draft_id",),
             "rule_draft_cancelled": ("draft_id",),
             "rule_activated": ("draft_id", "spec_sha256", "logic_sha256", "version", "drafter_model", "oracle_model"),
             "rule_deactivated": (),

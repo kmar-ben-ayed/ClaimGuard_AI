@@ -22,7 +22,7 @@ from api_app.schemas import (
     ClaimOverrideRequest,
     TextIngestRequest,
 )
-from api_app.security import MAX_ACTOR_LENGTH, require_admin
+from api_app.security import MAX_ACTOR_LENGTH, require_admin, principal_from_request, require_role
 from fastapi import Header
 from api_app.services import ApiProblem, DATASET_SPLITS, load_claim_file
 from rule_engine.engine_core import with_current_confidence
@@ -267,6 +267,12 @@ def health(request: Request) -> dict[str, str]:
     return {"status": "ok", "service": "claimguard-api", "version": request.app.version}
 
 
+@v1_router.get("/auth/me", tags=["authentication"])
+def authenticated_principal(request: Request):
+    principal = require_role(request, "auditor", "reviewer", "administrator")
+    return {"actor": principal.actor, "role": principal.role}
+
+
 @v1_router.get("/datasets/{split}", tags=["datasets"])
 def get_dataset(split: str, request: Request, limit: int | None = Query(default=None, ge=1, le=500)):
     return _service(request, "dataset_service").get_dataset(split, limit)
@@ -328,6 +334,14 @@ def export_fhir(payload: ClaimRequest, request: Request):
     return _service(request, "ingestion_service").export_fhir(payload.claim)
 
 
+@v1_router.delete("/claims/{claim_id}", tags=["claims"], dependencies=[Depends(require_admin)])
+def delete_claim(claim_id: str, request: Request):
+    deleted = _service(request, "ingestion_service").delete_claim(claim_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Claim not found")
+    return {"status": "deleted", "claim_id": claim_id}
+
+
 @v1_router.post("/explanations", tags=["explanations"])
 def explain(payload: ExplanationRequest, request: Request):
     return _service(request, "explanation_service").explain(
@@ -356,6 +370,10 @@ def record_claim_decision(
 
 
 def _review_actor(request: Request, x_reviewer_token: str | None) -> str:
+    principal = principal_from_request(request)
+    if principal is not None:
+        require_role(request, "reviewer", "administrator")
+        return principal.actor
     return _service(request, "review_workflow_service").actor(x_reviewer_token)
 
 
@@ -453,6 +471,12 @@ DEFAULT_EVIDENCE_ACTOR = "reviewer"
 
 
 def _evidence_actor(request: Request) -> str:
+    principal = principal_from_request(request)
+    if principal is not None:
+        require_role(request, "reviewer", "administrator")
+        return principal.actor
+    if not getattr(request.app.state, "compatibility_mode", False):
+        raise HTTPException(status_code=401, detail="Reviewer authentication required.")
     holder = {"actor": DEFAULT_EVIDENCE_ACTOR}
     _apply_header_actor(holder, request)
     return holder["actor"]

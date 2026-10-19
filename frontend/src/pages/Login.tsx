@@ -4,7 +4,7 @@ import Sentinel from '../components/Sentinel';
 type LoginState = 'idle' | 'loading' | 'error' | 'forgot' | 'forgot-loading';
 
 interface LoginProps {
-  onLogin: (email: string) => void;
+  onLogin: (email: string, token: string) => Promise<void> | void;
 }
 
 export default function Login({ onLogin }: LoginProps) {
@@ -15,17 +15,15 @@ export default function Login({ onLogin }: LoginProps) {
   const [forgotEmail, setForgotEmail] = useState('');
   const [forgotSent, setForgotSent] = useState(false);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!email || !password) return;
     setLoginState('loading');
-    setTimeout(() => {
-      if (password === 'wrong') {
-        setLoginState('error');
-      } else {
-        onLogin(email);
-      }
-    }, 1200);
+    try {
+      await onLogin(email, password);
+    } catch {
+      setLoginState('error');
+    }
   };
 
   const handleForgot = (e: React.FormEvent) => {
@@ -264,7 +262,7 @@ export default function Login({ onLogin }: LoginProps) {
                 <div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6 }}>
                     <label htmlFor="login-password" style={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--text-primary)' }}>
-                      Password
+                      Access token
                     </label>
                     <button
                       type="button"

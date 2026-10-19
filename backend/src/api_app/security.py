@@ -9,13 +9,63 @@ holds the token is "an admin". The acting person's name comes from X-Actor.
 """
 
 import hmac
+import json
 import os
+from dataclasses import dataclass
 
 from fastapi import Header, HTTPException, Request
 
 ADMIN_TOKEN_ENV = "CLAIMGUARD_ADMIN_TOKEN"
 MIN_TOKEN_LENGTH = 16
 MAX_ACTOR_LENGTH = 128
+AUTH_TOKENS_ENV = "CLAIMGUARD_AUTH_TOKENS"
+ROLES = {"auditor", "reviewer", "administrator"}
+
+
+@dataclass(frozen=True)
+class Principal:
+    actor: str
+    role: str
+
+
+def configured_auth_tokens() -> dict[str, Principal]:
+    raw = os.getenv(AUTH_TOKENS_ENV, "")
+    if not raw:
+        return {}
+    try:
+        value = json.loads(raw)
+    except json.JSONDecodeError:
+        return {}
+    if not isinstance(value, dict):
+        return {}
+    principals = {}
+    for token, details in value.items():
+        if not isinstance(token, str) or len(token) < MIN_TOKEN_LENGTH or not isinstance(details, dict):
+            continue
+        actor = details.get("actor")
+        role = details.get("role")
+        if isinstance(actor, str) and actor.strip() and role in ROLES:
+            principals[token] = Principal(actor.strip()[:MAX_ACTOR_LENGTH], role)
+    return principals
+
+
+def principal_from_request(request: Request) -> Principal | None:
+    token = request.headers.get("Authorization", "")
+    if token.startswith("Bearer "):
+        candidate = token[7:].strip()
+        for secret, principal in request.app.state.auth_tokens.items():
+            if hmac.compare_digest(candidate.encode("utf-8"), secret.encode("utf-8")):
+                return principal
+    return getattr(request.state, "principal", None)
+
+
+def require_role(request: Request, *allowed_roles: str) -> Principal:
+    principal = principal_from_request(request)
+    if principal is None:
+        raise HTTPException(status_code=401, detail="A valid Bearer token is required.")
+    if principal.role not in allowed_roles:
+        raise HTTPException(status_code=403, detail="The authenticated role is not permitted for this action.")
+    return principal
 
 
 def configured_admin_token() -> str | None:
@@ -24,6 +74,11 @@ def configured_admin_token() -> str | None:
 
 
 def require_admin(request: Request, x_admin_token: str | None = Header(default=None)) -> None:
+    principal = principal_from_request(request)
+    if principal is not None:
+        if principal.role != "administrator":
+            raise HTTPException(status_code=403, detail="Administrator role required.")
+        return
     expected = request.app.state.admin_token
     if not expected:
         raise HTTPException(
@@ -34,8 +89,15 @@ def require_admin(request: Request, x_admin_token: str | None = Header(default=N
         raise HTTPException(status_code=401, detail="A valid X-Admin-Token header is required.")
 
 
-def acting_admin(x_actor: str | None = Header(default=None)) -> str:
-    """The name recorded in the audit log for an admin action."""
+def acting_admin(request: Request, x_actor: str | None = Header(default=None)) -> str:
+    """Return the actor from validated authentication, never from a client header."""
+    principal = principal_from_request(request)
+    if principal is not None:
+        if principal.role != "administrator":
+            raise HTTPException(status_code=403, detail="Administrator role required.")
+        return principal.actor
+    if not getattr(request.app.state, "compatibility_mode", False):
+        raise HTTPException(status_code=401, detail="Authenticated administrator context required.")
     if x_actor is None:
         return "admin"
     actor = x_actor.strip()

@@ -11,12 +11,24 @@ export class ApiError extends Error {
 }
 
 export const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000').replace(/\/$/, '');
+export const AUTH_TOKEN_KEY = 'claimguard-auth-token';
+
+export function setAuthToken(token: string): void {
+  if (token.trim()) sessionStorage.setItem(AUTH_TOKEN_KEY, token.trim());
+  else sessionStorage.removeItem(AUTH_TOKEN_KEY);
+}
+
+export function getAuthToken(): string {
+  return sessionStorage.getItem(AUTH_TOKEN_KEY) || '';
+}
 
 export async function apiFetch<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const token = getAuthToken();
   const response = await fetch(`${API_BASE_URL}${path}`, {
     ...options,
     headers: {
       Accept: 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...(options.body ? { 'Content-Type': 'application/json' } : {}),
       ...options.headers,
     },
@@ -44,4 +56,19 @@ export async function apiFetch<T>(path: string, options: RequestInit = {}): Prom
   }
 
   return payload as T;
+}
+
+export async function authenticate(token: string): Promise<{ actor: string; role: string }> {
+  const response = await fetch(`${API_BASE_URL}/api/v1/auth/me`, {
+    headers: { Accept: 'application/json', Authorization: `Bearer ${token.trim()}` },
+  });
+  const payload = await response.json();
+  if (!response.ok) {
+    throw new ApiError(
+      typeof payload?.error === 'string' ? payload.error : 'Authentication failed',
+      response.status,
+      typeof payload?.code === 'string' ? payload.code : undefined,
+    );
+  }
+  return payload as { actor: string; role: string };
 }

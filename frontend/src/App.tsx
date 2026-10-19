@@ -1,5 +1,6 @@
 import { lazy, Suspense, useState, useEffect, useRef } from 'react';
 import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { authenticate, setAuthToken } from './api/client';
 import SearchModal from './components/SearchModal';
 import Dock, { DockIcons, type DockItem } from './components/Dock';
 import ClaimGuardCursor from './components/ClaimGuardCursor';
@@ -533,15 +534,20 @@ function AppRoutes() {
   const navigatePage = (page: string, claimId?: string) => navigate(pagePath(page, claimId));
   const requestedPath = (location.state as { from?: { pathname?: string } } | null)?.from?.pathname;
 
-  const handleLogin = (email: string) => {
+  const handleLogin = async (email: string, token: string) => {
+    const principal = await authenticate(token);
+    setAuthToken(token);
     sessionStorage.setItem('claimguard-demo-authenticated', 'true');
     sessionStorage.setItem('claimguard-demo-actor', email);
+    sessionStorage.setItem('claimguard-role', principal.role);
     setIsAuthenticated(true);
     navigate(requestedPath || '/app/dashboard', { replace: true });
   };
 
   const handleSignOut = () => {
     sessionStorage.removeItem('claimguard-demo-authenticated');
+    setAuthToken('');
+    sessionStorage.removeItem('claimguard-role');
     setIsAuthenticated(false);
     navigate('/login', { replace: true });
   };

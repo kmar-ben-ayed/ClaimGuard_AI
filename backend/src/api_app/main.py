@@ -12,7 +12,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from api_app.routes import legacy_router, v1_router
 from api_app.rule_routes import router as rule_router
-from api_app.security import configured_admin_token
+from api_app.security import configured_admin_token, configured_auth_tokens, Principal, principal_from_request
 from rule_authoring.drafts import DraftStore
 from rule_authoring.llm import AuthoringModels, models_from_environment
 from rule_authoring.service import AuthoringError, AuthoringSettings, RuleAuthoringService
@@ -99,6 +99,8 @@ def create_app(
     authoring_settings: AuthoringSettings | None = None,
     load_models_from_environment: bool = True,
     reviewer_tokens: dict[str, str] | None = None,
+    auth_tokens: dict[str, Principal] | None = None,
+    compatibility_mode: bool | None = None,
 ) -> FastAPI:
     """Build the API. Tests pass their own models and load_models_from_environment=False,
     so they never reach a real model endpoint."""
@@ -121,6 +123,10 @@ def create_app(
     async def lifespan(app: FastAPI):
         app.state.backend_root = backend_root
         app.state.admin_token = configured_admin_token() if admin_token is None else admin_token
+        app.state.auth_tokens = configured_auth_tokens() if auth_tokens is None else auth_tokens
+        app.state.compatibility_mode = (
+            audit_log_path is not None if compatibility_mode is None else compatibility_mode
+        )
         rules_config = load_rules_config(backend_root, rules_db)
         claim_schema = json.loads((backend_root / "schemas" / "claim.schema.json").read_text(encoding="utf-8"))
         audit_store = AuditStore(resolved_audit_path)
@@ -199,6 +205,21 @@ def create_app(
     ]
     app.add_middleware(CORSMiddleware, allow_origins=cors_origins, allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"], allow_headers=["Content-Type", "Authorization", "X-Request-ID", "X-Actor", "X-Admin-Token", "X-Reviewer-Token"])
     app.add_middleware(MaxBodySizeMiddleware, max_bytes=MAX_REQUEST_BODY_BYTES)
+
+    @app.middleware("http")
+    async def authenticate_api_requests(request: Request, call_next):
+        public_paths = {"/api/v1/health", "/api/health", "/docs", "/openapi.json", "/redoc"}
+        if request.url.path.startswith("/api/v1/") and request.url.path not in public_paths:
+            if not getattr(request.app.state, "compatibility_mode", False):
+                principal = principal_from_request(request)
+                if principal is None:
+                    from fastapi.responses import JSONResponse
+                    return JSONResponse(
+                        {"error": "Authentication required", "code": "authentication_required"},
+                        status_code=401,
+                    )
+                request.state.principal = principal
+        return await call_next(request)
 
     @app.exception_handler(ApiProblem)
     async def handle_api_problem(request: Request, error: ApiProblem):

@@ -36,6 +36,7 @@ from normalisation.fhir_adapter import (
 )
 from normalisation.schema_subset import validate as validate_claim_schema
 from rule_engine.engine_core import baseline, deciding_paths, load_jsonl, rules_version, validate_transport
+from api_app.storage_security import restrict_storage_file
 
 
 BACKEND_ROOT = Path(__file__).resolve().parents[2]
@@ -71,6 +72,45 @@ class IngestionStore:
                     "CREATE TABLE IF NOT EXISTS ingestion_fingerprints "
                     "(fingerprint TEXT PRIMARY KEY, response TEXT NOT NULL)"
                 )
+        restrict_storage_file(self.storage_path)
+
+    def delete_claim(self, claim_id: str) -> bool:
+        with self._lock:
+            with closing(sqlite3.connect(self.storage_path)) as connection:
+                with connection:
+                    latest = self._load_latest(connection)
+                    if latest is None or not any(
+                        claim.get("claim_id") == claim_id for claim in latest.get("claims", [])
+                    ):
+                        return False
+                    latest["claims"] = [
+                        claim for claim in latest["claims"] if claim.get("claim_id") != claim_id
+                    ]
+                    latest.get("evaluations", {}).pop(claim_id, None)
+                    latest["fhir_findings"] = [
+                        item for item in latest.get("fhir_findings", [])
+                        if item.get("claim_id") != claim_id
+                    ]
+                    self._write_state(connection, latest)
+                    rows = connection.execute(
+                        "SELECT fingerprint, response FROM ingestion_fingerprints"
+                    ).fetchall()
+                    for fingerprint, raw_response in rows:
+                        response = self._read_response(raw_response)
+                        response["claims"] = [
+                            claim for claim in response.get("claims", [])
+                            if claim.get("claim_id") != claim_id
+                        ]
+                        response.get("evaluations", {}).pop(claim_id, None)
+                        response["fhir_findings"] = [
+                            item for item in response.get("fhir_findings", [])
+                            if item.get("claim_id") != claim_id
+                        ]
+                        connection.execute(
+                            "UPDATE ingestion_fingerprints SET response = ? WHERE fingerprint = ?",
+                            (json.dumps(response, ensure_ascii=False), fingerprint),
+                        )
+                    return True
 
     def _read_response(self, value: str) -> dict[str, Any]:
         return json.loads(value)
@@ -788,6 +828,9 @@ class IngestionService:
     def export_fhir(self, claim: dict[str, Any]) -> dict[str, Any]:
         self.claims_service.validate_claim(claim)
         return claim_to_bundle(claim)
+
+    def delete_claim(self, claim_id: str) -> bool:
+        return self.store.delete_claim(claim_id)
 
 
 class ExplanationService:

@@ -28,6 +28,9 @@ DraftId = Annotated[str, Path(pattern=r"^[0-9a-f]{32}$")]
 
 
 def _service(request: Request) -> RuleAuthoringService:
+    if request.app.state.rule_authoring is None:
+        # The app started while PostgreSQL was down: start authoring now (503 if still down).
+        request.app.state.rule_authoring = request.app.state.start_rule_authoring()
     return request.app.state.rule_authoring
 
 

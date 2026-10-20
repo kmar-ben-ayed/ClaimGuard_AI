@@ -14,6 +14,9 @@ export default function Login({ onLogin }: LoginProps) {
   const [remember, setRemember] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [loginState, setLoginState] = useState<LoginState>('idle');
+  // Set when the server could not check the password at all (its database is down), so the
+  // page does not wrongly say the password was incorrect.
+  const [unavailable, setUnavailable] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -21,7 +24,8 @@ export default function Login({ onLogin }: LoginProps) {
     setLoginState('loading');
     try {
       await onLogin(email, password, remember);
-    } catch {
+    } catch (error) {
+      setUnavailable((error as { code?: string } | null)?.code === 'database_unavailable');
       setLoginState('error');
     }
   };
@@ -211,7 +215,9 @@ export default function Login({ onLogin }: LoginProps) {
                     <path d="M8 5v3.5M8 10.5v.5" stroke="var(--status-fail)" strokeWidth="1.3" strokeLinecap="round" />
                   </svg>
                   <span style={{ fontSize: '0.875rem', color: 'var(--status-fail-ink)', fontWeight: 500 }}>
-                    Email or password is incorrect, or the account is locked or disabled. Ask an administrator if you need access.
+                    {unavailable
+                      ? 'Sign-in is paused because the database is unavailable. Try again in a moment.'
+                      : 'Email or password is incorrect, or the account is locked or disabled. Ask an administrator if you need access.'}
                   </span>
                 </div>
               )}

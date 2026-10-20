@@ -1,0 +1,30 @@
+# ClaimGuard — local PostgreSQL (dev).
+# Usage:   docker compose -f docker-compose.db.yml up -d --wait
+# Secrets: put the VALUES in your own backend/.env (git-ignored); only variable NAMES go in .env.example.
+#   POSTGRES_PASSWORD   required (compose refuses to start without it)
+#   POSTGRES_DB         optional, default: claimguard
+#   POSTGRES_USER       optional, default: cg_owner   (owner of all objects; used for migrations only)
+#   POSTGRES_PORT       optional, default: 5432       (use 5433 if 5432 is already taken on your PC)
+# Then: python -m db.migrate, and create the application login (docs/POSTGRES_SETUP.md).
+
+services:
+  db:
+    image: postgres:16
+    container_name: claimguard-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-claimguard}
+      POSTGRES_USER: ${POSTGRES_USER:-cg_owner}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in your .env}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"   # reachable from this machine only, not the network
+    volumes:
+      - cg_pgdata:/var/lib/postgresql/data         # data survives container restarts / recreation
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  cg_pgdata:

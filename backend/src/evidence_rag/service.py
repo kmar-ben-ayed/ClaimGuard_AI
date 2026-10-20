@@ -9,6 +9,8 @@ import sqlite3
 from datetime import datetime, timezone
 from typing import Any
 
+import psycopg
+
 from api_app.services import ApiProblem
 from audit.logger import AuditLogger, AuditWriteError
 from evidence_rag.chunk import chunk_page, chunk_pages
@@ -26,6 +28,10 @@ from evidence_rag.sanitize import clean_label, clean_text
 from evidence_rag.signals import advisory_flags, compute_signals
 from evidence_rag.store import EvidenceStore
 from rule_engine.engine_core import baseline
+
+# Faults inside a store. An unreachable PostgreSQL is not one of them: DatabaseUnavailable
+# reaches the caller, which reads the local cache or answers 503.
+STORE_ERRORS = (sqlite3.Error, psycopg.Error)
 
 MAX_PDF_BYTES = 3 * 1024 * 1024
 MAX_PAGES = 30
@@ -93,7 +99,7 @@ class EvidenceService:
         sha256 = hashlib.sha256(data).hexdigest()
         try:
             existing = self.store.find(claim_id, attachment_id, sha256)
-        except sqlite3.Error as error:
+        except STORE_ERRORS as error:
             raise ApiProblem(503, "evidence_unavailable", "The document store is unavailable") from error
         if existing is not None:
             return {**existing.metadata(), "created": False}
@@ -121,7 +127,7 @@ class EvidenceService:
         passages = chunk_pages(document_id, attachment_id, document.filename, extraction.pages)
         try:
             saved, created = self.store.save(document, passages)
-        except sqlite3.Error as error:
+        except STORE_ERRORS as error:
             raise ApiProblem(503, "evidence_unavailable", "The document store is unavailable") from error
         if created:
             self._audit("evidence_document_added", claim_id, actor, {
@@ -136,14 +142,14 @@ class EvidenceService:
     def list_documents(self, claim_id: str) -> dict[str, Any]:
         try:
             documents = self.store.list_documents(claim_id)
-        except sqlite3.Error as error:
+        except STORE_ERRORS as error:
             raise ApiProblem(503, "evidence_unavailable", "The document store is unavailable") from error
         return {"claim_id": claim_id, "documents": [document.metadata() for document in documents]}
 
     def delete(self, claim_id: str, document_id: str, actor: str) -> dict[str, Any]:
         try:
             removed = self.store.delete(claim_id, document_id)
-        except sqlite3.Error as error:
+        except STORE_ERRORS as error:
             raise ApiProblem(503, "evidence_unavailable", "The document store is unavailable") from error
         if removed is None:
             raise ApiProblem(404, "document_not_found", "No such document for this claim")
@@ -208,7 +214,7 @@ class EvidenceService:
         try:
             documents = self.store.list_documents(claim_id)
             stored = self.store.passages_for_claim(claim_id)
-        except sqlite3.Error:
+        except STORE_ERRORS:
             documents, stored = [], []
             warnings.append("document_store_unavailable")
         inline = self._inline_passages(claim)

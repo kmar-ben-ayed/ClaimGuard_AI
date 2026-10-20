@@ -4,6 +4,7 @@ import copy
 import json
 import shutil
 import sqlite3
+from contextlib import closing
 import sys
 import tempfile
 import unittest
@@ -14,6 +15,7 @@ from pathlib import Path
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BACKEND_ROOT / "src"))
 
+from tests.pg_support import database_for, requires_postgres
 from rule_engine.catalogue import FieldCatalogue
 from rule_engine.engine_core import baseline, config, load_jsonl
 from rule_engine.legacy_rules import legacy_check
@@ -185,13 +187,18 @@ class SpecStoreTests(unittest.TestCase):
         self.assertEqual(len(self.store.history("R015")), 2)
         self.assertFalse(self.store.deactivate("R015"))
 
+    def raw_connection(self):
+        """A connection that bypasses the store, as a hand edit or a corruption would."""
+        return closing(sqlite3.connect(self.database))
+
     def test_history_cannot_be_rewritten(self):
-        with self.assertRaises(sqlite3.DatabaseError):
-            with self.store._connection:
-                self.store._connection.execute("UPDATE rule_spec_revisions SET spec = '{}'")
-        with self.assertRaises(sqlite3.DatabaseError):
-            with self.store._connection:
-                self.store._connection.execute("DELETE FROM rule_spec_revisions")
+        with self.raw_connection() as connection:
+            with self.assertRaises(sqlite3.DatabaseError):
+                with connection:
+                    connection.execute("UPDATE rule_spec_revisions SET spec = '{}'")
+            with self.assertRaises(sqlite3.DatabaseError):
+                with connection:
+                    connection.execute("DELETE FROM rule_spec_revisions")
 
     def test_changed_seed_updates_reference_rules_but_not_admin_revisions(self):
         self.store.activate("R014", self.store.read("R014").spec, self.logic("R014"), origin="agent", actor="admin")
@@ -215,7 +222,7 @@ class SpecStoreTests(unittest.TestCase):
     def test_corrupted_or_unsafe_stored_specs_never_run(self):
         unsafe = self.store.read("R015").spec.to_json()
         unsafe["steps"][0]["need"]["value"] = {"path": "/no_such_field"}
-        with self.store._connection as connection:
+        with self.raw_connection() as connection, connection:
             for rule_id, spec_text in (("R014", "{not json"), ("R015", json.dumps(unsafe))):
                 connection.execute(
                     "INSERT INTO rule_spec_revisions SELECT rule_id, 99, origin, logic_sha256, spec_sha256, "
@@ -234,6 +241,51 @@ class SpecStoreTests(unittest.TestCase):
         for bad_id in ("../R015", "R015.json", "R1", "r015", "R015/x"):
             with self.assertRaises(SpecStoreError):
                 self.store.activate(bad_id, spec, "logic", origin="agent", actor="tester")
+
+
+
+@requires_postgres
+class PostgresSpecStoreTests(SpecStoreTests):
+    """The same store tests against PostgreSQL, where the app keeps its rule specs."""
+
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.database = database_for(self.temp_dir.name)
+        self.seed = Path(self.temp_dir.name) / "reference_specs.json"
+        shutil.copy(reference_seed_file(BACKEND_ROOT), self.seed)
+        self.store = SpecStore(self.database, self.seed)
+        self.fields = FieldCatalogue.from_backend_root(BACKEND_ROOT)
+        self.rules = json.loads((BACKEND_ROOT / "rules" / "rules.json").read_text(encoding="utf-8"))
+
+    def test_history_cannot_be_rewritten(self):
+        import psycopg
+
+        with psycopg.connect(self.database) as connection:
+            for statement in ("UPDATE app.rule_spec_revisions SET spec = '{}'", "DELETE FROM app.rule_spec_revisions"):
+                with self.assertRaises(psycopg.errors.InsufficientPrivilege):
+                    connection.execute(statement)
+                connection.rollback()
+
+    def test_corrupted_or_unsafe_stored_specs_never_run(self):
+        # PostgreSQL refuses text that is not JSON outright, so only the unsafe spec can get in.
+        import psycopg
+
+        unsafe = self.store.read("R015").spec.to_json()
+        unsafe["steps"][0]["need"]["value"] = {"path": "/no_such_field"}
+        with psycopg.connect(self.database) as connection:
+            with self.assertRaises(psycopg.errors.InvalidTextRepresentation):
+                connection.execute("UPDATE app.rule_spec_revisions SET spec = '{not json'")
+            connection.rollback()
+            connection.execute(
+                "INSERT INTO app.rule_spec_revisions SELECT rule_id, 99, origin, logic_sha256, spec_sha256, "
+                "activated_at, activated_by, provenance, %s FROM app.rule_spec_revisions WHERE rule_id = 'R015' AND revision = 1",
+                (json.dumps(unsafe),),
+            )
+            connection.execute("UPDATE app.active_rule_specs SET revision = 99 WHERE rule_id = 'R015'")
+        loaded = self.store.load_active(self.rules, self.fields)
+        self.assertIn("fails checks", loaded.inactive["R015"])
+        self.assertIn("R013", loaded.active)
+        self.assertTrue(self.store.deactivate("R015"))
 
 
 if __name__ == "__main__":

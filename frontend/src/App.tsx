@@ -13,6 +13,7 @@ import { useTheme, type ThemeMode } from './hooks/useTheme';
 import { getIngestedClaims } from './api/claims';
 
 const Login = lazy(() => import('./pages/Login'));
+const AcceptInvitation = lazy(() => import('./pages/AcceptInvitation'));
 const Landing = lazy(() => import('./pages/Landing'));
 const Dashboard = lazy(() => import('./pages/Dashboard'));
 const Claims = lazy(() => import('./pages/Claims'));
@@ -637,6 +638,7 @@ function AppRoutes() {
   return (
     <Routes>
       <Route path="/" element={<LazyPage><Landing onEnterApp={() => navigate('/login')} /></LazyPage>} />
+      <Route path="/accept-invitation" element={<LazyPage><AcceptInvitation onSignIn={() => navigate('/login')} /></LazyPage>} />
       <Route
         path="/login"
         element={

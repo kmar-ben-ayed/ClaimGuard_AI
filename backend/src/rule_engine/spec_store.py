@@ -1,4 +1,5 @@
-"""Versioned storage of the specs that implement each rule, in one SQLite database.
+"""Versioned storage of the specs that implement each rule: in PostgreSQL for the app,
+or in a SQLite file or ":memory:" for offline tools (benchmark, regeneration dry runs).
 
 Two tables:
 
@@ -23,12 +24,12 @@ import hashlib
 import json
 import os
 import re
-import sqlite3
-import threading
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+from db.sql import Sql
 
 from .catalogue import FieldCatalogue
 from .language import RuleSpec, SpecError, parse_spec
@@ -77,8 +78,14 @@ def spec_fingerprint(spec: RuleSpec) -> str:
 
 
 def default_database(backend_root: Path) -> str:
-    """CLAIMGUARD_RULES_DB if set, else <backend root>/outputs/rules.sqlite3."""
-    return os.getenv("CLAIMGUARD_RULES_DB") or str(Path(backend_root) / "outputs" / "rules.sqlite3")
+    """CLAIMGUARD_RULES_DB if set (a SQLite path, or ":memory:" in tests), else the
+    PostgreSQL database in DATABASE_URL."""
+    configured = os.getenv("CLAIMGUARD_RULES_DB")
+    if configured:
+        return configured
+    from db.connection import database_url
+
+    return database_url()
 
 
 def reference_seed_file(backend_root: Path) -> Path:
@@ -126,22 +133,17 @@ _COLUMNS = "rule_id, revision, origin, logic_sha256, spec_sha256, activated_at, 
 
 
 class SpecStore:
-    """One store per database. Use it as a context manager, or call close()."""
+    """One store per database (a PostgreSQL URL, a SQLite path, or ":memory:" for a
+    scratch store). Use it as a context manager, or call close()."""
 
     def __init__(self, database: Path | str, seed_file: Path | None = None):
-        database = str(database)
-        if database != ":memory:":
-            Path(database).parent.mkdir(parents=True, exist_ok=True)
-        self._connection = sqlite3.connect(database, check_same_thread=False, timeout=10)
-        self._connection.execute("PRAGMA foreign_keys = ON")
-        self._lock = threading.RLock()
-        with self._lock, self._connection:
-            self._connection.executescript(SCHEMA)
+        self.sql = Sql(database)
+        self.sql.create_sqlite_tables(SCHEMA)
         if seed_file is not None:
             self._load_reference_seed(Path(seed_file))
 
     def close(self) -> None:
-        self._connection.close()
+        self.sql.close()
 
     def __enter__(self) -> "SpecStore":
         return self
@@ -153,7 +155,12 @@ class SpecStore:
 
     def read(self, rule_id: str) -> StoredSpec | None:
         """The active revision of a rule, or None if the rule is not active."""
-        row = self._query_one(
+        with self.sql.transaction() as db:
+            return self._read(db, rule_id)
+
+    @staticmethod
+    def _read(db, rule_id: str) -> StoredSpec | None:
+        row = db.one(
             f"SELECT {_prefixed('r')} FROM active_rule_specs a "
             "JOIN rule_spec_revisions r USING (rule_id, revision) WHERE a.rule_id = ?",
             (rule_id,),
@@ -161,14 +168,13 @@ class SpecStore:
         return None if row is None else _stored(row)
 
     def is_active(self, rule_id: str) -> bool:
-        return self._query_one("SELECT 1 FROM active_rule_specs WHERE rule_id = ?", (rule_id,)) is not None
+        return self.sql.query_one("SELECT 1 FROM active_rule_specs WHERE rule_id = ?", (rule_id,)) is not None
 
     def load_active(self, rules: list[dict[str, Any]], fields: FieldCatalogue) -> ActiveSpecs:
         """Return the specs that may run for this catalogue, and why the others may not."""
-        rows = self._query_all(
+        rows = self.sql.query(
             f"SELECT {_prefixed('r')} FROM active_rule_specs a "
             "JOIN rule_spec_revisions r USING (rule_id, revision)",
-            (),
         )
         rows_by_id = {row[0]: row for row in rows}
         active: dict[str, StoredSpec] = {}
@@ -193,7 +199,7 @@ class SpecStore:
         return ActiveSpecs(active=active, inactive=inactive)
 
     def history(self, rule_id: str) -> list[dict[str, Any]]:
-        rows = self._query_all(
+        rows = self.sql.query(
             f"SELECT {_COLUMNS} FROM rule_spec_revisions WHERE rule_id = ? ORDER BY revision", (rule_id,)
         )
         return [
@@ -203,7 +209,7 @@ class SpecStore:
 
     def known_rule_ids(self) -> set[str]:
         """Every rule id that ever had a revision (used so ids are never reused)."""
-        return {row[0] for row in self._query_all("SELECT DISTINCT rule_id FROM rule_spec_revisions", ())}
+        return {row[0] for row in self.sql.query("SELECT DISTINCT rule_id FROM rule_spec_revisions")}
 
     # ------------------------------------------------------------- writing
 
@@ -218,50 +224,52 @@ class SpecStore:
         provenance: dict[str, Any] | None = None,
     ) -> StoredSpec:
         """Store a new revision and make it the active one, in one transaction."""
-        return self._activate(rule_id, spec, logic_fingerprint(logic), origin=origin, actor=actor,
-                              provenance=provenance)
+        with self.sql.transaction() as db:
+            return self._activate(db, rule_id, spec, logic_fingerprint(logic), origin=origin, actor=actor,
+                                  provenance=provenance)
 
     def deactivate(self, rule_id: str) -> bool:
         """Stop running a rule. Its history is kept. Returns False if it was not active."""
-        with self._lock, self._connection:
-            cursor = self._connection.execute("DELETE FROM active_rule_specs WHERE rule_id = ?", (rule_id,))
-            return cursor.rowcount > 0
+        with self.sql.transaction() as db:
+            db.execute("DELETE FROM active_rule_specs WHERE rule_id = ?", (rule_id,))
+            return db.rowcount > 0
 
     # ------------------------------------------------------------- internals
 
-    def _activate(self, rule_id, spec, logic_sha256, *, origin, actor, provenance) -> StoredSpec:
+    @staticmethod
+    def _activate(db, rule_id, spec, logic_sha256, *, origin, actor, provenance) -> StoredSpec:
         if origin not in ORIGINS:
             raise SpecStoreError(f"unknown origin {origin!r}")
         if not isinstance(rule_id, str) or not RULE_ID_PATTERN.fullmatch(rule_id):
             raise SpecStoreError(f"invalid rule id {rule_id!r}")
-        with self._lock, self._connection:
-            latest = self._connection.execute(
-                "SELECT COALESCE(MAX(revision), 0) FROM rule_spec_revisions WHERE rule_id = ?", (rule_id,)
-            ).fetchone()[0]
-            stored = StoredSpec(
-                rule_id=rule_id,
-                revision=latest + 1,
-                origin=origin,
-                logic_sha256=logic_sha256,
-                activated_at=datetime.now(timezone.utc).isoformat(),
-                activated_by=actor,
-                spec=spec,
-                provenance=dict(provenance or {}),
-            )
-            self._connection.execute(
-                f"INSERT INTO rule_spec_revisions ({_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (
-                    stored.rule_id, stored.revision, stored.origin, stored.logic_sha256, stored.spec_sha256,
-                    stored.activated_at, stored.activated_by,
-                    json.dumps(stored.provenance, ensure_ascii=False),
-                    json.dumps(spec.to_json(), ensure_ascii=False),
-                ),
-            )
-            self._connection.execute(
-                "INSERT INTO active_rule_specs (rule_id, revision) VALUES (?, ?) "
-                "ON CONFLICT(rule_id) DO UPDATE SET revision = excluded.revision",
-                (rule_id, stored.revision),
-            )
+        db.advisory_lock("rule-spec:" + rule_id)  # two activations cannot take the same revision
+        latest = db.one(
+            "SELECT COALESCE(MAX(revision), 0) FROM rule_spec_revisions WHERE rule_id = ?", (rule_id,)
+        )[0]
+        stored = StoredSpec(
+            rule_id=rule_id,
+            revision=latest + 1,
+            origin=origin,
+            logic_sha256=logic_sha256,
+            activated_at=datetime.now(timezone.utc).isoformat(),
+            activated_by=actor,
+            spec=spec,
+            provenance=dict(provenance or {}),
+        )
+        db.execute(
+            f"INSERT INTO rule_spec_revisions ({_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                stored.rule_id, stored.revision, stored.origin, stored.logic_sha256, stored.spec_sha256,
+                stored.activated_at, stored.activated_by,
+                json.dumps(stored.provenance, ensure_ascii=False),
+                json.dumps(spec.to_json(), ensure_ascii=False),
+            ),
+        )
+        db.execute(
+            "INSERT INTO active_rule_specs (rule_id, revision) VALUES (?, ?) "
+            "ON CONFLICT (rule_id) DO UPDATE SET revision = excluded.revision",
+            (rule_id, stored.revision),
+        )
         return stored
 
     def _load_reference_seed(self, seed_file: Path) -> None:
@@ -273,27 +281,21 @@ class SpecStore:
         - A rule an admin has revised (origin "agent") or deactivated is left alone.
         """
         seed = json.loads(seed_file.read_text(encoding="utf-8"))
-        for rule_id, entry in seed["specs"].items():
-            spec = parse_spec(entry["spec"])
-            with self._lock:
-                has_history = rule_id in self.known_rule_ids()
-                current = self.read(rule_id)
+        with self.sql.transaction() as db:
+            # Several API processes may start at once: one seeds, the others then find it done.
+            db.advisory_lock("rule-spec-seed")
+            known = {row[0] for row in db.execute("SELECT DISTINCT rule_id FROM rule_spec_revisions")}
+            for rule_id, entry in seed["specs"].items():
+                spec = parse_spec(entry["spec"])
+                current = self._read(db, rule_id)
                 outdated = (
                     current is not None
                     and current.origin == "reference"
                     and (current.spec_sha256 != spec_fingerprint(spec) or current.logic_sha256 != entry["logic_sha256"])
                 )
-                if not has_history or outdated:
-                    self._activate(rule_id, spec, entry["logic_sha256"], origin="reference", actor=SEED_ACTOR,
+                if rule_id not in known or outdated:
+                    self._activate(db, rule_id, spec, entry["logic_sha256"], origin="reference", actor=SEED_ACTOR,
                                    provenance=dict(seed.get("provenance", {})))
-
-    def _query_one(self, sql: str, parameters: tuple):
-        with self._lock:
-            return self._connection.execute(sql, parameters).fetchone()
-
-    def _query_all(self, sql: str, parameters: tuple) -> list[tuple]:
-        with self._lock:
-            return self._connection.execute(sql, parameters).fetchall()
 
 
 def _prefixed(alias: str) -> str:

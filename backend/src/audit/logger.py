@@ -3,10 +3,14 @@ from datetime import datetime, timezone
 import hashlib
 from typing import Any
 
+import psycopg
+
+from db.connection import DatabaseUnavailable
+
 from .chain import GENESIS_HASH, compute_hash, verify_chain
 from .models import AuditEntry
 from .store import AuditStore
-from .checkpoint import AuditCheckpoint, CheckpointError
+from .checkpoint import CheckpointError
 
 
 class AuditWriteError(RuntimeError):
@@ -20,9 +24,25 @@ class AuditIntegrityError(AuditWriteError):
 class AuditLogger:
     def __init__(self, store: AuditStore, *, require_checkpoint: bool = False):
         self.store = store
-        self.checkpoint = AuditCheckpoint(store.path)
+        # The JSONL store signs its head in a separate file; the PostgreSQL store in audit.anchors.
+        self.checkpoint = store.checkpoint()
         self.require_checkpoint = require_checkpoint
         self._lock = threading.Lock()
+        self._last_entry = None
+        self._verified = False
+        try:
+            self._verify_on_open()
+        except DatabaseUnavailable:
+            # PostgreSQL is down at startup. Nothing can be written until it is back, and the
+            # first write then verifies the whole chain exactly as opening would have.
+            pass
+
+    @property
+    def verified(self) -> bool:
+        """False only while a store that was unreachable at startup has not been checked yet."""
+        return self._verified
+
+    def _verify_on_open(self) -> None:
         with self.store.locked():
             try:
                 entries = self.store.all_entries()
@@ -30,6 +50,7 @@ class AuditLogger:
                 raise AuditIntegrityError("Existing audit ledger contains unreadable or malformed records") from exc
             self._assert_trusted(entries, allow_initialization=True)
             self._last_entry = entries[-1] if entries else None
+            self._verified = True
 
     def _assert_trusted(self, entries: list[AuditEntry], *, allow_initialization: bool = False) -> None:
         valid, broken_index = verify_chain(entries)
@@ -66,7 +87,8 @@ class AuditLogger:
                         entries = self.store.all_entries()
                     except (ValueError, TypeError, KeyError) as exc:
                         raise AuditIntegrityError("Audit ledger contains unreadable or malformed records") from exc
-                    self._assert_trusted(entries)
+                    self._assert_trusted(entries, allow_initialization=not self._verified)
+                    self._verified = True
                     if self._last_entry is not None and (
                         len(entries) <= self._last_entry.index
                         or entries[self._last_entry.index].entry_hash != self._last_entry.entry_hash
@@ -92,7 +114,7 @@ class AuditLogger:
                     self.store.append_many(new_entries)
                     final_entries = entries + new_entries
                     self.checkpoint.write(len(final_entries), final_entries[-1].entry_hash)
-            except (OSError, ValueError, TypeError, KeyError) as exc:
+            except (OSError, ValueError, TypeError, KeyError, psycopg.Error) as exc:  # psycopg: e.g. the chain trigger refused
                 raise AuditWriteError("Could not persist audit events") from exc
             except CheckpointError as exc:
                 raise AuditWriteError("Audit events were written but checkpoint update failed; further writes are blocked") from exc

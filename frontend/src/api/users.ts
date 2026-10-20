@@ -36,3 +36,39 @@ export function updateUser(userId: string, changes: { display_name?: string; rol
 export function resetPassword(userId: string, password: string): Promise<{ status: string; user: User }> {
   return apiFetch(`/api/v1/users/${userId}/password`, { method: 'POST', body: JSON.stringify({ password }) });
 }
+
+// Email invitations: the invitee sets their own password from a one-time link, so no
+// password passes through the administrator. Invitations grant reviewer or auditor only.
+export type InvitableRole = 'reviewer' | 'auditor';
+
+export interface Invitation {
+  invitation_id: string;
+  email: string;
+  display_name: string;
+  role: InvitableRole;
+  status: 'pending' | 'accepted' | 'revoked' | 'expired';
+  email_status: 'pending' | 'sent' | 'failed' | 'cancelled' | null;
+  invited_by: string;
+  created_at: string;
+  expires_at: string;
+}
+
+export function listInvitations(): Promise<Invitation[]> {
+  return apiFetch<{ invitations: Invitation[] }>('/api/v1/users/invitations').then(r => r.invitations);
+}
+
+export function createInvitation(invitation: { email: string; display_name: string; role: InvitableRole }): Promise<Invitation> {
+  return apiFetch<Invitation>('/api/v1/users/invitations', { method: 'POST', body: JSON.stringify(invitation) });
+}
+
+export function resendInvitation(invitationId: string): Promise<Invitation> {
+  return apiFetch<Invitation>(`/api/v1/users/invitations/${invitationId}/resend`, { method: 'POST' });
+}
+
+export function revokeInvitation(invitationId: string): Promise<Invitation> {
+  return apiFetch<Invitation>(`/api/v1/users/invitations/${invitationId}/revoke`, { method: 'POST' });
+}
+
+export function acceptInvitation(token: string, display_name: string, password: string): Promise<{ status: string; email: string; role: Role }> {
+  return apiFetch('/api/v1/auth/invitations/accept', { method: 'POST', body: JSON.stringify({ token, display_name, password }) });
+}

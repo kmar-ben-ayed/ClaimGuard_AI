@@ -14,6 +14,7 @@ from evidence_rag.models import Passage, QueryTerms  # noqa: E402
 from evidence_rag.query import derive_query  # noqa: E402
 from evidence_rag.retrieve import EmbeddingRetriever, LexicalRetriever  # noqa: E402
 from src.rule_engine.engine_core import baseline, config, load_jsonl  # noqa: E402
+from tests import pg_support  # noqa: E402
 from tests.evidence_fixtures import make_pdf  # noqa: E402
 from tests.test_evidence_rag import EvidenceApiBase  # noqa: E402
 
@@ -183,7 +184,7 @@ class EvidenceRetrievalTests(EvidenceApiBase):
         self.upload(AUTH_CLAIM, self.letter(), attachment_id="DOC-AUTH")
         response = self.search(self.auth_claim, "R009", headers={"X-Actor": "dana"})
         passage_text = response.json()["passages"][0]["text"]
-        raw = self.audit_path.read_text(encoding="utf-8")
+        raw = json.dumps(pg_support.audit_events(self.audit_path), ensure_ascii=False)
         self.assertNotIn("Prior Authorization Letter", raw)
         self.assertNotIn(passage_text[:40], raw)
         self.assertNotIn('"therapy"', raw)  # query words are hashed, never stored
@@ -240,6 +241,7 @@ class EvidenceRetrievalTests(EvidenceApiBase):
         self.assertIn("document_store_unavailable", response.json()["warnings"])
 
 
+@pg_support.requires_postgres
 class DemoDocumentTests(unittest.TestCase):
     def test_all_six_demo_scenarios_behave_as_described(self):
         import contextlib

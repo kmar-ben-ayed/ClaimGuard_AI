@@ -25,7 +25,7 @@ flowchart LR
     U[Reviewer attaches PDF] -->|base64 JSON| UP[POST /claims/:id/documents]
     UP --> EX[extract.py<br/>pypdf, OCR fallback]
     EX --> CH[chunk.py<br/>page-aware passages]
-    CH --> ST[(evidence.sqlite3<br/>keyed by claim_id)]
+    CH --> ST[(PostgreSQL evidence tables<br/>keyed by claim_id)]
 
     S[Finding selected in Inspector] --> EV[POST /claims/evidence]
     EV --> RC[recompute finding<br/>baseline on server]
@@ -200,8 +200,8 @@ development claims so retrieval has something genuine to find.
 
 ```bash
 cd backend
-python src/load_demo_documents.py            # load the committed PDFs into outputs/evidence.sqlite3
-python src/load_demo_documents.py --verify   # run all six scenarios in an isolated temporary app
+python src/load_demo_documents.py            # load the committed PDFs into PostgreSQL (DATABASE_URL)
+python src/load_demo_documents.py --verify   # run all six scenarios in a scratch database (needs MIGRATION_DATABASE_URL)
 python src/load_demo_documents.py --generate # regenerate PDFs + manifest (needs reportlab)
 ```
 

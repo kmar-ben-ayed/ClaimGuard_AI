@@ -1,6 +1,6 @@
 # API Reference (`/api/v1`)
 
-Errors always have the shape `{"error": "...", "code": "..."}`.
+Errors always have the shape `{"error": "...", "code": "..."}`. While PostgreSQL is unreachable, every change (and every read of data that is not cached) answers `503` with code `database_unavailable` and a `Retry-After` header; see [POSTGRES_SETUP.md](POSTGRES_SETUP.md#when-postgresql-is-down).
 
 | Method | Path | Purpose |
 |---|---|---|
@@ -12,6 +12,11 @@ Errors always have the shape `{"error": "...", "code": "..."}`.
 | POST | `/users` | Create an account `{email, display_name, role, password}` (201). **Administrator** |
 | PATCH | `/users/{user_id}` | Change `display_name`, `role` or `active`. **Administrator** |
 | POST | `/users/{user_id}/password` | Set a new password `{password}`. **Administrator** |
+| GET | `/users/invitations` | Invitations with `status` (`pending`, `accepted`, `revoked`, `expired`) and `email_status`. **Administrator** |
+| POST | `/users/invitations` | Invite `{email, display_name, role}` (`reviewer` or `auditor` only); the email is queued (201). **Administrator** |
+| POST | `/users/invitations/{invitation_id}/resend` | A new link, valid 24 hours; the old one stops working. **Administrator** |
+| POST | `/users/invitations/{invitation_id}/revoke` | The link stops working. **Administrator** |
+| POST | `/auth/invitations/accept` | `{token, display_name?, password}` -> `{status, email, role}`; needs no sign-in. Any invalid, used, revoked or expired token gets the same `400 invitation_invalid` |
 | GET | `/datasets/{split}?limit=` | Evaluate a built-in split (`development`, `validation`, `stress`), no audit write |
 | GET | `/claims?limit=` | Accumulated ingested claims + evaluations |
 | GET | `/claims/{claim_id}` | One ingested claim + its findings |
@@ -43,9 +48,9 @@ Errors always have the shape `{"error": "...", "code": "..."}`.
 
 ## Authentication and roles
 
-Every `/api` route except `/health`, `/api/health`, `/api` and `/auth/login` needs `Authorization: Bearer <token>`. The token is either a session from `/auth/login` or a server-configured token from `CLAIMGUARD_AUTH_TOKENS` (JSON object of token to `{actor, role}`, kept for break-glass access). Roles: `auditor` may only send GET requests; `reviewer` may also ingest, evaluate and record review decisions; `administrator` may also change rules, reference data and accounts.
+Every `/api` route except `/health`, `/api/health`, `/api`, `/auth/login` and `/auth/invitations/accept` needs `Authorization: Bearer <token>`. The token is either a session from `/auth/login` or a server-configured token from `CLAIMGUARD_AUTH_TOKENS` (JSON object of token to `{actor, role}`, kept for break-glass access). Roles: `auditor` may only send GET requests; `reviewer` may also ingest, evaluate and record review decisions; `administrator` may also change rules, reference data and accounts.
 
-Accounts are created by an administrator (Admin > Users), or the first one with `python src/create_user.py --email admin@example.org --name "Admin One"`. If nobody can sign in to reset a password (for example the only administrator is locked out), run `python src/create_user.py --reset-password --email <email>` on the server: it sets a new password, clears the lockout, ends that account's sessions and writes `user_password_reset` to the audit log. Passwords are at least 12 characters and stored as salted scrypt hashes; sessions last 8 hours and only their SHA-256 is stored. Five wrong passwords lock an account for 15 minutes. Twenty failed sign-ins from one address within 10 minutes block sign-in from that address (429 `too_many_attempts`) until the window passes; the block is written to the audit log once (`login_rate_limited`). A role change, deactivation or new password ends that account's sessions at once. The last active administrator cannot be demoted or disabled. Sign-ins (successful and failed), sign-outs and account changes are written to the audit log under claim id `user:<user_id>`; a failed sign-in for an unknown email records only the SHA-256 of the address, and no password is ever logged.
+Accounts are created by an administrator (Admin > Users): by email invitation, where the person sets their own password from a one-time link (stored only as a SHA-256; the raw link waits in the email outbox encrypted with `INVITATION_OUTBOX_KEY` until sent), or directly with a first password. The first one is made with `python src/create_user.py --email admin@example.org --name "Admin One"`. If nobody can sign in to reset a password (for example the only administrator is locked out), run `python src/create_user.py --reset-password --email <email>` on the server: it sets a new password, clears the lockout, ends that account's sessions and writes `user_password_reset` to the audit log. Passwords are at least 12 characters and stored as salted scrypt hashes; sessions last 8 hours and only their SHA-256 is stored. Five wrong passwords from one client address lock the account for that address only, for 15 minutes, so a stranger guessing at someone's email cannot lock them out; 50 failures across all addresses lock it everywhere. Every outcome (unknown email, locked, wrong password) checks one password hash, so response time tells nothing apart. Failed invitation tokens count toward the same per-address limit. Twenty failed sign-ins from one address within 10 minutes block sign-in from that address (429 `too_many_attempts`) until the window passes; the block is written to the audit log once (`login_rate_limited`). A role change, deactivation or new password ends that account's sessions at once. The last active administrator cannot be demoted or disabled. Sign-ins (successful and failed), sign-outs and account changes are written to the audit log under claim id `user:<user_id>`; a failed sign-in for an unknown email records only the SHA-256 of the address, and no password is ever logged.
 
 Endpoints that change rules, reference data, claims or accounts require the administrator role. The acting person recorded in the audit log is always the signed-in account; no header or body field can set it.
 

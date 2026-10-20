@@ -1,3 +1,4 @@
+import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 import json
@@ -14,6 +15,8 @@ from api_app.routes import legacy_router, v1_router
 from api_app.rule_routes import router as rule_router
 from api_app.user_routes import auth_router, users_router
 from api_app.accounts import LoginThrottle, UserStore
+from api_app.invitations import InvitationOutboxWorker, InvitationService, send_invitation_emails
+from api_app.read_cache import CachedEvidenceStore, CachedIngestionStore, CachedWorkflowStore, CacheRefresher
 from api_app.security import configured_auth_tokens, Principal, principal_from_request
 from rule_authoring.drafts import DraftStore
 from rule_authoring.llm import AuthoringModels, models_from_environment
@@ -27,16 +30,19 @@ from api_app.services import (
     ExplanationService,
     IngestionStore,
     IngestionService,
+    ReviewWorkflowStore,
 )
 from audit.logger import AuditLogger
-from audit.store import AuditStore
+from audit.pg_store import PostgresAuditStore
+from db.connection import RETRY_AFTER_SECONDS, DatabaseUnavailable, database, normalize_url
+from db.connection import database_url as configured_database_url
 from evidence_rag.service import EvidenceService
 from evidence_rag.store import EvidenceStore
 from rule_engine.engine_core import config as load_rules_config
-from rule_engine.spec_store import default_database
 
 
 MAX_REQUEST_BODY_BYTES = 5 * 1024 * 1024
+logger = logging.getLogger(__name__)
 READ_ONLY_METHODS = {"GET", "HEAD"}
 AUDITOR_WRITE_PATHS = {"/api/v1/auth/logout"}
 
@@ -103,9 +109,14 @@ def create_app(
     load_models_from_environment: bool = True,
     auth_tokens: dict[str, Principal] | None = None,
     compatibility_mode: bool = False,
+    database_url: str | None = None,
 ) -> FastAPI:
     """Build the API. Tests pass their own models and load_models_from_environment=False,
     so they never reach a real model endpoint.
+
+    PostgreSQL (database_url, else DATABASE_URL) is required and holds every record. The
+    folder of audit_log_path, when given, only holds this app's local read cache, so an
+    app built in a temporary folder (as tests do) keeps its cache there.
 
     compatibility_mode=True is for tests only: it skips the sign-in check for anonymous
     calls. Identities still come only from Bearer tokens, so anything that records who
@@ -113,32 +124,45 @@ def create_app(
     backend_root = Path(backend_root)
     load_dotenv(backend_root / ".env.local", override=False)
     load_dotenv(backend_root / ".env", override=False)
-    configured_audit_path = audit_log_path or Path(
-        os.getenv("CLAIMGUARD_AUDIT_LOG", str(backend_root / "outputs" / "audit_log.jsonl"))
-    )
-    resolved_audit_path = Path(configured_audit_path)
-    # Rule specs and rule drafts share one database. An app built with its own
-    # audit log (as tests do) keeps it next to that log, isolated from the real one.
-    rules_db = (
-        default_database(backend_root)
-        if audit_log_path is None
-        else str(Path(audit_log_path).with_name("rules.sqlite3"))
-    )
+    local_folder = Path(audit_log_path).parent if audit_log_path is not None else backend_root / "outputs"
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        url = normalize_url(database_url) if database_url else configured_database_url()  # refuses to start without it
+        db = database(url).retain()
         app.state.backend_root = backend_root
         app.state.auth_tokens = configured_auth_tokens() if auth_tokens is None else auth_tokens
         app.state.compatibility_mode = compatibility_mode
-        rules_config = load_rules_config(backend_root, rules_db)
         claim_schema = json.loads((backend_root / "schemas" / "claim.schema.json").read_text(encoding="utf-8"))
-        audit_store = AuditStore(resolved_audit_path)
+        catalogue = json.loads((backend_root / "rules" / "rules.json").read_text(encoding="utf-8"))
+
         require_checkpoint_default = "true" if audit_log_path is None else "false"
         require_checkpoint = os.getenv("CLAIMGUARD_AUDIT_REQUIRE_CHECKPOINT", require_checkpoint_default).strip().lower() in {"1", "true", "yes"}
-        audit_logger = AuditLogger(audit_store, require_checkpoint=require_checkpoint)
-        claim_service = ClaimService(rules_config, claim_schema, audit_logger)
-        app.state.audit_service = AuditService(resolved_audit_path, audit_logger)
-        review_db = Path(audit_log_path).with_name("review_workflow.sqlite3") if audit_log_path is not None else backend_root / "outputs" / "review_workflow.sqlite3"
+        audit_logger = AuditLogger(PostgresAuditStore(db=db), require_checkpoint=require_checkpoint)
+        app.state.audit_service = AuditService(None, audit_logger)
+
+        def load_rules() -> dict:
+            return load_rules_config(backend_root, url)
+
+        try:
+            rules_config = load_rules()
+        except DatabaseUnavailable:
+            # Started during an outage: cached claims and evidence stay readable; anything
+            # that needs the rules answers 503 until PostgreSQL is back.
+            logger.warning("PostgreSQL is unreachable at startup; starting read-only")
+            rules_config = None
+        claim_service = ClaimService(rules_config, claim_schema, audit_logger, rules_loader=load_rules)
+        app.state.claim_service = claim_service
+        app.state.dataset_service = DatasetService(claim_service, backend_root)
+
+        cache_path = local_folder / "read_cache.sqlite3"
+        ingestion_store = CachedIngestionStore(IngestionStore(url), IngestionStore(cache_path))
+        workflow_store = CachedWorkflowStore(ReviewWorkflowStore(url), ReviewWorkflowStore(cache_path))
+        evidence_store = CachedEvidenceStore(EvidenceStore(url), EvidenceStore(cache_path))
+        cache_refresher = CacheRefresher([ingestion_store, workflow_store, evidence_store])
+        cache_refresher.refresh_now()
+        cache_refresher.start()
+
         from api_app.services import ReviewWorkflowService
         def lookup_workflow_claim(claim_id: str):
             try:
@@ -152,52 +176,54 @@ def create_app(
                 raise ApiProblem(404, "claim_not_found", "Claim not found")
             return {"claim": claim, "evaluation": dataset["evaluations"].get(claim_id, [])}
         app.state.review_workflow_service = ReviewWorkflowService(
-            review_db, audit_logger,
+            workflow_store, audit_logger,
             lookup_workflow_claim,
             lambda claim, record_audit=True: app.state.claim_service.evaluate(claim, record_audit=record_audit)["results"],
         )
-        app.state.claim_service = claim_service
-        app.state.dataset_service = DatasetService(claim_service, backend_root)
-        ingestion_path = (
-            backend_root / "outputs" / "ingestion.sqlite3"
-            if audit_log_path is None
-            else Path(audit_log_path).with_name("ingestion.sqlite3")
-        )
-        app.state.ingestion_service = IngestionService(
-            claim_service, backend_root, IngestionStore(ingestion_path)
-        )
-        app.state.explanation_service = ExplanationService(rules_config, claim_service, audit_logger)
-        evidence_path = (
-            backend_root / "outputs" / "evidence.sqlite3"
-            if audit_log_path is None
-            else Path(audit_log_path).with_name("evidence.sqlite3")
-        )
-        app.state.evidence_service = EvidenceService(EvidenceStore(evidence_path), claim_service, audit_logger)
+        app.state.ingestion_service = IngestionService(claim_service, backend_root, ingestion_store)
+        app.state.explanation_service = ExplanationService(rules_config or {"rules": catalogue}, claim_service, audit_logger)
+        app.state.evidence_service = EvidenceService(evidence_store, claim_service, audit_logger)
         app.state.login_throttle = LoginThrottle()
-        app.state.user_store = UserStore(
-            backend_root / "outputs" / "users.sqlite3"
-            if audit_log_path is None
-            else Path(audit_log_path).with_name("users.sqlite3")
-        )
+        app.state.user_store = UserStore(url)
+        app.state.invitations = InvitationService(url, app.state.user_store, audit_logger)
 
         def reload_rules() -> None:
             """Make rule and reference-data changes visible without a restart."""
-            fresh = load_rules_config(backend_root, rules_db)
+            fresh = load_rules()
             app.state.claim_service.rules_config = fresh
             app.state.explanation_service.rules = {rule["rule_id"]: rule for rule in fresh["rules"]}
 
         app.state.reload_rules = reload_rules
-        app.state.rule_authoring = RuleAuthoringService(
-            backend_root=backend_root,
-            rules_db=rules_db,
-            drafts=DraftStore(Path(rules_db)),
-            audit_logger=audit_logger,
-            models=authoring_models or (models_from_environment() if load_models_from_environment else None),
-            on_rules_changed=reload_rules,
-            settings=authoring_settings or AuthoringSettings.from_environment(),
-        )
-        yield
-        app.state.rule_authoring.close()
+
+        def start_rule_authoring() -> RuleAuthoringService:
+            return RuleAuthoringService(
+                backend_root=backend_root,
+                rules_db=url,
+                drafts=DraftStore(url),
+                audit_logger=audit_logger,
+                models=authoring_models or (models_from_environment() if load_models_from_environment else None),
+                on_rules_changed=reload_rules,
+                settings=authoring_settings or AuthoringSettings.from_environment(),
+            )
+
+        app.state.start_rule_authoring = start_rule_authoring
+        try:
+            app.state.rule_authoring = start_rule_authoring()
+        except DatabaseUnavailable:
+            app.state.rule_authoring = None  # started on first use once PostgreSQL is back
+
+        outbox = InvitationOutboxWorker(url) if send_invitation_emails(audit_log_path) else None
+        if outbox is not None:
+            outbox.start()
+        try:
+            yield
+        finally:
+            if outbox is not None:
+                outbox.stop()
+            cache_refresher.stop()
+            if app.state.rule_authoring is not None:
+                app.state.rule_authoring.close()
+            db.release()
 
     app = FastAPI(
         title="ClaimGuard AI API",
@@ -217,14 +243,24 @@ def create_app(
     @app.middleware("http")
     async def authenticate_api_requests(request: Request, call_next):
         # Every /api route needs a principal, the legacy unversioned ones included.
-        public_paths = {"/api", "/api/v1/health", "/api/health", "/api/v1/auth/login"}
+        public_paths = {"/api", "/api/v1/health", "/api/health", "/api/v1/auth/login", "/api/v1/auth/invitations/accept"}
         path = request.url.path
         if (
             (path == "/api" or path.startswith("/api/"))
             and path not in public_paths
             and not getattr(request.app.state, "compatibility_mode", False)
         ):
-            principal = principal_from_request(request)
+            try:
+                principal = principal_from_request(request)
+            except DatabaseUnavailable:
+                # Sessions live in PostgreSQL; this one was not confirmed recently enough to
+                # read during the outage, or the request would change something.
+                return JSONResponse(
+                    {"error": "The database is unavailable. Sign-in and changes are paused until it is back.",
+                     "code": "database_unavailable"},
+                    status_code=503,
+                    headers={"Retry-After": str(int(RETRY_AFTER_SECONDS))},
+                )
             if principal is None:
                 return JSONResponse(
                     {"error": "Authentication required", "code": "authentication_required"},
@@ -251,6 +287,18 @@ def create_app(
         return JSONResponse(
             {"error": error.message, "code": error.code},
             status_code=error.status_code,
+        )
+
+    @app.exception_handler(DatabaseUnavailable)
+    async def handle_database_unavailable(request: Request, error: DatabaseUnavailable):
+        # Reads that have a local copy never get here; this is a write, or data that is not cached.
+        return JSONResponse(
+            {
+                "error": "The database is unavailable. Changes are paused until it is back; try again shortly.",
+                "code": "database_unavailable",
+            },
+            status_code=503,
+            headers={"Retry-After": str(int(RETRY_AFTER_SECONDS))},
         )
 
     @app.exception_handler(AuthoringError)

@@ -44,6 +44,11 @@ class AuditStore:
         self.path.touch(exist_ok=True)
         self.lock_path = self.path.with_name(self.path.name + ".lock")
 
+    def checkpoint(self):
+        from .checkpoint import AuditCheckpoint
+
+        return AuditCheckpoint(self.path)
+
     @contextmanager
     def locked(self):
         """One writer at a time across processes (the app, scripts), so the chain never forks."""

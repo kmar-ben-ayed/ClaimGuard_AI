@@ -1,10 +1,8 @@
 import json
 import shutil
-import sqlite3
 import sys
 import tempfile
 import unittest
-from contextlib import closing
 from pathlib import Path
 from unittest import mock
 
@@ -17,6 +15,7 @@ from api_app import accounts  # noqa: E402
 from api_app.accounts import UserStore, hash_password, verify_password  # noqa: E402
 from api_app.main import create_app  # noqa: E402
 from api_app.security import Principal  # noqa: E402
+from tests import pg_support  # noqa: E402
 
 ADMIN_TOKEN = "break-glass-admin-token-123"
 PASSWORD = "correct horse battery"
@@ -56,7 +55,16 @@ class UserAccountTests(unittest.TestCase):
         return self.client.post("/api/v1/auth/login", json={"email": email, "password": password})
 
     def audit_events(self):
-        return [json.loads(line) for line in self.audit_path.read_text(encoding="utf-8").splitlines()]
+        return pg_support.audit_events(self.audit_path)
+
+    def database_text(self) -> str:
+        """Every row of the account tables in this app's PostgreSQL database, as text."""
+        import psycopg
+
+        with psycopg.connect(pg_support.app_database_url(self.audit_path)) as connection:
+            rows = [connection.execute(f"SELECT * FROM app.{table}").fetchall()
+                    for table in ("users", "sessions", "login_failures")]
+        return repr(rows)
 
     def test_password_hash_round_trip_and_never_plain_text(self):
         stored = hash_password(PASSWORD)
@@ -88,10 +96,10 @@ class UserAccountTests(unittest.TestCase):
     def test_session_token_and_password_are_not_stored_in_clear(self):
         self.create()
         token = self.login().json()["token"]
-        raw = (self.audit_path.with_name("users.sqlite3")).read_bytes()
-        self.assertNotIn(PASSWORD.encode(), raw)
-        self.assertNotIn(token.encode(), raw)
-        self.assertNotIn(PASSWORD, self.audit_path.read_text(encoding="utf-8"))
+        stored = self.database_text()
+        self.assertNotIn(PASSWORD, stored)
+        self.assertNotIn(token, stored)
+        self.assertNotIn(PASSWORD, json.dumps(self.audit_events()))
 
     def test_only_administrators_manage_accounts(self):
         self.create()
@@ -156,8 +164,10 @@ class UserAccountTests(unittest.TestCase):
     def test_expired_session_is_rejected(self):
         self.create()
         token = self.login().json()["token"]
-        with closing(sqlite3.connect(self.audit_path.with_name("users.sqlite3"))) as db, db:
-            db.execute("UPDATE sessions SET expires_at = '2000-01-01T00:00:00+00:00'")
+        import psycopg
+
+        with psycopg.connect(pg_support.app_database_url(self.audit_path)) as connection:
+            connection.execute("UPDATE app.sessions SET expires_at = '2000-01-01T00:00:00+00:00'")
         self.assertEqual(self.client.get("/api/v1/auth/me", headers=self.bearer(token)).status_code, 401)
 
     def test_account_events_are_audited_with_the_acting_administrator(self):
@@ -223,58 +233,63 @@ class UserAccountTests(unittest.TestCase):
         self.assertEqual(updated[0]["actor"], "Break Glass")
 
 
+@pg_support.requires_postgres
 class CreateUserScriptTests(unittest.TestCase):
-    def test_script_creates_an_administrator(self):
+    """create_user.py works on the same PostgreSQL database and audit log as the app."""
+
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.url = pg_support.database_for(self.temp_dir.name)
+        self.env = {"DATABASE_URL": self.url, "CLAIMGUARD_AUDIT_REQUIRE_CHECKPOINT": "false"}
+
+    def tearDown(self):
+        self.temp_dir.cleanup()
+
+    def run_script(self, argv, password):
         import create_user
 
-        with tempfile.TemporaryDirectory() as temp:
-            backend = Path(temp)
-            env = {"CLAIMGUARD_AUDIT_LOG": str(backend / "outputs" / "audit.jsonl"), "CLAIMGUARD_AUDIT_REQUIRE_CHECKPOINT": "false"}
-            argv = ["create_user.py", "--email", "first@example.org", "--name", "First Admin"]
-            with mock.patch.object(create_user, "BACKEND_ROOT", backend), mock.patch.dict("os.environ", env), \
-                    mock.patch.object(sys, "argv", argv), mock.patch("getpass.getpass", return_value=PASSWORD):
-                self.assertEqual(create_user.main(), 0)
-            store = UserStore(backend / "outputs" / "users.sqlite3")
-            self.assertEqual([(u["email"], u["role"]) for u in store.list_users()], [("first@example.org", "administrator")])
-            self.assertEqual(store.authenticate("first@example.org", PASSWORD)[1], "ok")
+        with mock.patch.dict("os.environ", self.env), mock.patch.object(sys, "argv", ["create_user.py", *argv]), \
+                mock.patch("getpass.getpass", return_value=password):
+            return create_user.main()
+
+    def events(self):
+        import psycopg
+
+        with psycopg.connect(self.url) as connection:
+            return [(event_type, actor, payload) for event_type, actor, payload in connection.execute(
+                "SELECT event_type, actor, payload_canonical FROM audit.events ORDER BY idx").fetchall()]
+
+    def test_script_creates_an_administrator(self):
+        self.assertEqual(self.run_script(["--email", "first@example.org", "--name", "First Admin"], PASSWORD), 0)
+        store = UserStore(self.url)
+        self.assertEqual([(u["email"], u["role"]) for u in store.list_users()], [("first@example.org", "administrator")])
+        self.assertEqual(store.authenticate("first@example.org", PASSWORD)[1], "ok")
+        self.assertEqual([(e[0], e[1]) for e in self.events()], [("user_created", "create_user.py")])
 
     def test_reset_password_recovers_a_locked_out_account(self):
-        import create_user
+        store = UserStore(self.url)
+        store.create_user("first@example.org", "First Admin", "administrator", PASSWORD)
+        token, _ = store.create_session(store.find_by_email("first@example.org")["user_id"])
+        for _ in range(accounts.MAX_FAILED_LOGINS):
+            store.authenticate("first@example.org", "wrong password!")
+        self.assertEqual(store.authenticate("first@example.org", PASSWORD)[1], "locked")
 
-        with tempfile.TemporaryDirectory() as temp:
-            backend = Path(temp)
-            store = UserStore(backend / "outputs" / "users.sqlite3")
-            store.create_user("first@example.org", "First Admin", "administrator", PASSWORD)
-            token, _ = store.create_session(store.find_by_email("first@example.org")["user_id"])
-            for _ in range(accounts.MAX_FAILED_LOGINS):
-                store.authenticate("first@example.org", "wrong password!")
-            self.assertEqual(store.authenticate("first@example.org", PASSWORD)[1], "locked")
+        self.assertEqual(self.run_script(["--reset-password", "--email", "First@Example.org"], "a recovered password"), 0)
 
-            audit = backend / "outputs" / "audit.jsonl"
-            env = {"CLAIMGUARD_AUDIT_LOG": str(audit), "CLAIMGUARD_AUDIT_REQUIRE_CHECKPOINT": "false"}
-            argv = ["create_user.py", "--reset-password", "--email", "First@Example.org"]
-            with mock.patch.object(create_user, "BACKEND_ROOT", backend), mock.patch.dict("os.environ", env), \
-                    mock.patch.object(sys, "argv", argv), mock.patch("getpass.getpass", return_value="a recovered password"):
-                self.assertEqual(create_user.main(), 0)
-
-            self.assertEqual(store.authenticate("first@example.org", "a recovered password")[1], "ok")
-            self.assertEqual(store.authenticate("first@example.org", PASSWORD)[1], "wrong_password")
-            self.assertIsNone(store.user_for_session(token))
-            events = [json.loads(line) for line in audit.read_text(encoding="utf-8").splitlines()]
-            self.assertEqual([(e["event_type"], e["actor"]) for e in events], [("user_password_reset", "create_user.py")])
-            self.assertNotIn("a recovered password", audit.read_text(encoding="utf-8"))
+        self.assertEqual(store.authenticate("first@example.org", "a recovered password")[1], "ok")
+        self.assertEqual(store.authenticate("first@example.org", PASSWORD)[1], "wrong_password")
+        self.assertIsNone(store.user_for_session(token))
+        events = self.events()
+        self.assertEqual([(e[0], e[1]) for e in events], [("user_password_reset", "create_user.py")])
+        self.assertNotIn("a recovered password", repr(events))
 
     def test_reset_password_for_unknown_email_changes_nothing(self):
-        import create_user
+        self.assertEqual(self.run_script(["--reset-password", "--email", "nobody@example.org"], PASSWORD), 1)
+        self.assertEqual(UserStore(self.url).list_users(), [])
 
-        with tempfile.TemporaryDirectory() as temp:
-            backend = Path(temp)
-            env = {"CLAIMGUARD_AUDIT_LOG": str(backend / "outputs" / "audit.jsonl"), "CLAIMGUARD_AUDIT_REQUIRE_CHECKPOINT": "false"}
-            argv = ["create_user.py", "--reset-password", "--email", "nobody@example.org"]
-            with mock.patch.object(create_user, "BACKEND_ROOT", backend), mock.patch.dict("os.environ", env), \
-                    mock.patch.object(sys, "argv", argv), mock.patch("getpass.getpass", return_value=PASSWORD):
-                self.assertEqual(create_user.main(), 1)
-            self.assertEqual(UserStore(backend / "outputs" / "users.sqlite3").list_users(), [])
+    def test_unreachable_database_changes_nothing(self):
+        self.env["DATABASE_URL"] = "postgresql://postgres:x@127.0.0.1:1/claimguard_test"
+        self.assertEqual(self.run_script(["--email", "first@example.org", "--name", "First"], PASSWORD), 1)
 
 
 if __name__ == "__main__":

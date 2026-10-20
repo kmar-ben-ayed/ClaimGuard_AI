@@ -1,8 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { setAuthToken } from '../api/client';
-import { createUser, listUsers, MIN_PASSWORD_LENGTH, resetPassword, ROLE_LABELS, updateUser, type Role, type User } from '../api/users';
+import {
+  createInvitation, createUser, listInvitations, listUsers, MIN_PASSWORD_LENGTH, resetPassword, resendInvitation,
+  revokeInvitation, ROLE_LABELS, updateUser, type InvitableRole, type Invitation, type Role, type User,
+} from '../api/users';
 
 const NEW = 'new';
+const NEW_SELECTION_NONE = '';
+const INVITE = 'invite';
+const INVITABLE: InvitableRole[] = ['reviewer', 'auditor'];
 const ROLES = Object.keys(ROLE_LABELS) as Role[];
 
 interface Draft {
@@ -37,14 +43,16 @@ function signOutHere() {
 }
 
 /**
- * Accounts are created here by an administrator, who sets the first password and
- * passes it on. Changing a role, disabling an account or setting a new password
+ * Accounts are created here by an administrator: by email invitation, where the person
+ * sets their own password from a one-time link, or directly with a first password the
+ * administrator passes on. Changing a role, disabling an account or setting a new password
  * signs that person out everywhere, so each of those asks first, and says so
  * plainly when the account is your own. Nothing is selected on arrival, so the
  * first form you see is never your own account's.
  */
 export default function UserManager() {
   const [users, setUsers] = useState<User[] | null>(null);
+  const [invitations, setInvitations] = useState<Invitation[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [draft, setDraft] = useState<Draft>(blankDraft);
   const [newPassword, setNewPassword] = useState('');
@@ -60,12 +68,17 @@ export default function UserManager() {
         setSelected(current => select ?? current);
       })
       .catch(e => { setUsers([]); setError(e.message); });
+    listInvitations()
+      .then(list => setInvitations(list.filter(invitation => invitation.status === 'pending')))
+      .catch(() => setInvitations([]));
   }, []);
 
   useEffect(() => { load(); }, [load]);
 
   const current = users?.find(user => user.user_id === selected) ?? null;
   const creating = selected === NEW;
+  const inviting = selected === INVITE;
+  const invitation = invitations.find(item => item.invitation_id === selected) ?? null;
   const me = signedInEmail();
   const isMe = (user: User | null) => !!user && !!me && user.email === me;
 
@@ -100,6 +113,12 @@ export default function UserManager() {
       .then(user => { setNotice(`Account created. ${user.email} can sign in with the password you set.`); load(user.user_id); })
       .catch(e => setError(e.message))
       .finally(() => setBusy(false));
+  };
+
+  const invite = () => {
+    const { email, display_name, role } = draft;
+    run(() => createInvitation({ email, display_name, role: role as InvitableRole }),
+      `Invitation created for ${email.trim()}. The email goes out within a minute; its link works once, for 24 hours.`, NEW_SELECTION_NONE);
   };
 
   const save = () => {
@@ -148,7 +167,11 @@ export default function UserManager() {
       <aside className="ad-list" aria-label="Users">
         <div className="ad-list-head">
           <span>Users {users ? `(${users.length})` : ''}</span>
-          <button type="button" className="ad-btn is-primary is-small" onClick={() => choose(NEW)} disabled={!users}>Add</button>
+          <span>
+            <button type="button" className="ad-btn is-small" onClick={() => choose(NEW)} disabled={!users}>Add</button>{' '}
+            <button type="button" className="ad-btn is-primary is-small"
+              onClick={() => { choose(INVITE); setDraft({ ...blankDraft, role: 'reviewer' }); }} disabled={!users}>Invite</button>
+          </span>
         </div>
         <label className="ad-search">
           <span className="visually-hidden">Find a user</span>
@@ -169,14 +192,89 @@ export default function UserManager() {
               <span className="ad-item-sub">{user.email} · {ROLE_LABELS[user.role]}</span>
             </button>
           ))}
+          {invitations.length > 0 && (
+            <>
+              <p className="ad-list-head"><span>Invited ({invitations.length})</span></p>
+              {invitations.map(item => (
+                <button key={item.invitation_id} type="button" className="ad-item" aria-current={selected === item.invitation_id || undefined}
+                  onClick={() => choose(item.invitation_id)}>
+                  <span className="ad-item-top">
+                    <span>{item.display_name}</span>
+                    <span className="ad-state is-review">{item.email_status === 'failed' ? 'Email failed' : 'Invited'}</span>
+                  </span>
+                  <span className="ad-item-sub">{item.email} · {ROLE_LABELS[item.role]}</span>
+                </button>
+              ))}
+            </>
+          )}
         </div>
       </aside>
 
       <div className="ad-editor is-form">
-        {!current && !creating ? (
+        {invitation ? (
+          <>
+            <header className="ad-editor-head is-pinned">
+              <div>
+                <h2>Invitation: {invitation.display_name}</h2>
+                <p className="ad-meta">{invitation.email} · {ROLE_LABELS[invitation.role]} · invited by {invitation.invited_by}</p>
+              </div>
+            </header>
+            <div className="ad-editor-body">
+              {error && <p className="ad-error" role="alert">{error}</p>}
+              {notice && <p className="ad-callout is-pass" role="status">{notice}</p>}
+              <p>
+                Email: {invitation.email_status === 'sent' ? 'sent' : invitation.email_status === 'failed' ? 'could not be delivered' : 'waiting to be sent'}.
+                {' '}The link expires {new Date(invitation.expires_at).toLocaleString()}.
+              </p>
+              <p className="ad-hint">Resending makes a new link and the old one stops working.</p>
+            </div>
+            <footer className="ad-bar is-footer">
+              <button type="button" className="ad-btn" disabled={busy}
+                onClick={() => window.confirm(`Revoke the invitation for ${invitation.email}? The link stops working.`)
+                  && run(() => revokeInvitation(invitation.invitation_id), 'Invitation revoked.', NEW_SELECTION_NONE)}>Revoke</button>
+              <button type="button" className="ad-btn is-primary" disabled={busy}
+                onClick={() => run(() => resendInvitation(invitation.invitation_id), `A new link was sent to ${invitation.email}.`)}>Resend</button>
+            </footer>
+          </>
+        ) : inviting ? (
+          <>
+            <header className="ad-editor-head is-pinned">
+              <div>
+                <h2>Invite someone</h2>
+                <p className="ad-meta">They get a one-time link by email and set their own password. Invitations grant reviewer or auditor access.</p>
+              </div>
+            </header>
+            <div className="ad-editor-body">
+              {error && <p className="ad-error" role="alert">{error}</p>}
+              {notice && <p className="ad-callout is-pass" role="status">{notice}</p>}
+              <label className="ad-field">
+                <span>Email</span>
+                <input type="email" value={draft.email} autoComplete="off" onChange={e => field('email')(e.target.value)} />
+              </label>
+              <label className="ad-field">
+                <span>Name</span>
+                <input value={draft.display_name} autoComplete="off" onChange={e => field('display_name')(e.target.value)} />
+              </label>
+              <label className="ad-field">
+                <span>Role</span>
+                <select value={draft.role} onChange={e => field('role')(e.target.value as Role)}>
+                  {INVITABLE.map(role => <option key={role} value={role}>{ROLE_LABELS[role]}</option>)}
+                </select>
+              </label>
+            </div>
+            <footer className="ad-bar is-footer">
+              <span className="ad-muted">The link works once, for 24 hours.</span>
+              <button type="button" className="ad-btn is-primary" onClick={invite}
+                disabled={busy || !draft.email.trim() || !draft.display_name.trim()}>
+                {busy ? 'Sending…' : 'Send invitation'}
+              </button>
+            </footer>
+          </>
+        ) : !current && !creating ? (
           <div className="ad-blank">
             {error && <p className="ad-error" role="alert">{error}</p>}
-            <p>{users ? 'Select an account to edit, or press Add to create one.' : 'Loading…'}</p>
+            {notice && <p className="ad-callout is-pass" role="status">{notice}</p>}
+            <p>{users ? 'Select an account to edit, or press Invite to add someone.' : 'Loading…'}</p>
           </div>
         ) : (
           <>

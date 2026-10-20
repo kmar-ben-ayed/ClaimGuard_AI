@@ -14,6 +14,7 @@ sys.path.insert(0, str(BACKEND_ROOT / "src"))
 from src.api_app.main import create_app
 from src.api_app.security import Principal  # noqa: E402
 from src.rule_engine.engine_core import active_rules, config, load_jsonl
+from tests import pg_support
 
 ADMIN_TOKEN = "test-admin-token-0123456789"
 REVIEW_TOKEN = "test-review-token-0123456789"
@@ -371,10 +372,9 @@ class ApiRouteTests(unittest.TestCase):
             "/api/v1/claims/evaluate",
             json={"claim": self.claim},
         )
-        records = self.audit_path.read_text(encoding="utf-8").splitlines()
-        record = json.loads(records[0])
+        record = pg_support.audit_events(self.audit_path)[0]
         record["payload"]["status"] = "TAMPERED"
-        self.audit_path.write_text(json.dumps(record) + "\n" + "\n".join(records[1:]), encoding="utf-8")
+        pg_support.tamper_audit_event(self.audit_path, 0, record["payload"])
 
         verification = self.client.get("/api/v1/audit/verify", headers={"Authorization": f"Bearer {REVIEW_TOKEN}"})
         self.assertEqual(verification.status_code, 200)

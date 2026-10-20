@@ -13,10 +13,13 @@ from dataclasses import dataclass
 
 from fastapi import HTTPException, Request
 
+from db.connection import DatabaseUnavailable
+
 MIN_TOKEN_LENGTH = 16
 MAX_ACTOR_LENGTH = 128
 AUTH_TOKENS_ENV = "CLAIMGUARD_AUTH_TOKENS"
 ROLES = {"auditor", "reviewer", "administrator"}  # the same three roles as api_app.accounts.ROLES
+READ_ONLY_METHODS = {"GET", "HEAD"}
 
 
 @dataclass(frozen=True)
@@ -62,9 +65,17 @@ def principal_from_request(request: Request) -> Principal | None:
             if hmac.compare_digest(candidate.encode("utf-8"), secret.encode("utf-8")):
                 return principal
         user_store = getattr(request.app.state, "user_store", None)
-        user = user_store.user_for_session(candidate) if user_store is not None else None
-        if user is not None:
-            return Principal(user["email"], user["role"])
+        if user_store is not None:
+            try:
+                user = user_store.user_for_session(candidate)
+            except DatabaseUnavailable:
+                # PostgreSQL is down. A session it confirmed in the last few minutes may still
+                # read (the cached claims and evidence); anything else waits for it to return.
+                user = user_store.recent_session_user(candidate)
+                if user is None or request.method not in READ_ONLY_METHODS:
+                    raise
+            if user is not None:
+                return Principal(user["email"], user["role"])
     return getattr(request.state, "principal", None)
 
 

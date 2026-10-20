@@ -4,7 +4,8 @@ reset a password when nobody can sign in to do it from the admin panel.
 After that, administrators add and manage accounts in the admin panel (Admin > Users).
 The password is asked for twice and never echoed; it is stored only as a scrypt hash.
 A reset also clears a sign-in lockout and ends that account's sessions. Uses the same
-users database and audit log as the running app, and both actions are audited.
+PostgreSQL database (DATABASE_URL) and audit log as the running app, and both actions
+are audited.
 
     python src/create_user.py --email admin@example.org --name "Admin One"
     python src/create_user.py --email reviewer@example.org --name "Reviewer One" --role reviewer
@@ -24,7 +25,8 @@ sys.path.insert(0, str(BACKEND_ROOT / "src"))
 
 from api_app.accounts import ROLES, AccountError, UserStore  # noqa: E402
 from audit.logger import AuditLogger, AuditWriteError  # noqa: E402
-from audit.store import AuditStore  # noqa: E402
+from audit.pg_store import PostgresAuditStore  # noqa: E402
+from db.connection import DatabaseNotConfigured, DatabaseUnavailable, database_url  # noqa: E402
 
 ACTOR = "create_user.py"
 
@@ -47,15 +49,20 @@ def main() -> int:
         print("The passwords do not match.", file=sys.stderr)
         return 1
 
-    audit_path = Path(os.getenv("CLAIMGUARD_AUDIT_LOG", str(BACKEND_ROOT / "outputs" / "audit_log.jsonl")))
     require_checkpoint = os.getenv("CLAIMGUARD_AUDIT_REQUIRE_CHECKPOINT", "true").strip().lower() in {"1", "true", "yes"}
     try:
-        audit_logger = AuditLogger(AuditStore(audit_path), require_checkpoint=require_checkpoint)
+        url = database_url()
+        audit_logger = AuditLogger(PostgresAuditStore(url), require_checkpoint=require_checkpoint)
+        if not audit_logger.verified:
+            raise DatabaseUnavailable("PostgreSQL is unavailable")
+    except (DatabaseNotConfigured, DatabaseUnavailable) as error:
+        print(f"PostgreSQL is not reachable, so nothing was changed: {error}", file=sys.stderr)
+        return 1
     except AuditWriteError as error:
         # Refuse before changing anything: an account change the audit log never saw is not acceptable.
         print(f"The audit log is not usable, so nothing was changed: {error}", file=sys.stderr)
         return 1
-    store = UserStore(BACKEND_ROOT / "outputs" / "users.sqlite3")
+    store = UserStore(url)
     try:
         if args.reset_password:
             user = store.set_password(store.find_by_email(args.email)["user_id"], password)

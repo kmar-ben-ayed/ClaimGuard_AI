@@ -11,6 +11,7 @@ BACKEND_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BACKEND_ROOT / "src"))
 
 from api_app.main import create_app  # noqa: E402
+from tests import pg_support  # noqa: E402
 
 
 ADMIN_TOKEN = "admin-token-1234567890"
@@ -50,7 +51,7 @@ class StorageAndDeletionTests(unittest.TestCase):
         self.assertGreater(len(events), 0)
 
     def audit_events(self):
-        return [json.loads(line) for line in self.audit_path.read_text(encoding="utf-8").splitlines()]
+        return pg_support.audit_events(self.audit_path)
 
     def test_claim_deletion_is_audited_with_the_acting_administrator(self):
         token = {"Authorization": f"Bearer {ADMIN_TOKEN}"}
@@ -109,8 +110,8 @@ class ReferenceDataSaveTests(unittest.TestCase):
         return self.client.post(f"/api/v1/config/{name}", headers=self.token, json=data)
 
     def config_events(self):
-        return [json.loads(line) for line in self.audit_path.read_text(encoding="utf-8").splitlines()
-                if json.loads(line)["event_type"] == "reference_data_saved"] if self.audit_path.exists() else []
+        return [event for event in pg_support.audit_events(self.audit_path)
+                if event["event_type"] == "reference_data_saved"]
 
     def test_save_is_audited_with_what_changed(self):
         providers = self.file("providers.json")

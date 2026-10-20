@@ -49,7 +49,7 @@ flowchart LR
         subgraph AUD["audit/"]
             LOGGER["logger.py AuditLogger"]
             CHAIN["chain.py SHA-256 chain"]
-            STORE["store.py append-only JSONL"]
+            STORE["pg_store.py append-only audit.events<br/>signed head in audit.anchors"]
         end
     end
 
@@ -57,8 +57,8 @@ flowchart LR
         RULESF[("rules/*.json<br/>rules, policies, services")]
         SCH[("schemas/claim.schema.json")]
         DS[("data/development | validation | stress<br/>claims.jsonl")]
-        SQL[("outputs/ingestion.sqlite3<br/>fingerprint cache + accumulated claims")]
-        ALOG[("outputs/audit_log.jsonl")]
+        PG[("PostgreSQL (system of record)<br/>accounts, claims, workflow, rules, evidence, audit")]
+        CACHE[("outputs/read_cache.sqlite3<br/>read-only copy for outages")]
     end
 
     EXT["LLM provider<br/>OpenAI-compatible API"]
@@ -78,12 +78,13 @@ flowchart LR
     CORE --> RULESF
     SUB --> SCH
     DSS --> DS
-    ING --> SQL
+    ING --> PG
+    ING -.->|"read-only copy"| CACHE
     CLS --> LOGGER
     EXS --> LOGGER
     AUS --> LOGGER
     LOGGER --> CHAIN
-    LOGGER --> STORE --> ALOG
+    LOGGER --> STORE --> PG
     LLM -.->|"optional"| EXT
 ```
 
@@ -113,8 +114,8 @@ flowchart TB
     U["Reviewer browser"] -->|"HTTP :5173 (Vite dev)"| FE["Frontend<br/>VITE_API_BASE_URL"]
     FE -->|"REST JSON :8000"| BE["Uvicorn + FastAPI<br/>python src/api.py"]
     BE --> FS[("Local files<br/>rules, schemas, data, outputs")]
-    BE --> DB[("SQLite<br/>ingestion.sqlite3")]
-    BE --> AL[("audit_log.jsonl")]
+    BE --> DB[("PostgreSQL<br/>DATABASE_URL")]
+    BE -.->|"reads during an outage"| RC[("read cache<br/>outputs/read_cache.sqlite3")]
     BE -.->|"HTTPS, optional"| LLM["LLM provider<br/>OPENAI_BASE_URL"]
 ```
 

@@ -257,3 +257,15 @@ class UserUpdateRequest(StrictModel):
 
 class PasswordResetRequest(StrictModel):
     password: str = Field(min_length=1, max_length=256)
+
+
+class InvitationCreateRequest(StrictModel):
+    email: str = Field(min_length=3, max_length=254)
+    display_name: str = Field(min_length=1, max_length=120)
+    role: Literal["auditor", "reviewer"]  # invitations never grant administrator access
+
+
+class InvitationAcceptRequest(StrictModel):
+    token: str = Field(min_length=32, max_length=256)
+    display_name: str = Field(default="", max_length=120)
+    password: str = Field(min_length=1, max_length=256)

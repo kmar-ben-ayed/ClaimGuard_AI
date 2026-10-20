@@ -13,6 +13,7 @@ ENV/
 !.env.example
 
 outputs/
+backups/
 .venv/
 __pycache__/
 .env

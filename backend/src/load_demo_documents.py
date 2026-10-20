@@ -1,8 +1,9 @@
 """Generate and load the synthetic evidence-retrieval demo documents.
 
-  python src/load_demo_documents.py              load the committed demo PDFs into outputs/evidence.sqlite3
+  python src/load_demo_documents.py              load the committed demo PDFs into PostgreSQL (DATABASE_URL)
   python src/load_demo_documents.py --generate   regenerate PDFs + manifest first (needs reportlab)
-  python src/load_demo_documents.py --verify     run all six scenarios end to end in an isolated temp app
+  python src/load_demo_documents.py --verify     run all six scenarios end to end in a scratch database
+                                                 (created and dropped through MIGRATION_DATABASE_URL)
 
 All documents are fictional. Uploads go through the API, so they are validated and audited.
 """
@@ -17,9 +18,11 @@ from pathlib import Path
 from unittest.mock import patch
 
 import paths  # noqa: F401
+from dotenv import load_dotenv
 from fastapi.testclient import TestClient
 
 from api_app.main import create_app
+from db.scratch import scratch_database
 from api_app.security import Principal
 from evidence_rag.demo_docs import pick_scenarios, render_pdf
 from rule_engine.engine_core import config, load_jsonl
@@ -87,14 +90,17 @@ def upload(client: TestClient, entry: dict) -> dict:
 def verify(manifest: dict) -> bool:
     claims = {claim["claim_id"]: claim for claim in load_jsonl(CLAIMS)}
     ok = True
-    with tempfile.TemporaryDirectory() as temp:
+    owner_url = os.getenv("MIGRATION_DATABASE_URL", "").strip()
+    if not owner_url:
+        print("--verify needs MIGRATION_DATABASE_URL to create its scratch database.", file=sys.stderr)
+        return False
+    with tempfile.TemporaryDirectory() as temp, scratch_database(owner_url, "demo_verify") as scratch_url:
         with patch.dict(os.environ, {
             "CLAIMGUARD_AUDIT_CHECKPOINT_KEY": "isolated-demo-checkpoint-key-32-bytes",
             "CLAIMGUARD_AUDIT_CHECKPOINT_INITIALIZE": "true",
-            "CLAIMGUARD_AUDIT_CHECKPOINT_PATH": str(Path(temp) / "protected" / "audit.checkpoint"),
         }):
             app = create_app(audit_log_path=Path(temp) / "audit.jsonl", load_models_from_environment=False,
-                             auth_tokens=LOADER)
+                             auth_tokens=LOADER, database_url=scratch_url)
             with TestClient(app, headers=SIGNED_IN) as client:
                 def results(claim_id):
                     body = client.post("/api/v1/claims/evaluate", json={"claim": claims[claim_id]}).json()
@@ -135,6 +141,7 @@ def main() -> None:
     parser.add_argument("--verify", action="store_true", help="check every scenario in an isolated temporary app")
     args = parser.parse_args()
     manifest = load_manifest(args.generate)
+    load_dotenv(BACKEND_ROOT / ".env", override=False)
     if args.verify:
         sys.exit(0 if verify(manifest) else 1)
     app = create_app(load_models_from_environment=False, auth_tokens=LOADER)

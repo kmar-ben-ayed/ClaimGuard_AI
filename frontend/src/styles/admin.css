@@ -264,6 +264,7 @@
 .ad-state { font-size: 0.75rem; font-weight: 600; }
 .ad-state.is-pass { color: var(--pass-text); }
 .ad-state.is-na { color: var(--muted); }
+.ad-state.is-review { color: var(--review-text); }
 
 .ad-editor {
   position: relative;

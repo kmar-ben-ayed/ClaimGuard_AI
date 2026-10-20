@@ -1,9 +1,11 @@
 import os
+import sys
+from pathlib import Path
 
-# Tests must not depend on (or change) the developer's real rule database in
-# backend/outputs. Code that loads the rule config without naming a database
-# gets a private in-memory one, seeded from rules/reference_specs.json.
-# Apps built in tests always name their own temporary database explicitly.
+# Tests must not depend on (or change) the developer's real rule database.
+# Code that loads the rule config without naming a database gets a private
+# in-memory one, seeded from rules/reference_specs.json. Apps built in tests
+# always name their own temporary database explicitly.
 os.environ["CLAIMGUARD_RULES_DB"] = ":memory:"
 
 # Nor on the developer's audit checkpoint. The app loads backend/.env without
@@ -15,5 +17,36 @@ for _name in (
     "CLAIMGUARD_AUDIT_CHECKPOINT_PATH",
     "CLAIMGUARD_AUDIT_CHECKPOINT_INITIALIZE",
     "CLAIMGUARD_AUDIT_REQUIRE_CHECKPOINT",
+    # Nor send real email or reach a real mail server.
+    "SMTP_HOST",
+    "SMTP_USERNAME",
+    "SMTP_PASSWORD",
+    "INVITATION_OUTBOX_KEY",
 ):
     os.environ[_name] = ""
+
+# Nor on the developer's PostgreSQL database. Tests run against TEST_DATABASE_URL,
+# a throwaway database whose name must end in _test or _ci; backend/.env's
+# DATABASE_URL is never used. Every app a test builds gets its own database,
+# cloned from a migrated template (tests/pg_support.py). Without
+# TEST_DATABASE_URL, tests that need PostgreSQL are skipped.
+_test_database_url = os.environ.get("TEST_DATABASE_URL", "").strip()
+if _test_database_url:
+    from urllib.parse import urlsplit
+
+    _name = urlsplit(_test_database_url.replace("+psycopg", "", 1)).path.lstrip("/")
+    if not (_name.endswith("_test") or _name.endswith("_ci")):
+        raise RuntimeError(
+            f"TEST_DATABASE_URL names database {_name!r}; tests only run against a "
+            "throwaway database whose name ends in _test or _ci"
+        )
+os.environ["DATABASE_URL"] = _test_database_url
+# Tools that create a scratch database (load_demo_documents.py --verify) do it on the
+# same throwaway server; their scratch names start with the test database's name.
+os.environ["MIGRATION_DATABASE_URL"] = _test_database_url
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from tests import pg_support  # noqa: E402
+
+pg_support.isolate_test_apps()

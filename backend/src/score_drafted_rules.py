@@ -16,7 +16,7 @@ With --drafts, the AI-drafted rules in the rule database are scored instead: tho
 admin confirmed, and the drafts still waiting for confirmation (regenerate_official_rules.py
 leaves them there). Rules still running their hand-written spec count as not produced.
 
-Nothing in rules/ or outputs/rules.sqlite3 is changed: the hand-written reference
+Nothing in rules/ or the rule database is changed: the hand-written reference
 rules play no part in the scored predictions.
 
     python src/score_drafted_rules.py --report outputs/official_strict.json
@@ -26,7 +26,6 @@ rules play no part in the scored predictions.
 
 import argparse
 import json
-import sqlite3
 import subprocess
 import sys
 from pathlib import Path
@@ -36,6 +35,7 @@ from rule_authoring.drafts import AWAITING_CONFIRMATION
 from rule_engine.catalogue import FieldCatalogue, ReferenceData
 from rule_engine.engine_core import load_jsonl, make_result, run_rule, validate_transport
 from rule_engine.language import parse_spec
+from db.sql import Sql, is_postgres_target
 from rule_engine.spec_store import default_database
 from rule_engine.validation import check_spec
 
@@ -58,19 +58,20 @@ def deployed_specs(report: dict, fields: FieldCatalogue) -> dict:
     return specs
 
 
-def waiting_drafts(rules_db: Path) -> dict:
-    """The AI-drafted rules in the rule database, as benchmark-style results: the confirmed
-    ones (active, origin "agent"), then the drafts awaiting confirmation, which are newer.
-    A rule still running its hand-written spec is not an AI rule and is left out."""
-    connection = sqlite3.connect(f"file:{rules_db.as_posix()}?mode=ro", uri=True)
-    try:
-        active = connection.execute(
+def waiting_drafts(rules_db: Path | str) -> dict:
+    """The AI-drafted rules in the rule database (PostgreSQL, or a SQLite file), as
+    benchmark-style results: the confirmed ones (active, origin "agent"), then the drafts
+    awaiting confirmation, which are newer. A rule still running its hand-written spec is
+    not an AI rule and is left out. Only reads."""
+    if not is_postgres_target(rules_db) and not Path(rules_db).exists():
+        raise FileNotFoundError(rules_db)
+    store = Sql(rules_db)
+    with store.transaction() as db:
+        active = db.execute(
             "SELECT r.rule_id, r.spec FROM active_rule_specs a JOIN rule_spec_revisions r "
-            "ON r.rule_id = a.rule_id AND r.revision = a.revision WHERE r.origin = 'agent'").fetchall()
-        rows = connection.execute("SELECT record FROM rule_drafts WHERE state = ? ORDER BY created_at",
-                                  (AWAITING_CONFIRMATION,)).fetchall()
-    finally:
-        connection.close()
+            "ON r.rule_id = a.rule_id AND r.revision = a.revision WHERE r.origin = 'agent'")
+        rows = db.execute("SELECT record FROM rule_drafts WHERE state = ? ORDER BY created_at",
+                          (AWAITING_CONFIRMATION,))
     results = {rule_id: {"item_id": rule_id, "final_state": AWAITING_CONFIRMATION, "proposal": json.loads(spec)}
                for rule_id, spec in active}
     for (record,) in rows:
@@ -140,9 +141,10 @@ def main() -> int:
     args = parser.parse_args()
 
     if args.drafts:
-        rules_db = Path(default_database(BACKEND_ROOT))
+        rules_db = default_database(BACKEND_ROOT)
         report = waiting_drafts(rules_db)
-        sources = [str(rules_db)]
+        # Never print a connection URL: it carries the database password.
+        sources = ["postgresql (DATABASE_URL)" if is_postgres_target(rules_db) else str(rules_db)]
         out = args.out or BACKEND_ROOT / "outputs" / "drafted_rules_score"
     else:
         merged: dict[str, dict] = {}

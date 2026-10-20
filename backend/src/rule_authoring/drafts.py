@@ -14,13 +14,12 @@ Any open draft can end as rejected or cancelled.
 from __future__ import annotations
 
 import json
-import sqlite3
-import threading
-from contextlib import closing
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+from db.sql import Sql
 
 from .edge_cases import LabelledCase
 
@@ -137,25 +136,27 @@ class Draft:
         return cls(**data)
 
 
+DRAFTS_SQLITE_SCHEMA = """
+CREATE TABLE IF NOT EXISTS rule_drafts (
+    draft_id TEXT PRIMARY KEY, rule_id TEXT NOT NULL, state TEXT NOT NULL,
+    created_at TEXT NOT NULL, record TEXT NOT NULL);
+"""
+
+
 class DraftStore:
-    def __init__(self, path: Path):
-        self.path = Path(path)
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        self._lock = threading.Lock()
-        with closing(sqlite3.connect(self.path)) as connection, connection:
-            connection.execute(
-                "CREATE TABLE IF NOT EXISTS rule_drafts ("
-                " draft_id TEXT PRIMARY KEY, rule_id TEXT NOT NULL, state TEXT NOT NULL,"
-                " created_at TEXT NOT NULL, record TEXT NOT NULL)"
-            )
+    """Rule drafts in PostgreSQL (or a SQLite file, for offline tools)."""
+
+    def __init__(self, target: Path | str):
+        self.sql = Sql(target)
+        self.sql.create_sqlite_tables(DRAFTS_SQLITE_SCHEMA)
 
     def save(self, draft: Draft) -> Draft:
         draft.updated_at = now()
         record = json.dumps(draft.to_json(), ensure_ascii=False)
-        with self._lock, closing(sqlite3.connect(self.path)) as connection, connection:
-            connection.execute(
+        with self.sql.transaction() as db:
+            db.execute(
                 "INSERT INTO rule_drafts (draft_id, rule_id, state, created_at, record) VALUES (?, ?, ?, ?, ?) "
-                "ON CONFLICT(draft_id) DO UPDATE SET state = excluded.state, record = excluded.record",
+                "ON CONFLICT (draft_id) DO UPDATE SET state = excluded.state, record = excluded.record",
                 (draft.draft_id, draft.rule_id, draft.state, draft.created_at, record),
             )
         return draft
@@ -198,5 +199,4 @@ class DraftStore:
         return interrupted
 
     def _query(self, sql: str, parameters: tuple) -> list[tuple]:
-        with self._lock, closing(sqlite3.connect(self.path)) as connection:
-            return connection.execute(sql, parameters).fetchall()
+        return self.sql.query(sql, parameters)

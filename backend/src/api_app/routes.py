@@ -26,6 +26,7 @@ from api_app.schemas import (
 from api_app.security import acting_admin, bearer_token, require_admin, require_audit_reader, principal_from_request, require_role
 from api_app.services import ApiProblem, DATASET_SPLITS, load_claim_file
 from audit.logger import AuditWriteError
+from db.connection import DatabaseUnavailable
 from rule_engine.engine_core import with_current_confidence
 
 
@@ -49,7 +50,12 @@ def _current_confidence(request: Request, payload: Any) -> Any:
     today (rule_engine.engine_core.with_current_confidence). The stored data is not changed."""
     if not isinstance(payload, dict):
         return payload
-    rules_config = request.app.state.claim_service.rules_config
+    try:
+        rules_config = request.app.state.claim_service.rules_config
+    except DatabaseUnavailable:
+        # Started during a PostgreSQL outage, so today's rules are unknown: show the
+        # confidence recorded with each result, and say so.
+        return {**payload, "confidence_source": "stored"}
     refreshed = dict(payload)
     if isinstance(payload.get("evaluations"), dict):
         refreshed["evaluations"] = {claim_id: with_current_confidence(results, rules_config)

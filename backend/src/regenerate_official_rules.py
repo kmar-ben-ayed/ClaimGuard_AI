@@ -58,6 +58,8 @@ from rule_benchmark.runner import (
 from rule_engine.catalogue import FieldCatalogue, ReferenceData
 from rule_engine.engine_core import load_jsonl
 from rule_engine.language import parse_spec
+from audit.pg_store import PostgresAuditStore
+from db.sql import Sql, is_postgres_target
 from rule_engine.spec_store import default_database, reference_seed_file
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
@@ -82,12 +84,21 @@ class RuleReplySink(ReplySink):
         super().write({"rule": getattr(DRAFTING, "rule_id", None), **record})
 
 
-def back_up(rules_db: Path) -> Path:
+def back_up(rules_db: Path | str) -> Path:
+    """Copy rules.json and the rule database aside before anything changes. A PostgreSQL
+    rule database is saved as JSON: every spec revision, which ones are active, and drafts."""
     folder = BACKEND_ROOT / "outputs" / "backups" / datetime.now().strftime("%Y%m%d-%H%M%S")
     folder.mkdir(parents=True)
     shutil.copy2(BACKEND_ROOT / "rules" / "rules.json", folder / "rules.json")
-    if rules_db.exists():
-        shutil.copy2(rules_db, folder / rules_db.name)
+    if is_postgres_target(rules_db):
+        store = Sql(rules_db)
+        snapshot = {
+            table: [dict(zip(row.keys(), row)) for row in store.query(f"SELECT * FROM {table}")]
+            for table in ("rule_spec_revisions", "active_rule_specs", "rule_drafts")
+        }
+        (folder / "rule_database.json").write_text(json.dumps(snapshot, indent=2, default=str), encoding="utf-8")
+    elif Path(rules_db).exists():
+        shutil.copy2(rules_db, folder / Path(rules_db).name)
     return folder
 
 
@@ -245,7 +256,7 @@ def main() -> int:
     catalogue = {rule["rule_id"]: rule for rule in json.loads((BACKEND_ROOT / "rules" / "rules.json").read_text(encoding="utf-8"))}
     rules = [catalogue[rule_id] for rule_id in wanted if rule_id in catalogue]
 
-    rules_db = Path(default_database(BACKEND_ROOT))
+    rules_db = default_database(BACKEND_ROOT)
     backup = back_up(rules_db)
     record = args.record or BACKEND_ROOT / "outputs" / f"regenerate_{backup.name}.replies.jsonl"
     sink = RuleReplySink(record)
@@ -262,7 +273,8 @@ def main() -> int:
         backend_root=BACKEND_ROOT,
         rules_db=rules_db,
         drafts=DraftStore(rules_db),
-        audit_logger=AuditLogger(AuditStore(audit_path)),
+        # The same audit log as the app: PostgreSQL's when the rules live there.
+        audit_logger=AuditLogger(PostgresAuditStore(rules_db) if is_postgres_target(rules_db) else AuditStore(audit_path)),
         models=models,
         on_rules_changed=lambda: None,
         settings=settings,

@@ -1,11 +1,10 @@
 import hashlib
 import json
 import os
-import sqlite3
+import sys
 import threading
 from datetime import datetime, timezone
 from functools import wraps
-from contextlib import closing
 from copy import deepcopy
 from json import JSONDecoder, JSONDecodeError
 from pathlib import Path
@@ -35,7 +34,8 @@ from normalisation.fhir_adapter import (
 )
 from normalisation.schema_subset import validate as validate_claim_schema
 from rule_engine.engine_core import baseline, deciding_paths, load_jsonl, rules_version, validate_transport
-from api_app.storage_security import restrict_storage_file
+from db.connection import DatabaseUnavailable
+from db.sql import Sql
 
 
 BACKEND_ROOT = Path(__file__).resolve().parents[2]
@@ -54,139 +54,132 @@ class ApiProblem(Exception):
         super().__init__(message)
 
 
-class IngestionStore:
-    """SQLite-backed accumulated read model for imported claims."""
+INGESTION_SQLITE_SCHEMA = """
+CREATE TABLE IF NOT EXISTS ingestion_state (id INTEGER PRIMARY KEY CHECK (id = 1), response TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS ingestion_fingerprints (fingerprint TEXT PRIMARY KEY, seq INTEGER NOT NULL UNIQUE, response TEXT NOT NULL);
+"""
 
-    def __init__(self, storage_path: Path | None = None):
-        self._lock = threading.Lock()
-        self.storage_path = Path(storage_path or BACKEND_ROOT / "outputs" / "ingestion.sqlite3")
-        self.storage_path.parent.mkdir(parents=True, exist_ok=True)
-        with closing(sqlite3.connect(self.storage_path)) as connection:
-            with connection:
-                connection.execute(
-                    "CREATE TABLE IF NOT EXISTS ingestion_state "
-                    "(id INTEGER PRIMARY KEY CHECK (id = 1), response TEXT NOT NULL)"
-                )
-                connection.execute(
-                    "CREATE TABLE IF NOT EXISTS ingestion_fingerprints "
-                    "(fingerprint TEXT PRIMARY KEY, response TEXT NOT NULL)"
-                )
-        restrict_storage_file(self.storage_path)
+
+class IngestionStore:
+    """Accumulated read model for imported claims: PostgreSQL, or the SQLite read cache."""
+
+    def __init__(self, target: Path | str | None = None):
+        self.sql = Sql(target or BACKEND_ROOT / "outputs" / "ingestion.sqlite3")
+        self.sql.create_sqlite_tables(INGESTION_SQLITE_SCHEMA)
 
     def delete_claim(self, claim_id: str) -> bool:
-        with self._lock:
-            with closing(sqlite3.connect(self.storage_path)) as connection:
-                with connection:
-                    latest = self._load_latest(connection)
-                    if latest is None or not any(
-                        claim.get("claim_id") == claim_id for claim in latest.get("claims", [])
-                    ):
-                        return False
-                    latest["claims"] = [
-                        claim for claim in latest["claims"] if claim.get("claim_id") != claim_id
-                    ]
-                    latest.get("evaluations", {}).pop(claim_id, None)
-                    latest["fhir_findings"] = [
-                        item for item in latest.get("fhir_findings", [])
-                        if item.get("claim_id") != claim_id
-                    ]
-                    self._write_state(connection, latest)
-                    rows = connection.execute(
-                        "SELECT fingerprint, response FROM ingestion_fingerprints"
-                    ).fetchall()
-                    for fingerprint, raw_response in rows:
-                        response = self._read_response(raw_response)
-                        response["claims"] = [
-                            claim for claim in response.get("claims", [])
-                            if claim.get("claim_id") != claim_id
-                        ]
-                        response.get("evaluations", {}).pop(claim_id, None)
-                        response["fhir_findings"] = [
-                            item for item in response.get("fhir_findings", [])
-                            if item.get("claim_id") != claim_id
-                        ]
-                        connection.execute(
-                            "UPDATE ingestion_fingerprints SET response = ? WHERE fingerprint = ?",
-                            (json.dumps(response, ensure_ascii=False), fingerprint),
-                        )
-                    return True
+        with self.sql.transaction() as db:
+            db.advisory_lock("ingestion")
+            latest = self._load_latest(db)
+            if latest is None or not any(
+                claim.get("claim_id") == claim_id for claim in latest.get("claims", [])
+            ):
+                return False
+            latest["claims"] = [
+                claim for claim in latest["claims"] if claim.get("claim_id") != claim_id
+            ]
+            latest.get("evaluations", {}).pop(claim_id, None)
+            latest["fhir_findings"] = [
+                item for item in latest.get("fhir_findings", [])
+                if item.get("claim_id") != claim_id
+            ]
+            self._write_state(db, latest)
+            rows = db.execute("SELECT fingerprint, response FROM ingestion_fingerprints")
+            for fingerprint, raw_response in rows:
+                response = self._read_response(raw_response)
+                response["claims"] = [
+                    claim for claim in response.get("claims", [])
+                    if claim.get("claim_id") != claim_id
+                ]
+                response.get("evaluations", {}).pop(claim_id, None)
+                response["fhir_findings"] = [
+                    item for item in response.get("fhir_findings", [])
+                    if item.get("claim_id") != claim_id
+                ]
+                db.execute(
+                    "UPDATE ingestion_fingerprints SET response = ? WHERE fingerprint = ?",
+                    (json.dumps(response, ensure_ascii=False), fingerprint),
+                )
+            return True
 
     def _read_response(self, value: str) -> dict[str, Any]:
         return json.loads(value)
 
-    def _write_state(self, connection: sqlite3.Connection, response: dict[str, Any]) -> None:
-        connection.execute(
+    def _write_state(self, db, response: dict[str, Any]) -> None:
+        db.execute(
             "INSERT INTO ingestion_state (id, response) VALUES (1, ?) "
-            "ON CONFLICT(id) DO UPDATE SET response = excluded.response",
+            "ON CONFLICT (id) DO UPDATE SET response = excluded.response",
             (json.dumps(response, ensure_ascii=False),),
         )
 
-    def _load_latest(self, connection: sqlite3.Connection) -> dict[str, Any] | None:
-        row = connection.execute("SELECT response FROM ingestion_state WHERE id = 1").fetchone()
+    def _load_latest(self, db) -> dict[str, Any] | None:
+        row = db.one("SELECT response FROM ingestion_state WHERE id = 1")
         return self._read_response(row[0]) if row else None
 
     def get_cached(self, fingerprint: str) -> dict[str, Any] | None:
-        with self._lock:
-            with closing(sqlite3.connect(self.storage_path)) as connection:
-                row = connection.execute(
-                    "SELECT response FROM ingestion_fingerprints WHERE fingerprint = ?",
-                    (fingerprint,),
-                ).fetchone()
-            return deepcopy(self._read_response(row[0])) if row else None
+        row = self.sql.query_one(
+            "SELECT response FROM ingestion_fingerprints WHERE fingerprint = ?", (fingerprint,)
+        )
+        return deepcopy(self._read_response(row[0])) if row else None
 
     def save(self, fingerprint: str, response: dict[str, Any]) -> dict[str, Any]:
-        with self._lock:
-            with closing(sqlite3.connect(self.storage_path)) as connection:
-                with connection:
-                    cached = connection.execute(
-                        "SELECT response FROM ingestion_fingerprints WHERE fingerprint = ?",
-                        (fingerprint,),
-                    ).fetchone()
-                    if cached:
-                        return deepcopy(self._read_response(cached[0]))
+        with self.sql.transaction() as db:
+            # One upload at a time merges into the accumulated state, across every API process.
+            db.advisory_lock("ingestion")
+            cached = db.one(
+                "SELECT response FROM ingestion_fingerprints WHERE fingerprint = ?", (fingerprint,)
+            )
+            if cached:
+                return deepcopy(self._read_response(cached[0]))
 
-                    stored = deepcopy(response)
-                    stored["batch_id"] = uuid4().hex
-                    stored["replaced_claims"] = []
-                    latest = self._load_latest(connection)
-                    if latest is None:
-                        accumulated = stored
+            stored = deepcopy(response)
+            stored["batch_id"] = uuid4().hex
+            stored["replaced_claims"] = []
+            latest = self._load_latest(db)
+            if latest is None:
+                accumulated = stored
+            else:
+                # A claim uploaded again replaces the stored one (a corrected resubmission,
+                # or the same claim evaluated under changed rules), with its new results.
+                position = {claim["claim_id"]: index for index, claim in enumerate(latest["claims"])}
+                replaced = []
+                for claim in stored["claims"]:
+                    if claim["claim_id"] in position:
+                        if latest["claims"][position[claim["claim_id"]]] != claim:
+                            replaced.append(claim["claim_id"])
+                        latest["claims"][position[claim["claim_id"]]] = claim
                     else:
-                        # A claim uploaded again replaces the stored one (a corrected resubmission,
-                        # or the same claim evaluated under changed rules), with its new results.
-                        position = {claim["claim_id"]: index for index, claim in enumerate(latest["claims"])}
-                        replaced = []
-                        for claim in stored["claims"]:
-                            if claim["claim_id"] in position:
-                                if latest["claims"][position[claim["claim_id"]]] != claim:
-                                    replaced.append(claim["claim_id"])
-                                latest["claims"][position[claim["claim_id"]]] = claim
-                            else:
-                                latest["claims"].append(claim)
-                        latest["evaluations"].update(stored["evaluations"])
-                        stored["replaced_claims"] = replaced
-                        latest["rejected"].extend(stored.get("rejected", []))
-                        if "fhir_findings" in stored:
-                            latest.setdefault("fhir_findings", []).extend(stored["fhir_findings"])
-                        if stored.get("authorization_warning"):
-                            latest["authorization_warning"] = stored["authorization_warning"]
-                        latest["batch_id"] = stored["batch_id"]
-                        accumulated = latest
+                        latest["claims"].append(claim)
+                latest["evaluations"].update(stored["evaluations"])
+                stored["replaced_claims"] = replaced
+                latest["rejected"].extend(stored.get("rejected", []))
+                if "fhir_findings" in stored:
+                    latest.setdefault("fhir_findings", []).extend(stored["fhir_findings"])
+                if stored.get("authorization_warning"):
+                    latest["authorization_warning"] = stored["authorization_warning"]
+                latest["batch_id"] = stored["batch_id"]
+                accumulated = latest
 
-                    self._write_state(connection, accumulated)
-                    connection.execute(
-                        "INSERT INTO ingestion_fingerprints (fingerprint, response) VALUES (?, ?)",
-                        (fingerprint, json.dumps(stored, ensure_ascii=False)),
-                    )
-                    return deepcopy(stored)
+            self._write_state(db, accumulated)
+            encoded = json.dumps(stored, ensure_ascii=False)
+            if self.sql.postgres:
+                db.execute(
+                    "INSERT INTO ingestion_fingerprints (fingerprint, response) VALUES (?, ?)",
+                    (fingerprint, encoded),
+                )
+            else:
+                db.execute(
+                    "INSERT INTO ingestion_fingerprints (fingerprint, seq, response) VALUES "
+                    "(?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM ingestion_fingerprints), ?)",
+                    (fingerprint, encoded),
+                )
+            return deepcopy(stored)
 
     def latest(self, limit: int | None = None) -> dict[str, Any]:
-        with self._lock:
-            with closing(sqlite3.connect(self.storage_path)) as connection:
-                latest = self._load_latest(connection)
-            if latest is None:
-                raise ApiProblem(404, "claims_not_found", "No ingested claims are available")
-            result = deepcopy(latest)
+        latest = self._load_latest_once()
+        if latest is None:
+            raise ApiProblem(404, "claims_not_found", "No ingested claims are available")
+        result = deepcopy(latest)
         if limit is not None:
             result["claims"] = result["claims"][:limit]
             result["evaluations"] = {
@@ -195,12 +188,14 @@ class IngestionStore:
             }
         return result
 
+    def _load_latest_once(self) -> dict[str, Any] | None:
+        with self.sql.transaction() as db:
+            return self._load_latest(db)
+
     def runs(self) -> list[dict[str, Any]]:
-        with self._lock:
-            with closing(sqlite3.connect(self.storage_path)) as connection:
-                rows = connection.execute(
-                    "SELECT fingerprint, response FROM ingestion_fingerprints ORDER BY rowid DESC"
-                ).fetchall()
+        rows = self.sql.query(
+            "SELECT fingerprint, response FROM ingestion_fingerprints ORDER BY seq DESC"
+        )
         runs = []
         known = {"PASS", "FAIL", "UNABLE_TO_ASSESS", "NOT_APPLICABLE", "NOT_IMPLEMENTED"}
         # Rows come newest first; sequence numbers runs in the order they happened (1 = first).
@@ -281,10 +276,26 @@ def load_claim_file(path: Path) -> list[dict[str, Any]]:
 
 
 class ClaimService:
-    def __init__(self, rules_config: dict[str, Any], claim_schema: dict[str, Any], audit_logger: AuditLogger):
-        self.rules_config = rules_config
+    def __init__(self, rules_config: dict[str, Any] | None, claim_schema: dict[str, Any], audit_logger: AuditLogger,
+                 rules_loader=None):
+        self._rules_config = rules_config
+        self._rules_loader = rules_loader
         self.claim_schema = claim_schema
         self.audit_logger = audit_logger
+
+    @property
+    def rules_config(self) -> dict[str, Any]:
+        """The rules in force. After a start during an outage they are loaded on first use,
+        and DatabaseUnavailable (503) is raised while PostgreSQL is still down."""
+        if self._rules_config is None:
+            if self._rules_loader is None:
+                raise DatabaseUnavailable("The rules have not been loaded")
+            self._rules_config = self._rules_loader()
+        return self._rules_config
+
+    @rules_config.setter
+    def rules_config(self, value: dict[str, Any]) -> None:
+        self._rules_config = value
 
     def validate_claim(self, claim: dict[str, Any]) -> None:
         try:
@@ -336,22 +347,70 @@ class ClaimService:
         return evaluations
 
 
+WORKFLOW_SQLITE_SCHEMA = """
+CREATE TABLE IF NOT EXISTS claim_workflow (claim_id TEXT PRIMARY KEY, state TEXT NOT NULL, record TEXT NOT NULL);
+"""
+
+
+class WorkflowLock:
+    """Serializes workflow updates: within this process (reentrant, like an RLock) and, on
+    PostgreSQL, across every API process through a session advisory lock held on a
+    dedicated connection (never a pooled one, so waiting cannot starve the pool) for as
+    long as the outermost holder keeps it."""
+
+    KEY = 7_416_391_301
+
+    def __init__(self, sql: Sql):
+        self._sql = sql
+        self._local = threading.RLock()
+        self._depth = 0
+        self._held = None
+
+    def __enter__(self):
+        self._local.acquire()
+        try:
+            if self._depth == 0 and self._sql.postgres:
+                context = self._sql.database.dedicated()
+                connection = context.__enter__()
+                try:
+                    connection.execute("SELECT pg_advisory_lock(%s)", (self.KEY,))
+                except BaseException:
+                    context.__exit__(*sys.exc_info())
+                    raise
+                self._held = (context, connection)
+            self._depth += 1
+        except BaseException:
+            self._local.release()
+            raise
+        return self
+
+    def __exit__(self, *exc_info):
+        try:
+            self._depth -= 1
+            if self._depth == 0 and self._held is not None:
+                context, connection = self._held
+                self._held = None
+                try:
+                    connection.execute("SELECT pg_advisory_unlock(%s)", (self.KEY,))
+                finally:
+                    context.__exit__(None, None, None)  # closing the session releases the lock regardless
+        finally:
+            self._local.release()
+        return False
+
+
 class ReviewWorkflowStore:
     """Durable claim workflow state and request/response records."""
     STATES = {"PENDING_REVIEW", "WAITING_FOR_INFORMATION", "INFORMATION_RECEIVED", "READY_TO_SUBMIT", "REJECTED"}
     LEGACY_STATES = {"REVALIDATION_REQUIRED": "PENDING_REVIEW"}
 
-    def __init__(self, path: Path):
-        self.path = Path(path)
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.lock = threading.RLock()
-        with closing(sqlite3.connect(self.path)) as db:
-            db.execute("CREATE TABLE IF NOT EXISTS claim_workflow (claim_id TEXT PRIMARY KEY, state TEXT NOT NULL, record TEXT NOT NULL)")
-            db.commit()
+    def __init__(self, target: Path | str):
+        self.sql = Sql(target)
+        self.sql.create_sqlite_tables(WORKFLOW_SQLITE_SCHEMA)
+        self.lock = WorkflowLock(self.sql)
 
     def get(self, claim_id: str) -> dict[str, Any]:
-        with self.lock, closing(sqlite3.connect(self.path)) as db:
-            row = db.execute("SELECT state, record FROM claim_workflow WHERE claim_id=?", (claim_id,)).fetchone()
+        row = self.sql.query_one("SELECT state, record FROM claim_workflow WHERE claim_id = ?", (claim_id,))
         if not row:
             return {"claim_id": claim_id, "workflow_state": "PENDING_REVIEW", "history": [], "requests": [], "responses": [], "evaluation_history": []}
         record = json.loads(row[1])
@@ -363,9 +422,12 @@ class ReviewWorkflowStore:
         return {**record, "claim_id": claim_id, "workflow_state": state}
 
     def save(self, claim_id: str, state: str, record: dict[str, Any]) -> None:
-        with self.lock, closing(sqlite3.connect(self.path)) as db:
-            with db:
-                db.execute("INSERT INTO claim_workflow VALUES (?, ?, ?) ON CONFLICT(claim_id) DO UPDATE SET state=excluded.state, record=excluded.record", (claim_id, state, json.dumps(record, ensure_ascii=False)))
+        with self.sql.transaction() as db:
+            db.execute(
+                "INSERT INTO claim_workflow (claim_id, state, record) VALUES (?, ?, ?) "
+                "ON CONFLICT (claim_id) DO UPDATE SET state = excluded.state, record = excluded.record",
+                (claim_id, state, json.dumps(record, ensure_ascii=False)),
+            )
 
 
 def _serialize_workflow_update(method):
@@ -378,8 +440,9 @@ def _serialize_workflow_update(method):
 
 class ReviewWorkflowService:
     """Claim level state machine. Identity comes from a server configured bearer token."""
-    def __init__(self, path: Path, audit_logger: AuditLogger, get_claim, evaluate_claim=None):
-        self.store = ReviewWorkflowStore(path)
+    def __init__(self, store, audit_logger: AuditLogger, get_claim, evaluate_claim=None):
+        # A ready store (the app passes PostgreSQL with its read cache), or where to keep one.
+        self.store = ReviewWorkflowStore(store) if isinstance(store, (str, Path)) else store
         self.audit_logger = audit_logger
         self.get_claim = get_claim
         self.evaluate_claim = evaluate_claim
@@ -892,14 +955,16 @@ class ExplanationService:
 
 
 class AuditService:
-    def __init__(self, audit_path: Path, audit_logger: AuditLogger | None = None):
-        self.store = AuditStore(audit_path)
-        self.logger = audit_logger or AuditLogger(self.store)
+    def __init__(self, audit_path: Path | None, audit_logger: AuditLogger | None = None):
+        # Reads go to the logger's own store (PostgreSQL in the app); a path is only for a
+        # standalone JSONL ledger.
+        self.logger = audit_logger or AuditLogger(AuditStore(audit_path))
+        self.store = self.logger.store
 
     def verify(self) -> dict[str, Any]:
         try:
             entries = self.store.all_entries()
-        except OSError:
+        except (OSError, DatabaseUnavailable):
             return {"status": "unavailable", "valid": None, "chain_valid": None, "first_broken_index": None}
         except (ValueError, TypeError, KeyError):
             return {"status": "invalid", "valid": False, "chain_valid": False, "first_broken_index": None}

@@ -1,3 +1,50 @@
+# ClaimGuard PostgreSQL storage: change log
+
+2026-10-20 · branch `db_integration_hitl_rag` (from `HITL_evidence_rag`, with the database work from `feat/db`)
+
+## Summary
+
+PostgreSQL is now the system of record and is required. The seven SQLite stores and the JSONL audit log moved into it, a local read-only cache keeps claims and evidence readable during an outage, administrators can invite people by email, and two sign-in weaknesses are fixed. `feat/db`'s old rule generator and its JWT sign-in were left out: this branch keeps HITL's rule engine and accounts. Setup: [POSTGRES_SETUP.md](POSTGRES_SETUP.md).
+
+## What moved where
+
+| Before | Now |
+| --- | --- |
+| `outputs/users.sqlite3` | `app.users`, `app.sessions`, `app.login_failures` |
+| `outputs/ingestion.sqlite3` | `app.ingestion_state`, `app.ingestion_fingerprints` |
+| `outputs/review_workflow.sqlite3` | `app.claim_workflow` |
+| `outputs/rules.sqlite3` | `app.rule_spec_revisions`, `app.active_rule_specs`, `app.rule_drafts` |
+| `outputs/evidence.sqlite3` | `app.evidence_documents`, `app.evidence_passages` |
+| `outputs/audit_log.jsonl` and its checkpoint file | `audit.events`, `audit.anchors` |
+
+Existing data is moved once with `python -m db.import_sqlite --apply` (verifies the audit chain first, never merges).
+
+## Outage behaviour
+
+Reads of claims, results, runs, workflow records and evidence lists come from `outputs/read_cache.sqlite3` while PostgreSQL is down; every change answers `503 database_unavailable`. Nobody can sign in; a session confirmed in the last 5 minutes keeps read access, from memory only. Users, sessions, rules and the audit log are never cached. The API also starts read-only during an outage.
+
+## Safety properties
+
+- The API logs in as `cg_app`, which cannot alter tables; migrations use a separate owner login.
+- Audit and rule-revision tables refuse `UPDATE`, `DELETE` and `TRUNCATE` for every role; a trigger refuses any audit event that does not extend the chain; events and the signed head that covers them commit together.
+- Read-modify-write updates (uploads, workflow decisions, rule activations, account role changes) are serialized across API processes with PostgreSQL advisory locks, not only within one process.
+
+## Sign-in
+
+- **Lockout abuse fixed.** Five wrong passwords lock the account only for the address that sent them; 50 failures across all addresses lock it everywhere.
+- **Timing leak fixed.** A locked account now checks a password hash like every other outcome, so response time no longer tells it apart.
+- **Email invitations.** Admin > Users > Invite sends a one-time 24-hour link; the invitee sets their own password on `/accept-invitation`. Reviewer or auditor only. The token is stored as a SHA-256, and kept encrypted in the outbox only until sent.
+
+## Tools
+
+`create_user.py`, `load_demo_documents.py`, `score_drafted_rules.py` and `regenerate_official_rules.py` work on PostgreSQL. New: `db.migrate`, `db.import_sqlite`, `audit.recover_checkpoint --database`, `scripts/backup.ps1`, `scripts/restore_drill.ps1`.
+
+## Tests
+
+The full suite runs against PostgreSQL (CI: `.github/workflows/postgres.yml`). Each app built in a test gets its own database cloned from a migrated template. New suites cover the schema, outage handling, the cache, session grace, invitations, sign-in hardening, the PostgreSQL audit chain, cross-process concurrency and the import.
+
+---
+
 # ClaimGuard security and accounts: change log
 
 2026-10-20 · Marwen Agrebi

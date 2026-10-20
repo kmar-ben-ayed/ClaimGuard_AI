@@ -28,7 +28,7 @@ flowchart LR
 | Static checks | `rule_engine/validation.py` | Fields exist in `claim.schema.json`, names are defined, types fit, limits on size and nesting. |
 | Interpreter | `rule_engine/interpreter.py` | Evaluates a spec on one claim with three-valued logic and an operation budget. |
 | Readback | `rule_engine/readback.py` | Renders a spec as plain English, with a fixed template (no AI). |
-| Spec store | `rule_engine/spec_store.py` | One SQLite database (`outputs/rules.sqlite3`): every revision (append-only), and which one is active. It scales to thousands of rules in a single file. |
+| Spec store | `rule_engine/spec_store.py` | PostgreSQL tables `app.rule_spec_revisions` (every revision, append-only) and `app.active_rule_specs` (which one runs). Offline tools such as the benchmark use the same code on a SQLite file or `:memory:`. |
 | Reference seed | `rules/reference_specs.json` | The 15 reference specs in one reviewable file, loaded into the database automatically. |
 | Runtime | `rule_engine/engine_core.py` | `config()` loads the active specs and `baseline()` runs them. One failing rule gives `UNABLE_TO_ASSESS`, never an error. |
 
@@ -53,8 +53,8 @@ instructions cannot drift apart.
   revision 1. When the seed changes, reference rules get a new revision, but a rule an
   admin has revised or deactivated is left alone.
 - **Drafted rules live only in the database.** `rules.json` lists them, but their specs
-  are in `outputs/rules.sqlite3`. If that file is lost, those rules become inactive
-  (they fail safe) until they are re-drafted, so back the file up with the audit log.
+  are in PostgreSQL. If they are lost, those rules become inactive (they fail safe)
+  until they are re-drafted, so the database backup (`scripts/backup.ps1`) covers them.
 - **Bounded evaluation.** There is a 200,000-operation budget per rule and claim,
   and decimal arithmetic where overflow becomes "unknown".
 - **Missing is never PASS.** A condition that needs a missing or invalid value is
@@ -645,7 +645,7 @@ save now needs the admin token.
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `CLAIMGUARD_RULES_DB` | `outputs/rules.sqlite3` | Rule spec and draft database |
+| `CLAIMGUARD_RULES_DB` | the PostgreSQL database in `DATABASE_URL` | Rule spec and draft database for offline tools (a SQLite path, or `:memory:`); the API always uses PostgreSQL |
 | `RULE_DRAFTER_MODEL` | `OPENAI_MODEL` | Model for the drafter (should be good at following JSON instructions) |
 | `RULE_INDEPENDENT_READING` | `off` | `off`, `advice` or `block` (see "The optional second reading") |
 | `RULE_DRAFTING_FORMAT` | `spec` | `spec` (the drafter writes full specs) or `sheet` (rule sheets compiled by code, see "The rule sheet") |

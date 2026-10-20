@@ -12,6 +12,7 @@ BACKEND_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BACKEND_ROOT / "src"))
 
 from src.api_app.main import create_app
+from src.api_app.security import Principal  # noqa: E402
 from src.rule_engine.engine_core import active_rules, config, load_jsonl
 
 ADMIN_TOKEN = "test-admin-token-0123456789"
@@ -38,7 +39,7 @@ class ApiRouteTests(unittest.TestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
         self.audit_path = Path(self.temp_dir.name) / "audit.jsonl"
-        self.client = TestClient(create_app(audit_log_path=self.audit_path, reviewer_tokens={REVIEW_TOKEN: "Reviewer One", REVIEW_TOKEN_2: "Reviewer Two"}))
+        self.client = TestClient(create_app(audit_log_path=self.audit_path, auth_tokens={REVIEW_TOKEN: Principal("Reviewer One", "reviewer"), REVIEW_TOKEN_2: Principal("Reviewer Two", "reviewer")}, compatibility_mode=True))
         self.client.__enter__()
 
     def tearDown(self):
@@ -57,36 +58,40 @@ class ApiRouteTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(len(response.json()["results"]), self.rule_count)
 
-        events = self.client.get("/api/v1/audit/events", headers={"X-Reviewer-Token": REVIEW_TOKEN}).json()
+        events = self.client.get("/api/v1/audit/events", headers={"Authorization": f"Bearer {REVIEW_TOKEN}"}).json()
         self.assertEqual(events["total_count"], self.rule_count)
         self.assertNotIn("invoice_number", json.dumps(events))
         self.assertNotIn("patient_id", json.dumps(events))
 
-    def test_config_changes_require_a_configured_admin_token(self):
+    def test_config_changes_require_a_signed_in_administrator(self):
         root = isolated_backend(self.temp_dir.name)
         policies = json.loads((root / "rules" / "policies.json").read_text(encoding="utf-8"))
 
-        with TestClient(create_app(backend_root=root, audit_log_path=root / "audit.jsonl", admin_token="")) as client:
-            # No token configured on the server: admin changes are disabled.
-            self.assertEqual(client.post("/api/v1/config/policies.json", json=policies).status_code, 503)
-
         with TestClient(
-            create_app(backend_root=root, audit_log_path=root / "audit.jsonl", admin_token=ADMIN_TOKEN)
+            create_app(backend_root=root, audit_log_path=root / "audit.jsonl", auth_tokens={
+                ADMIN_TOKEN: Principal("test-admin", "administrator"), REVIEW_TOKEN: Principal("Reviewer One", "reviewer"),
+            }, compatibility_mode=True)
         ) as client:
+            # Even with the sign-in check relaxed for tests, an admin change needs an administrator's token.
             self.assertEqual(client.post("/api/v1/config/policies.json", json=policies).status_code, 401)
-            wrong = {"X-Admin-Token": "not-the-token-at-all"}
+            wrong = {"Authorization": "Bearer not-the-token-at-all"}
             self.assertEqual(client.post("/api/v1/config/policies.json", json=policies, headers=wrong).status_code, 401)
-            good = {"X-Admin-Token": ADMIN_TOKEN}
+            reviewer = {"Authorization": f"Bearer {REVIEW_TOKEN}"}
+            self.assertEqual(client.post("/api/v1/config/policies.json", json=policies, headers=reviewer).status_code, 403)
+            # The removed header token is not accepted any more.
+            legacy = {"X-Admin-Token": ADMIN_TOKEN}
+            self.assertEqual(client.post("/api/v1/config/policies.json", json=policies, headers=legacy).status_code, 401)
+            good = {"Authorization": f"Bearer {ADMIN_TOKEN}"}
             self.assertEqual(client.post("/api/v1/config/policies.json", json=policies, headers=good).status_code, 200)
 
     def test_rules_catalogue_is_read_only_through_config_routes(self):
         root = isolated_backend(self.temp_dir.name)
         with TestClient(
-            create_app(backend_root=root, audit_log_path=root / "audit.jsonl", admin_token=ADMIN_TOKEN)
+            create_app(backend_root=root, audit_log_path=root / "audit.jsonl", auth_tokens={ADMIN_TOKEN: Principal("test-admin", "administrator")}, compatibility_mode=True)
         ) as client:
             rules = client.get("/api/v1/config/rules.json").json()
             response = client.post(
-                "/api/v1/config/rules.json", json=rules, headers={"X-Admin-Token": ADMIN_TOKEN}
+                "/api/v1/config/rules.json", json=rules, headers={"Authorization": f"Bearer {ADMIN_TOKEN}"}
             )
             self.assertEqual(response.status_code, 409)
 
@@ -140,7 +145,7 @@ class ApiRouteTests(unittest.TestCase):
         self.assertEqual(second.status_code, 200)
         self.assertEqual(second.json()["batch_id"], first.json()["batch_id"])
         self.assertEqual(
-            self.client.get("/api/v1/audit/events", headers={"X-Reviewer-Token": REVIEW_TOKEN}).json()["total_count"],
+            self.client.get("/api/v1/audit/events", headers={"Authorization": f"Bearer {REVIEW_TOKEN}"}).json()["total_count"],
             self.rule_count,
         )
 
@@ -178,7 +183,7 @@ class ApiRouteTests(unittest.TestCase):
         self.assertEqual(first.status_code, 200)
         self.client.__exit__(None, None, None)
 
-        restarted_client = TestClient(create_app(audit_log_path=self.audit_path))
+        restarted_client = TestClient(create_app(audit_log_path=self.audit_path, compatibility_mode=True))
         with restarted_client:
             response = restarted_client.get("/api/v1/claims")
 
@@ -242,7 +247,7 @@ class ApiRouteTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["cited_rule_ids"], ["R001"])
         self.assertEqual(response.json()["provider"], "mock")
-        self.assertEqual(self.client.get("/api/v1/audit/events", headers={"X-Reviewer-Token": REVIEW_TOKEN}).json()["total_count"], 1)
+        self.assertEqual(self.client.get("/api/v1/audit/events", headers={"Authorization": f"Bearer {REVIEW_TOKEN}"}).json()["total_count"], 1)
 
     def test_explanation_rejects_rule_outside_engine_catalogue(self):
         unknown = self.client.post(
@@ -273,12 +278,12 @@ class ApiRouteTests(unittest.TestCase):
             "created_at": "2026-09-29T12:00:00Z",
             "original_status": "FAIL",
         }
-        response = self.client.post("/api/v1/reviews", json=review, headers={"X-Reviewer-Token": REVIEW_TOKEN})
+        response = self.client.post("/api/v1/reviews", json=review, headers={"Authorization": f"Bearer {REVIEW_TOKEN}"})
         self.assertEqual(response.status_code, 201)
-        events = self.client.get("/api/v1/audit/events", headers={"X-Reviewer-Token": REVIEW_TOKEN}).json()
+        events = self.client.get("/api/v1/audit/events", headers={"Authorization": f"Bearer {REVIEW_TOKEN}"}).json()
         self.assertNotIn("source record checked", json.dumps(events))
         self.assertTrue(events["events"][0]["payload"]["reason_recorded"])
-        verification = self.client.get("/api/v1/audit/verify", headers={"X-Reviewer-Token": REVIEW_TOKEN}).json()
+        verification = self.client.get("/api/v1/audit/verify", headers={"Authorization": f"Bearer {REVIEW_TOKEN}"}).json()
         self.assertEqual(verification["status"], "unavailable")
         self.assertTrue(verification["chain_valid"])
 
@@ -289,22 +294,22 @@ class ApiRouteTests(unittest.TestCase):
             "reason": "all findings resolved",
             "created_at": "2026-09-29T12:00:00Z",
         }
-        response = self.client.post("/api/v1/claims/CG-TEST/decision", json=decision, headers={"X-Reviewer-Token": REVIEW_TOKEN})
+        response = self.client.post("/api/v1/claims/CG-TEST/decision", json=decision, headers={"Authorization": f"Bearer {REVIEW_TOKEN}"})
         self.assertEqual(response.status_code, 201)
         reopened = self.client.post(
             "/api/v1/claims/CG-TEST/decision",
             json={**decision, "decision": "reopen", "reason": "approved by mistake"},
-            headers={"X-Actor": "reviewer-2", "X-Reviewer-Token": REVIEW_TOKEN_2},
+            headers={"X-Actor": "reviewer-2", "Authorization": f"Bearer {REVIEW_TOKEN_2}"},
         )
         self.assertEqual(reopened.status_code, 201)
 
-        events = self.client.get("/api/v1/audit/events", headers={"X-Reviewer-Token": REVIEW_TOKEN}).json()["events"]
+        events = self.client.get("/api/v1/audit/events", headers={"Authorization": f"Bearer {REVIEW_TOKEN}"}).json()["events"]
         self.assertEqual([e["payload"]["decision"] for e in events], ["reopen", "approve"])
         self.assertEqual(events[0]["actor"], "Reviewer Two")
         self.assertEqual(events[0]["claim_id"], "CG-TEST")
         self.assertTrue(events[0]["payload"]["reason_recorded"])
         self.assertNotIn("approved by mistake", json.dumps(events))
-        self.assertEqual(self.client.get("/api/v1/audit/verify", headers={"X-Reviewer-Token": REVIEW_TOKEN}).json()["status"], "unavailable")
+        self.assertEqual(self.client.get("/api/v1/audit/verify", headers={"Authorization": f"Bearer {REVIEW_TOKEN}"}).json()["status"], "unavailable")
 
     def test_claim_decision_rejects_unknown_decision_and_blank_actor(self):
         decision = {
@@ -317,9 +322,9 @@ class ApiRouteTests(unittest.TestCase):
         self.assertEqual(bad.status_code, 422)
         denied = self.client.post("/api/v1/claims/CG-TEST/decision", json=decision)
         self.assertEqual(denied.status_code, 401)
-        authorized = self.client.post("/api/v1/claims/CG-TEST/decision", json=decision, headers={"X-Actor": "  ", "X-Reviewer-Token": REVIEW_TOKEN})
+        authorized = self.client.post("/api/v1/claims/CG-TEST/decision", json=decision, headers={"X-Actor": "  ", "Authorization": f"Bearer {REVIEW_TOKEN}"})
         self.assertEqual(authorized.status_code, 201)
-        event = self.client.get("/api/v1/audit/events", headers={"X-Reviewer-Token": REVIEW_TOKEN}).json()["events"][0]
+        event = self.client.get("/api/v1/audit/events", headers={"Authorization": f"Bearer {REVIEW_TOKEN}"}).json()["events"][0]
         self.assertEqual(event["actor"], "Reviewer One")
 
     def test_quality_scores_the_engine_against_ground_truth(self):
@@ -331,7 +336,7 @@ class ApiRouteTests(unittest.TestCase):
         self.assertEqual(overall["tp"] + overall["fp"] + overall["fn"] + overall["tn"], overall["count"])
         self.assertTrue(set(quality["by_rule"]) <= {f"R{i:03}" for i in range(1, 16)})
         # Scoring is read-only: nothing is written to the audit trail.
-        self.assertEqual(self.client.get("/api/v1/audit/events", headers={"X-Reviewer-Token": REVIEW_TOKEN}).json()["total_count"], 0)
+        self.assertEqual(self.client.get("/api/v1/audit/events", headers={"Authorization": f"Bearer {REVIEW_TOKEN}"}).json()["total_count"], 0)
         self.assertEqual(self.client.get("/api/v1/quality/nope").status_code, 404)
 
     def test_runs_report_order_rejections_and_invalid_statuses(self):
@@ -351,15 +356,15 @@ class ApiRouteTests(unittest.TestCase):
         response = self.client.post("/api/v1/claims/evaluate", json={"claim": self.claim})
         self.assertEqual(response.status_code, 200)
 
-        restarted_client = TestClient(create_app(audit_log_path=self.audit_path, reviewer_tokens={REVIEW_TOKEN: "Reviewer One"}))
+        restarted_client = TestClient(create_app(audit_log_path=self.audit_path, auth_tokens={REVIEW_TOKEN: Principal("Reviewer One", "reviewer")}, compatibility_mode=True))
         with restarted_client:
-            events = restarted_client.get("/api/v1/audit/events", headers={"X-Reviewer-Token": REVIEW_TOKEN})
+            events = restarted_client.get("/api/v1/audit/events", headers={"Authorization": f"Bearer {REVIEW_TOKEN}"})
             self.assertEqual(events.status_code, 200)
             self.assertEqual(
                 events.json()["total_count"],
                 self.rule_count,
             )
-            self.assertEqual(restarted_client.get("/api/v1/audit/verify", headers={"X-Reviewer-Token": REVIEW_TOKEN}).json()["status"], "unavailable")
+            self.assertEqual(restarted_client.get("/api/v1/audit/verify", headers={"Authorization": f"Bearer {REVIEW_TOKEN}"}).json()["status"], "unavailable")
 
     def test_audit_endpoint_detects_tampered_history(self):
         self.client.post(
@@ -371,11 +376,11 @@ class ApiRouteTests(unittest.TestCase):
         record["payload"]["status"] = "TAMPERED"
         self.audit_path.write_text(json.dumps(record) + "\n" + "\n".join(records[1:]), encoding="utf-8")
 
-        verification = self.client.get("/api/v1/audit/verify", headers={"X-Reviewer-Token": REVIEW_TOKEN})
+        verification = self.client.get("/api/v1/audit/verify", headers={"Authorization": f"Bearer {REVIEW_TOKEN}"})
         self.assertEqual(verification.status_code, 200)
         self.assertFalse(verification.json()["valid"])
         self.assertEqual(verification.json()["first_broken_index"], 0)
-        self.assertEqual(self.client.get("/api/v1/audit/events", headers={"X-Reviewer-Token": REVIEW_TOKEN}).status_code, 200)
+        self.assertEqual(self.client.get("/api/v1/audit/events", headers={"Authorization": f"Bearer {REVIEW_TOKEN}"}).status_code, 200)
 
     def test_rejects_oversized_request(self):
         response = self.client.post("/api/v1/ingest/jsonl", content=b"x" * (5 * 1024 * 1024 + 1))

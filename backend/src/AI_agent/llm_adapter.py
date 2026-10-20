@@ -119,12 +119,31 @@ def _evidence_text(finding: dict) -> str:
     return " ".join(str(value) for value in values if value is not None).casefold()
 
 
+# Clinical suggestions that name no drug or dose: moving a patient onto or off a treatment,
+# asserting what a patient has, or saying what care they need. Each needs a person or a clinical
+# object, so administrative text about claims, codes and authorizations still passes.
+_PERSON = r"(?:patient|member|he|she|they|him|her|them)"
+_CARE = (r"(?:x-?rays?|scans?|mri|ct|imaging|surgery|operation|biopsy|tests?|treatment|medication|therapy"
+         r"|referral|admission|antibiotics?|insulin|follow-up)")
+_CLINICAL_SUGGESTIONS = (
+    rf"\b(?:switch|start|stop|discontinu|initiat|increas|decreas|adjust|titrat|wean)\w*\s+(?:the\s+)?{_PERSON}\b",
+    r"\bconsider\w*\s+(?:switch|start|stop|prescrib|administer|discontinu|initiat|titrat|refer|admit)\w*",
+    rf"\b{_PERSON}\s+(?:likely|probably|possibly|appears to|seems to|may|might|could)\s+(?:have|has|be suffering|suffers?)\b",
+    r"\b(?:is|was|been|be)\s+diagnosed\b|\bsuffer(?:s|ing)?\s+from\b",
+    rf"\b(?:needs?|requires?|should (?:get|have|receive|undergo))\b(?:\s+\w+){{0,3}}?\s+{_CARE}\b"
+    r"(?!\s*(?:authori[sz]ation|approval|code|claim|document|record|line))",
+    rf"\bshould be (?:given|started|treated|referred|admitted|prescribed)\b",
+)
+
+
 def _has_prohibited_clinical_advice(text: str) -> bool:
     """Reject actionable clinical instructions while allowing administrative wording."""
     normalized = re.sub(r"\s+", " ", text.casefold())
     action = r"(?:recommend|advise|instruct|tell|prescribe|prescription|order|start|stop|take|administer|diagnose|treat)"
     clinical_target = r"(?:diagnos\w*|medication|medicine|drug|treatment|therapy|dose|dosage)"
     if re.search(rf"\b{action}\w*\b(?:\s+\w+){{0,5}}\s+\b{clinical_target}\w*\b", normalized):
+        return True
+    if any(re.search(pattern, normalized) for pattern in _CLINICAL_SUGGESTIONS):
         return True
     return bool(re.search(
         r"\b(?:take|administer|prescribe|increase|decrease|start|stop)\b"
@@ -166,7 +185,7 @@ def validate_generated_content(output: dict, finding: dict) -> None:
         raise ValueError("Unsupported factual value in generated content")
 
 
-def deterministic_fallback(finding):
+def deterministic_fallback(finding, rule: dict | None = None):
     evidence = finding.get("evidence", [])
     cited_paths = [
         item["path"]
@@ -196,7 +215,7 @@ class GroundedExplanationAgent:
             return {**validate_explanation(output, finding), "fallback_used": False}
         except Exception as error:
             logger.warning("LLM explanation rejected; using deterministic fallback: %s", type(error).__name__)
-            return {**deterministic_fallback(finding), "fallback_used": True}
+            return {**deterministic_fallback(finding, rule), "fallback_used": True}
 
 
 class RequestPseudonymizer:

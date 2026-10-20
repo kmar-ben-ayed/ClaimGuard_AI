@@ -227,3 +227,33 @@ class AuditVerificationResponse(BaseModel):
 class ApiErrorResponse(BaseModel):
     error: str
     code: str
+
+
+class LoginRequest(StrictModel):
+    email: str = Field(min_length=3, max_length=254)
+    password: str = Field(min_length=1, max_length=256)
+
+
+class UserCreateRequest(StrictModel):
+    email: str = Field(min_length=3, max_length=254)
+    display_name: str = Field(min_length=1, max_length=128)
+    role: Literal["auditor", "reviewer", "administrator"]
+    password: str = Field(min_length=1, max_length=256)
+
+    @field_validator("display_name")
+    @classmethod
+    def nonblank_name(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("must not be blank")
+        return value
+
+
+class UserUpdateRequest(StrictModel):
+    display_name: str | None = Field(default=None, min_length=1, max_length=128)
+    role: Literal["auditor", "reviewer", "administrator"] | None = None
+    active: bool | None = None
+
+
+class PasswordResetRequest(StrictModel):
+    password: str = Field(min_length=1, max_length=256)

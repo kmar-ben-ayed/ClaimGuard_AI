@@ -197,7 +197,7 @@ class ApiTests(unittest.TestCase):
         from api_app.main import create_app
 
         cls.temp_dir = tempfile.TemporaryDirectory()
-        app = create_app(audit_log_path=Path(cls.temp_dir.name) / "audit.jsonl")
+        app = create_app(audit_log_path=Path(cls.temp_dir.name) / "audit.jsonl", compatibility_mode=True)
         cls.client = TestClient(app)
         cls.client.__enter__()
         cls.claims, cls.bundles = load("development")

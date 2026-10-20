@@ -12,7 +12,9 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from api_app.routes import legacy_router, v1_router
 from api_app.rule_routes import router as rule_router
-from api_app.security import configured_admin_token, configured_auth_tokens, Principal, principal_from_request
+from api_app.user_routes import auth_router, users_router
+from api_app.accounts import LoginThrottle, UserStore
+from api_app.security import configured_auth_tokens, Principal, principal_from_request
 from rule_authoring.drafts import DraftStore
 from rule_authoring.llm import AuthoringModels, models_from_environment
 from rule_authoring.service import AuthoringError, AuthoringSettings, RuleAuthoringService
@@ -35,6 +37,8 @@ from rule_engine.spec_store import default_database
 
 
 MAX_REQUEST_BODY_BYTES = 5 * 1024 * 1024
+READ_ONLY_METHODS = {"GET", "HEAD"}
+AUDITOR_WRITE_PATHS = {"/api/v1/auth/logout"}
 
 
 class RequestBodyTooLarge(Exception):
@@ -94,16 +98,18 @@ class MaxBodySizeMiddleware:
 def create_app(
     backend_root: Path = BACKEND_ROOT,
     audit_log_path: Path | None = None,
-    admin_token: str | None = None,
     authoring_models: AuthoringModels | None = None,
     authoring_settings: AuthoringSettings | None = None,
     load_models_from_environment: bool = True,
-    reviewer_tokens: dict[str, str] | None = None,
     auth_tokens: dict[str, Principal] | None = None,
-    compatibility_mode: bool | None = None,
+    compatibility_mode: bool = False,
 ) -> FastAPI:
     """Build the API. Tests pass their own models and load_models_from_environment=False,
-    so they never reach a real model endpoint."""
+    so they never reach a real model endpoint.
+
+    compatibility_mode=True is for tests only: it skips the sign-in check for anonymous
+    calls. Identities still come only from Bearer tokens, so anything that records who
+    acted needs one either way. It is never on unless asked for."""
     backend_root = Path(backend_root)
     load_dotenv(backend_root / ".env.local", override=False)
     load_dotenv(backend_root / ".env", override=False)
@@ -122,11 +128,8 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         app.state.backend_root = backend_root
-        app.state.admin_token = configured_admin_token() if admin_token is None else admin_token
         app.state.auth_tokens = configured_auth_tokens() if auth_tokens is None else auth_tokens
-        app.state.compatibility_mode = (
-            audit_log_path is not None if compatibility_mode is None else compatibility_mode
-        )
+        app.state.compatibility_mode = compatibility_mode
         rules_config = load_rules_config(backend_root, rules_db)
         claim_schema = json.loads((backend_root / "schemas" / "claim.schema.json").read_text(encoding="utf-8"))
         audit_store = AuditStore(resolved_audit_path)
@@ -135,7 +138,6 @@ def create_app(
         audit_logger = AuditLogger(audit_store, require_checkpoint=require_checkpoint)
         claim_service = ClaimService(rules_config, claim_schema, audit_logger)
         app.state.audit_service = AuditService(resolved_audit_path, audit_logger)
-        app.state.reviewer_tokens = reviewer_tokens if reviewer_tokens is not None else _reviewer_tokens_from_environment()
         review_db = Path(audit_log_path).with_name("review_workflow.sqlite3") if audit_log_path is not None else backend_root / "outputs" / "review_workflow.sqlite3"
         from api_app.services import ReviewWorkflowService
         def lookup_workflow_claim(claim_id: str):
@@ -150,7 +152,7 @@ def create_app(
                 raise ApiProblem(404, "claim_not_found", "Claim not found")
             return {"claim": claim, "evaluation": dataset["evaluations"].get(claim_id, [])}
         app.state.review_workflow_service = ReviewWorkflowService(
-            review_db, audit_logger, app.state.reviewer_tokens,
+            review_db, audit_logger,
             lookup_workflow_claim,
             lambda claim, record_audit=True: app.state.claim_service.evaluate(claim, record_audit=record_audit)["results"],
         )
@@ -171,6 +173,12 @@ def create_app(
             else Path(audit_log_path).with_name("evidence.sqlite3")
         )
         app.state.evidence_service = EvidenceService(EvidenceStore(evidence_path), claim_service, audit_logger)
+        app.state.login_throttle = LoginThrottle()
+        app.state.user_store = UserStore(
+            backend_root / "outputs" / "users.sqlite3"
+            if audit_log_path is None
+            else Path(audit_log_path).with_name("users.sqlite3")
+        )
 
         def reload_rules() -> None:
             """Make rule and reference-data changes visible without a restart."""
@@ -205,23 +213,38 @@ def create_app(
         ).split(",")
         if origin.strip()
     ]
-    app.add_middleware(CORSMiddleware, allow_origins=cors_origins, allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"], allow_headers=["Content-Type", "Authorization", "X-Request-ID", "X-Actor", "X-Admin-Token", "X-Reviewer-Token"])
-    app.add_middleware(MaxBodySizeMiddleware, max_bytes=MAX_REQUEST_BODY_BYTES)
 
     @app.middleware("http")
     async def authenticate_api_requests(request: Request, call_next):
-        public_paths = {"/api/v1/health", "/api/health", "/docs", "/openapi.json", "/redoc"}
-        if request.url.path.startswith("/api/v1/") and request.url.path not in public_paths:
-            if not getattr(request.app.state, "compatibility_mode", False):
-                principal = principal_from_request(request)
-                if principal is None:
-                    from fastapi.responses import JSONResponse
-                    return JSONResponse(
-                        {"error": "Authentication required", "code": "authentication_required"},
-                        status_code=401,
-                    )
-                request.state.principal = principal
+        # Every /api route needs a principal, the legacy unversioned ones included.
+        public_paths = {"/api", "/api/v1/health", "/api/health", "/api/v1/auth/login"}
+        path = request.url.path
+        if (
+            (path == "/api" or path.startswith("/api/"))
+            and path not in public_paths
+            and not getattr(request.app.state, "compatibility_mode", False)
+        ):
+            principal = principal_from_request(request)
+            if principal is None:
+                return JSONResponse(
+                    {"error": "Authentication required", "code": "authentication_required"},
+                    status_code=401,
+                )
+            # Least privilege: auditors read; any request that changes or produces data is refused.
+            # Signing out only ends the caller's own session, so it is allowed.
+            if principal.role == "auditor" and request.method not in READ_ONLY_METHODS and path not in AUDITOR_WRITE_PATHS:
+                return JSONResponse(
+                    {"error": "The auditor role is read-only.", "code": "forbidden"},
+                    status_code=403,
+                )
+            request.state.principal = principal
         return await call_next(request)
+
+    # Added after the authentication check, so they wrap it (the last middleware added runs first):
+    # CORS answers preflights before any token is asked for, and puts its headers on refusals too,
+    # so the browser can read a 401 or 403 instead of reporting a CORS failure.
+    app.add_middleware(MaxBodySizeMiddleware, max_bytes=MAX_REQUEST_BODY_BYTES)
+    app.add_middleware(CORSMiddleware, allow_origins=cors_origins, allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"], allow_headers=["Content-Type", "Authorization", "X-Request-ID"])
 
     @app.exception_handler(ApiProblem)
     async def handle_api_problem(request: Request, error: ApiProblem):
@@ -273,24 +296,12 @@ def create_app(
             status_code=500,
         )
 
+    app.include_router(auth_router)
+    app.include_router(users_router)
     app.include_router(rule_router)
     app.include_router(v1_router)
     app.include_router(legacy_router)
     return app
-
-
-def _reviewer_tokens_from_environment() -> dict[str, str]:
-    """Server configured opaque tokens mapped to reviewer identities."""
-    raw = os.getenv("CLAIMGUARD_REVIEWER_TOKENS", "")
-    if not raw:
-        return {}
-    try:
-        value = json.loads(raw)
-    except json.JSONDecodeError:
-        return {}
-    if not isinstance(value, dict):
-        return {}
-    return {str(token): str(actor).strip() for token, actor in value.items() if len(str(token)) >= 16 and str(actor).strip()}
 
 
 app = create_app()

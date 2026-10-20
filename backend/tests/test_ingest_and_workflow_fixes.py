@@ -13,17 +13,18 @@ BACKEND_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BACKEND_ROOT / "src"))
 
 from api_app.main import create_app
+from api_app.security import Principal  # noqa: E402
 from rule_engine.engine_core import load_jsonl
 
 TOKEN = "reviewer-token-for-tests-0001"
-REVIEWER = {"X-Reviewer-Token": TOKEN}
+REVIEWER = {"Authorization": f"Bearer {TOKEN}"}
 
 
 class IngestAndWorkflowTests(unittest.TestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp_dir.cleanup)
-        self.app = create_app(audit_log_path=Path(self.temp_dir.name) / "audit.jsonl", reviewer_tokens={TOKEN: "Reviewer One"})
+        self.app = create_app(audit_log_path=Path(self.temp_dir.name) / "audit.jsonl", auth_tokens={TOKEN: Principal("Reviewer One", "reviewer")}, compatibility_mode=True)
         self.client = TestClient(self.app)
         self.client.__enter__()
         self.addCleanup(self.client.__exit__, None, None, None)

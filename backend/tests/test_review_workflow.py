@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 
 from tests.test_api import BACKEND_ROOT, load_jsonl
 from src.api_app.main import create_app
+from src.api_app.security import Principal  # noqa: E402
 
 
 class ClaimWorkflowTests(unittest.TestCase):
@@ -14,11 +15,11 @@ class ClaimWorkflowTests(unittest.TestCase):
         self.temp_dir = tempfile.TemporaryDirectory()
         self.audit = Path(self.temp_dir.name) / "audit.jsonl"
         self.token = "review-token-1234567890"
-        self.client = TestClient(create_app(audit_log_path=self.audit, reviewer_tokens={self.token: "Reviewer One"}))
+        self.client = TestClient(create_app(audit_log_path=self.audit, auth_tokens={self.token: Principal("Reviewer One", "reviewer")}, compatibility_mode=True))
         self.client.__enter__()
         self.claim = load_jsonl(BACKEND_ROOT / "data" / "development" / "claims.jsonl")[0]
         self.claim_id = self.claim["claim_id"]
-        self.headers = {"X-Reviewer-Token": self.token}
+        self.headers = {"Authorization": f"Bearer {self.token}"}
 
     def tearDown(self):
         self.client.__exit__(None, None, None)

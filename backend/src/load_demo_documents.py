@@ -10,6 +10,7 @@ import argparse
 import base64
 import json
 import os
+import secrets
 import sys
 import tempfile
 from pathlib import Path
@@ -19,6 +20,7 @@ import paths  # noqa: F401
 from fastapi.testclient import TestClient
 
 from api_app.main import create_app
+from api_app.security import Principal
 from evidence_rag.demo_docs import pick_scenarios, render_pdf
 from rule_engine.engine_core import config, load_jsonl
 
@@ -26,8 +28,11 @@ BACKEND_ROOT = Path(__file__).resolve().parents[1]
 DEMO_DIR = BACKEND_ROOT / "data" / "demo_documents"
 MANIFEST = DEMO_DIR / "manifest.json"
 CLAIMS = BACKEND_ROOT / "data" / "development" / "claims.jsonl"
-ACTOR = {"X-Actor": "demo-loader"}
-REVIEW_TOKEN = "isolated-demo-review-token-00000001"
+# The loader signs in to the in-process app with a one-off token that exists only for this run,
+# so its uploads are audited under its own name like any reviewer's.
+LOADER_TOKEN = secrets.token_urlsafe(32)
+LOADER = {LOADER_TOKEN: Principal("demo-loader", "reviewer")}
+SIGNED_IN = {"Authorization": f"Bearer {LOADER_TOKEN}"}
 
 
 def generate() -> dict:
@@ -72,7 +77,7 @@ def upload(client: TestClient, entry: dict) -> dict:
         f"/api/v1/claims/{entry['claim_id']}/documents",
         json={"attachment_id": entry["attachment_id"], "filename": entry["display_filename"],
               "content_base64": base64.b64encode(data).decode("ascii")},
-        headers=ACTOR,
+        headers=SIGNED_IN,
     )
     if response.status_code != 201:
         raise SystemExit(f"Upload failed for {entry['file']}: {response.status_code} {response.text}")
@@ -89,8 +94,8 @@ def verify(manifest: dict) -> bool:
             "CLAIMGUARD_AUDIT_CHECKPOINT_PATH": str(Path(temp) / "protected" / "audit.checkpoint"),
         }):
             app = create_app(audit_log_path=Path(temp) / "audit.jsonl", load_models_from_environment=False,
-                             reviewer_tokens={REVIEW_TOKEN: "Demo verifier"})
-            with TestClient(app) as client:
+                             auth_tokens=LOADER)
+            with TestClient(app, headers=SIGNED_IN) as client:
                 def results(claim_id):
                     body = client.post("/api/v1/claims/evaluate", json={"claim": claims[claim_id]}).json()
                     return json.dumps(body["results"], sort_keys=True)
@@ -100,7 +105,7 @@ def verify(manifest: dict) -> bool:
                     before = results(entry["claim_id"])
                     document = upload(client, entry)
                     body = client.post("/api/v1/claims/evidence", json={"claim": claim, "rule_id": entry["rule_id"]},
-                                       headers=ACTOR).json()
+                                       ).json()
                     after = results(entry["claim_id"])
                     problems = [f"missing advisory {flag}" for flag in entry["expect_advisory"] if flag not in body["advisory"]]
                     hints = {p["signals"]["status_hint"] for p in body["passages"] if p["source"] == "pdf"}
@@ -117,7 +122,7 @@ def verify(manifest: dict) -> bool:
                           f"advisory={body['advisory']} method={document['method']} warnings={document['warnings']}")
                     for problem in problems:
                         print(f"      - {problem}")
-                verification = client.get("/api/v1/audit/verify", headers={"X-Reviewer-Token": REVIEW_TOKEN}).json()
+                verification = client.get("/api/v1/audit/verify").json()
                 valid = verification.get("status") == "verified"
                 print(f"Audit ledger verified: {valid}")
                 ok = ok and valid
@@ -132,7 +137,7 @@ def main() -> None:
     manifest = load_manifest(args.generate)
     if args.verify:
         sys.exit(0 if verify(manifest) else 1)
-    app = create_app(load_models_from_environment=False)
+    app = create_app(load_models_from_environment=False, auth_tokens=LOADER)
     with TestClient(app) as client:
         for entry in manifest["scenarios"]:
             document = upload(client, entry)

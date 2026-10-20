@@ -3,7 +3,6 @@ import json
 import os
 import sqlite3
 import threading
-import hmac
 from datetime import datetime, timezone
 from functools import wraps
 from contextlib import closing
@@ -379,24 +378,11 @@ def _serialize_workflow_update(method):
 
 class ReviewWorkflowService:
     """Claim level state machine. Identity comes from a server configured bearer token."""
-    def __init__(self, path: Path, audit_logger: AuditLogger, reviewer_tokens: dict[str, str], get_claim, evaluate_claim=None):
+    def __init__(self, path: Path, audit_logger: AuditLogger, get_claim, evaluate_claim=None):
         self.store = ReviewWorkflowStore(path)
         self.audit_logger = audit_logger
-        self.reviewer_tokens = reviewer_tokens
         self.get_claim = get_claim
         self.evaluate_claim = evaluate_claim
-
-    def actor(self, token: str | None) -> str:
-        if not self.reviewer_tokens:
-            if os.getenv("CLAIMGUARD_ENV", "development").strip().lower() not in {"production", "prod"}:
-                return "Local Reviewer"
-            raise ApiProblem(503, "review_disabled", "Review actions are disabled until CLAIMGUARD_REVIEWER_TOKENS is configured on the server.")
-        if not token:
-            raise ApiProblem(401, "reviewer_auth_required", "A configured reviewer token is required.")
-        for secret, actor in self.reviewer_tokens.items():
-            if hmac.compare_digest(token.encode(), secret.encode()):
-                return actor
-        raise ApiProblem(401, "invalid_reviewer_token", "The reviewer token is invalid.")
 
     def state(self, claim_id: str) -> dict[str, Any]:
         self.get_claim(claim_id)

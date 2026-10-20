@@ -190,7 +190,8 @@ class EvidenceRetrievalTests(EvidenceApiBase):
         events = self.client.get("/api/v1/audit/events").json()["events"]
         retrieval = [e for e in events if e["event_type"] == "evidence_retrieval"]
         self.assertEqual(len(retrieval), 1)
-        self.assertEqual(retrieval[0]["actor"], "dana")
+        # The actor comes from the sign-in; a client-supplied X-Actor header is ignored.
+        self.assertEqual(retrieval[0]["actor"], "Evidence Reviewer")
         self.assertEqual(
             set(retrieval[0]["payload"]),
             {"rule_id", "query_sha256", "retriever", "result_count", "passage_ids", "document_ids", "advisory"},

@@ -1,6 +1,7 @@
 # Python 3.10+ is the teaching target.
-python-dotenv
-openai
+python-dotenv>=1.0,<2
+# The client that sends explanations and rule drafts to the model provider: kept to a known major version.
+openai>=3.19,<4
 fastapi>=0.115,<1
 uvicorn[standard]>=0.30,<1
 httpx>=0.27,<1

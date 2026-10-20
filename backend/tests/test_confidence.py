@@ -135,7 +135,7 @@ class ConfidenceAssessmentTests(unittest.TestCase):
         claim = load_jsonl(BACKEND_ROOT / "data" / "development" / "claims.jsonl")[0]
         with tempfile.TemporaryDirectory() as tmpdir:
             audit_path = Path(tmpdir) / "audit.jsonl"
-            client = TestClient(create_app(audit_log_path=audit_path))
+            client = TestClient(create_app(audit_log_path=audit_path, compatibility_mode=True))
             with client:
                 response = client.post(
                     "/api/v1/explanations",
@@ -152,7 +152,8 @@ class ConfidenceAssessmentTests(unittest.TestCase):
                 self.assertIn("provider", payload)
                 self.assertIn("fallback_used", payload)
                 self.assertIn("explanation_source", payload["assessment"])
-                self.assertEqual(client.get("/api/v1/audit/verify").status_code, 503)
+                # Reading the audit trail needs a sign-in, even with the sign-in check relaxed for tests.
+                self.assertEqual(client.get("/api/v1/audit/verify").status_code, 401)
 
 
 class ExplanationSourceTests(unittest.TestCase):
@@ -165,7 +166,7 @@ class ExplanationSourceTests(unittest.TestCase):
 
     def explain(self, claim, provider, environment):
         with tempfile.TemporaryDirectory() as tmpdir, mock.patch.dict(os.environ, environment):
-            with TestClient(create_app(audit_log_path=Path(tmpdir) / "audit.jsonl")) as client:
+            with TestClient(create_app(audit_log_path=Path(tmpdir) / "audit.jsonl", compatibility_mode=True)) as client:
                 response = client.post("/api/v1/explanations", json={"claim": claim, "rule_id": "R001", "provider": provider})
                 self.assertEqual(response.status_code, 200, response.text)
                 return response.json()
@@ -196,7 +197,7 @@ class ExplanationSourceTests(unittest.TestCase):
 
     def test_stored_claims_are_served_with_their_rules_current_confidence(self):
         with tempfile.TemporaryDirectory() as tmpdir:
-            app = create_app(audit_log_path=Path(tmpdir) / "audit.jsonl")
+            app = create_app(audit_log_path=Path(tmpdir) / "audit.jsonl", compatibility_mode=True)
             with TestClient(app) as client:
                 self.assertEqual(client.post("/api/v1/ingest/jsonl", json={"text": json.dumps(self.failing)}).status_code, 200)
                 # The rule's record changes after the claim was stored (new measurement, new data).

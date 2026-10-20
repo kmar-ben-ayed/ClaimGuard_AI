@@ -10,6 +10,7 @@ BACKEND_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BACKEND_ROOT / "src"))
 
 from src.api_app.main import create_app  # noqa: E402
+from src.api_app.security import Principal  # noqa: E402
 from src.rule_engine.engine_core import load_jsonl  # noqa: E402
 from tests.evidence_fixtures import b64, encrypted_pdf, make_pdf  # noqa: E402
 
@@ -24,7 +25,7 @@ class EvidenceApiBase(unittest.TestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
         self.audit_path = Path(self.temp_dir.name) / "audit.jsonl"
-        self.client = TestClient(create_app(audit_log_path=self.audit_path, load_models_from_environment=False, reviewer_tokens={AUDIT_REVIEW_TOKEN: "Evidence Reviewer"}), headers={"X-Reviewer-Token": AUDIT_REVIEW_TOKEN})
+        self.client = TestClient(create_app(audit_log_path=self.audit_path, load_models_from_environment=False, auth_tokens={AUDIT_REVIEW_TOKEN: Principal("Evidence Reviewer", "reviewer")}, compatibility_mode=True), headers={"Authorization": f"Bearer {AUDIT_REVIEW_TOKEN}"})
         self.client.__enter__()
 
     def tearDown(self):
@@ -115,7 +116,8 @@ class DocumentUploadTests(EvidenceApiBase):
         self.assertEqual(self.client.get("/api/v1/claims/CG-A/documents").json()["documents"], [])
         removed = [e for e in self.client.get("/api/v1/audit/events").json()["events"]
                    if e["event_type"] == "evidence_document_removed"]
-        self.assertEqual(removed[0]["actor"], "alice")
+        # The actor comes from the sign-in; a client-supplied X-Actor header is ignored.
+        self.assertEqual(removed[0]["actor"], "Evidence Reviewer")
         self.assertEqual(self.client.get("/api/v1/audit/verify").json()["status"], "unavailable")
 
 

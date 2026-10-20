@@ -54,6 +54,40 @@ class ExplanationValidationTests(unittest.TestCase):
                 finding(),
             )
 
+    def test_clinical_suggestions_without_a_drug_or_dose_are_rejected(self):
+        for text in (
+            "Consider switching the patient to insulin.",
+            "The patient likely has pneumonia and needs a chest X-ray.",
+            "The patient should be started on antibiotics.",
+            "The member was diagnosed with diabetes.",
+            "Consider referring the patient to a cardiologist.",
+            "The patient requires an MRI scan.",
+        ):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                validate_explanation(response("The amount is supported.", text), finding())
+
+    def test_administrative_wording_about_care_and_codes_is_allowed(self):
+        for text in (
+            "The surgery line requires authorization.",
+            "This line requires treatment authorization.",
+            "The service needs a supporting document.",
+            "The claim may have a missing field.",
+            "Request the authorization reference or escalate its absence.",
+            "Request the missing source information; never invent identifiers or diagnosis codes.",
+        ):
+            with self.subTest(text=text):
+                validate_explanation(response("The amount is supported.", text), finding())
+
+    def test_rule_corrective_actions_are_not_taken_for_clinical_advice(self):
+        import json
+        from AI_agent.llm_adapter import _has_prohibited_clinical_advice
+
+        rules = json.loads((BACKEND_ROOT / "rules" / "rules.json").read_text(encoding="utf-8"))
+        for rule in rules:
+            if rule.get("corrective_action"):
+                with self.subTest(rule=rule["rule_id"]):
+                    self.assertFalse(_has_prohibited_clinical_advice(rule["corrective_action"]))
+
     def test_administrative_treatment_wording_is_allowed(self):
         output = validate_explanation(
             response("The treatment claim record is missing the required amount."),

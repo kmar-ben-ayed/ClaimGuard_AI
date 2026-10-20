@@ -14,6 +14,7 @@ BACKEND_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BACKEND_ROOT / "src"))
 
 from src.api_app.main import create_app
+from src.api_app.security import Principal  # noqa: E402
 from src.rule_engine.engine_core import load_jsonl
 from rule_authoring.drafter import FAILED, NEEDS_CLARIFICATION, PROPOSED, UNSUPPORTED, Drafter, DraftingContext
 from rule_authoring.edge_cases import EdgeCaseGenerator, LabelledCase, choose_base_claims
@@ -28,7 +29,7 @@ from rule_engine.language import parse_spec
 from rule_engine.validation import check_spec
 from tests.test_api import ADMIN_TOKEN, isolated_backend
 
-ADMIN = {"X-Admin-Token": ADMIN_TOKEN, "X-Actor": "test-admin"}
+ADMIN = {"Authorization": f"Bearer {ADMIN_TOKEN}", "X-Actor": "test-admin"}
 
 TOTAL_LIMIT_RULE = {
     "title": "Claim total limit",
@@ -89,15 +90,7 @@ class AuthoringApiTests(unittest.TestCase):
         # The missing-data questions come before the test-claim table; the tests of other steps
         # leave them out (their own tests switch them on).
         settings = {"missing_data_questions": False, **settings}
-        app = create_app(
-            backend_root=self.root,
-            audit_log_path=self.root / "outputs" / "audit.jsonl",
-            admin_token=ADMIN_TOKEN,
-            reviewer_tokens={"rule-authoring-reviewer-token-0001": "Rule Reviewer"},
-            authoring_models=models,
-            authoring_settings=AuthoringSettings(**settings),
-            load_models_from_environment=False,
-        )
+        app = create_app(backend_root=self.root, audit_log_path=self.root / "outputs" / "audit.jsonl", authoring_models=models, authoring_settings=AuthoringSettings(**settings), load_models_from_environment=False, auth_tokens={ADMIN_TOKEN: Principal("test-admin", "administrator"), "rule-authoring-reviewer-token-0001": Principal("Rule Reviewer", "reviewer")}, compatibility_mode=True)
         client = TestClient(app)
         client.__enter__()
         self.addCleanup(client.__exit__, None, None, None)
@@ -113,7 +106,7 @@ class AuthoringApiTests(unittest.TestCase):
         return {result["rule_id"]: result["status"] for result in results}
 
     def audit_events(self, client):
-        return [event["event_type"] for event in client.get("/api/v1/audit/events?limit=500", headers={"X-Reviewer-Token": "rule-authoring-reviewer-token-0001"}).json()["events"]]
+        return [event["event_type"] for event in client.get("/api/v1/audit/events?limit=500", headers={"Authorization": "Bearer rule-authoring-reviewer-token-0001"}).json()["events"]]
 
     # ------------------------------------------------------------ happy path
 
@@ -141,7 +134,7 @@ class AuthoringApiTests(unittest.TestCase):
         events = self.audit_events(client)
         for event in ("rule_draft_submitted", "rule_draft_checked", "rule_activated"):
             self.assertIn(event, events)
-        self.assertEqual(client.get("/api/v1/audit/verify", headers={"X-Reviewer-Token": "rule-authoring-reviewer-token-0001"}).json()["status"], "unavailable")
+        self.assertEqual(client.get("/api/v1/audit/verify", headers={"Authorization": "Bearer rule-authoring-reviewer-token-0001"}).json()["status"], "unavailable")
 
     def test_automatic_activation_when_confirmation_is_switched_off(self):
         client = self.client(drafter(PROPOSE_TOTAL_LIMIT), require_author_confirmation=False, independent_reading="advice")

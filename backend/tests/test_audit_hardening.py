@@ -12,6 +12,7 @@ BACKEND_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BACKEND_ROOT / "src"))
 
 from api_app.main import create_app
+from api_app.security import Principal  # noqa: E402
 from audit.chain import compute_hash, verify_chain
 from audit.audit import verify as verify_ledger_file
 from audit.logger import AuditIntegrityError, AuditLogger
@@ -125,14 +126,14 @@ class AuditAuthorizationTests(unittest.TestCase):
     def test_audit_endpoints_require_server_mapped_reviewer_or_admin_credentials(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "audit.jsonl"
-            app = create_app(audit_log_path=path, reviewer_tokens={REVIEW_TOKEN: "Mapped Reviewer"}, admin_token=ADMIN_TOKEN)
+            app = create_app(audit_log_path=path, auth_tokens={REVIEW_TOKEN: Principal("Mapped Reviewer", "reviewer"), ADMIN_TOKEN: Principal("test-admin", "administrator")}, compatibility_mode=True)
             with TestClient(app) as client:
                 for endpoint in ("/api/v1/audit/events", "/api/v1/audit/verify"):
                     self.assertEqual(client.get(endpoint).status_code, 401)
-                    reviewer_response = client.get(endpoint, headers={"X-Reviewer-Token": REVIEW_TOKEN, "X-Actor": "forged"})
+                    reviewer_response = client.get(endpoint, headers={"Authorization": f"Bearer {REVIEW_TOKEN}", "X-Actor": "forged"})
                     self.assertEqual(reviewer_response.status_code, 200)
-                    self.assertEqual(client.get(endpoint, headers={"X-Admin-Token": ADMIN_TOKEN}).status_code, 200)
-                    self.assertEqual(client.get(endpoint, headers={"X-Reviewer-Token": "wrong"}).status_code, 401)
+                    self.assertEqual(client.get(endpoint, headers={"Authorization": f"Bearer {ADMIN_TOKEN}"}).status_code, 200)
+                    self.assertEqual(client.get(endpoint, headers={"Authorization": "Bearer wrong"}).status_code, 401)
 
 
 if __name__ == "__main__":

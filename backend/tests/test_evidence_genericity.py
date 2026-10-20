@@ -128,7 +128,7 @@ class ClaimsWithoutAttachmentsTests(EvidenceApiBase):
                 self.assertEqual(body["documents_searched"], 0)
                 searched += 1
         self.assertGreater(searched, 50)
-        verification = self.client.get("/api/v1/audit/verify", headers={"X-Reviewer-Token": "evidence-audit-reviewer-token-0001"}).json()
+        verification = self.client.get("/api/v1/audit/verify", headers={"Authorization": "Bearer evidence-audit-reviewer-token-0001"}).json()
         self.assertEqual(verification["status"], "unavailable")
 
 

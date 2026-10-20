@@ -13,7 +13,13 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--input',default='data/development/claims.jsonl');p.add_argument('--output',default='outputs/predictions.jsonl');p.add_argument('--limit',type=int)
     p.add_argument('--all-rules',action='store_true',help='also output rules added after the challenge rulebook (R016 and later)')
-    a=p.parse_args();cfg=config(Path(__file__).resolve().parents[1]);claims=load_jsonl(a.input)
+    a=p.parse_args();root=Path(__file__).resolve().parents[1]
+    # The live rules are in PostgreSQL (DATABASE_URL). Without a database configured, score the
+    # reference rules shipped in rules/reference_specs.json, as the official rulebook defines them.
+    import os
+    offline=not (os.getenv('CLAIMGUARD_RULES_DB') or os.getenv('DATABASE_URL'))
+    cfg=config(root, ':memory:' if offline else None);claims=load_jsonl(a.input)
+    if offline:print('No DATABASE_URL set: scoring the reference rules (rules/reference_specs.json).')
     if a.limit is not None:claims=claims[:a.limit]
     out=Path(a.output);out.parent.mkdir(parents=True,exist_ok=True)
     with out.open('w',encoding='utf-8') as f:

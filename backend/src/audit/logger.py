@@ -121,48 +121,6 @@ class AuditLogger:
             self._last_entry = new_entries[-1]
             return new_entries
 
-    def log_rule_executions(
-        self,
-        claim_id: str,
-        evaluation_id: str,
-        results: list[dict[str, Any]],
-    ) -> list[AuditEntry]:
-        events = []
-        for result in results:
-            summary = {
-                "evaluation_id": evaluation_id,
-                "rule_id": result["rule_id"],
-                "rule_version": result["rule_version"],
-                "status": result["status"],
-                "severity": result["severity"],
-                "requires_human_review": result["requires_human_review"],
-                "confidence": result.get("confidence"),
-                "confidence_kind": result.get("confidence_kind"),
-                "method": result.get("method"),
-            }
-            events.append(("rule_execution", claim_id, "system", summary))
-        return self.log_batch(events)
-
-    def log_rule_execution(
-        self,
-        claim_id: str,
-        rule_id: str,
-        result: dict[str, Any],
-        evaluation_id: str,
-    ) -> AuditEntry:
-        summary = {
-            "evaluation_id": evaluation_id,
-            "rule_id": rule_id,
-            "rule_version": result["rule_version"],
-            "status": result["status"],
-            "severity": result["severity"],
-            "requires_human_review": result["requires_human_review"],
-            "confidence": result.get("confidence"),
-            "confidence_kind": result.get("confidence_kind"),
-            "method": result.get("method"),
-        }
-        return self.log("rule_execution", claim_id, "system", summary)
-
     def log_human_decision(self, decision: dict[str, Any]) -> AuditEntry:
         reason = decision.get("reason", "")
         reason_hash = hashlib.sha256(reason.encode("utf-8")).hexdigest() if reason else None

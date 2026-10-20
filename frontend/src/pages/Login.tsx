@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import Sentinel from '../components/Sentinel';
-import { getAuditEvents } from '../api/audit';
 
 type LoginState = 'idle' | 'loading' | 'error' | 'forgot';
 

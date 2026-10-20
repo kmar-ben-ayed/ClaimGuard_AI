@@ -218,7 +218,8 @@ The rule engine is scored per (claim, rule) pair against the gold labels with `s
 | Stress | 52 (50 labelled) | 750 | 1.00 | 1.00 | **1.00** | **1.00** | **0.00** | 1.00 |
 
 - **No valid claim is flagged** (0 false positives on 8,538 non-issue pairs), and no missed or false abstentions.
-- **Latency**: median **0.9 ms** per claim for all 15 rules (p95 1.9 ms, in-process, validation split).
+- **Latency**: median **0.66 ms** per claim for all 15 rules (p95 1.26 ms, in-process, validation split).
+- Full report: [docs/EVALUATION_REPORT.md](docs/EVALUATION_REPORT.md).
 - The same metrics are live in the UI (**Analytics** page) through `GET /api/v1/quality/{split}`, which scores the current engine, including rules added at runtime.
 - The rule-authoring agent has its own reliability benchmark (`src/run_rule_benchmark.py`): it drafts ~35 rules from English text and checks each draft against the reference behaviour ([docs/RULE_ENGINE.md §6](docs/RULE_ENGINE.md)).
 
@@ -305,8 +306,8 @@ Docs: [docs/AI_GUARDS.md](docs/AI_GUARDS.md), [docs/AUDIT_LOG.md](docs/AUDIT_LOG
 
 | Deliverable | Where |
 |---|---|
-| Test evaluation report (detection metrics, F1, false-positive rate, latency, limitations) | [Detection quality](#1-detection-quality--benchmark-performance-15-pts) above, `src/evaluate.py` output, live **Analytics** page, [Known limitations](#known-limitations) |
-| Privacy & security note (threat model, access control, least privilege, auditability) | [Privacy, security & safety guards](#3-privacy-security--safety-guards-5-pts) above, [docs/AUDIT_LOG.md](docs/AUDIT_LOG.md), [docs/AI_GUARDS.md](docs/AI_GUARDS.md), [docs/CHANGELOG.md](docs/CHANGELOG.md) |
+| Test evaluation report (detection metrics, F1, false-positive rate, latency, limitations) | [docs/EVALUATION_REPORT.md](docs/EVALUATION_REPORT.md), live **Analytics** page |
+| Privacy & security note (threat model, access control, least privilege, auditability) | [docs/SECURITY_NOTE.md](docs/SECURITY_NOTE.md), with details in [docs/AUDIT_LOG.md](docs/AUDIT_LOG.md) and [docs/AI_GUARDS.md](docs/AI_GUARDS.md) |
 | Automated tests | 517 backend tests in `backend/tests/`, run against PostgreSQL (no real model calls); CI on every push |
 
 ---
@@ -514,7 +515,6 @@ backend/
 frontend/
   src/{api,components,hooks,pages,styles}
 docs/                      # documentation; docs/assets holds the design brief
-design/                    # dashboard design mockups (HTML)
 samples/test-pdfs/         # sample PDFs for evidence retrieval
 ```
 
@@ -532,6 +532,7 @@ samples/test-pdfs/         # sample PDFs for evidence retrieval
 | Audit and security | [AUDIT_LOG.md](docs/AUDIT_LOG.md), [CHANGELOG.md](docs/CHANGELOG.md) |
 | API | [API_REFERENCE.md](docs/API_REFERENCE.md) |
 | Running the project | [RUNNING.md](docs/RUNNING.md) |
+| Phase 2 reports | [EVALUATION_REPORT.md](docs/EVALUATION_REPORT.md), [SECURITY_NOTE.md](docs/SECURITY_NOTE.md) |
 | PostgreSQL, outages, backups | [POSTGRES_SETUP.md](docs/POSTGRES_SETUP.md) |
 
 ---

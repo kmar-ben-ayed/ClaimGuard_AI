@@ -239,9 +239,6 @@ class UserStore:
             raise AccountError(404, "user_not_found", "No account has this email.")
         return self._public(row)
 
-    def email_exists(self, email: str) -> bool:
-        return self.sql.query_one("SELECT 1 FROM users WHERE email = ?", (normalize_email(email),)) is not None
-
     def create_user(self, email: str, display_name: str, role: str, password: str, *, db=None) -> dict[str, Any]:
         """Create an account. Pass db to create it inside the caller's transaction."""
         email = normalize_email(email)

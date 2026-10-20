@@ -219,16 +219,6 @@ class DraftExamplesRequest(StrictModel):
     examples: list[ExampleClaim] = Field(min_length=1, max_length=10)
 
 
-class AuditVerificationResponse(BaseModel):
-    valid: bool
-    first_broken_index: int | None
-
-
-class ApiErrorResponse(BaseModel):
-    error: str
-    code: str
-
-
 class LoginRequest(StrictModel):
     email: str = Field(min_length=3, max_length=254)
     password: str = Field(min_length=1, max_length=256)

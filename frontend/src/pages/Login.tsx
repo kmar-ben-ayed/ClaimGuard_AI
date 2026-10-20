@@ -2,38 +2,28 @@ import { useState } from 'react';
 import Sentinel from '../components/Sentinel';
 import { getAuditEvents } from '../api/audit';
 
-type LoginState = 'idle' | 'loading' | 'error' | 'forgot' | 'forgot-loading';
+type LoginState = 'idle' | 'loading' | 'error' | 'forgot';
 
 interface LoginProps {
-  onLogin: (email: string, token: string) => Promise<void> | void;
+  onLogin: (email: string, password: string, remember: boolean) => Promise<void> | void;
 }
 
 export default function Login({ onLogin }: LoginProps) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [remember, setRemember] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
   const [loginState, setLoginState] = useState<LoginState>('idle');
-  const [forgotEmail, setForgotEmail] = useState('');
-  const [forgotSent, setForgotSent] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!email || !password) return;
     setLoginState('loading');
     try {
-      await onLogin(email, password);
+      await onLogin(email, password, remember);
     } catch {
       setLoginState('error');
     }
-  };
-
-  const handleForgot = (e: React.FormEvent) => {
-    e.preventDefault();
-    setLoginState('forgot-loading');
-    setTimeout(() => {
-      setForgotSent(true);
-      setLoginState('idle');
-    }, 1000);
   };
 
   return (
@@ -181,7 +171,7 @@ export default function Login({ onLogin }: LoginProps) {
         className="auth-form-panel"
       >
         <div style={{ width: '100%', maxWidth: 420 }} className="auth-content">
-          {loginState !== 'forgot' && loginState !== 'forgot-loading' && !forgotSent ? (
+          {loginState !== 'forgot' ? (
             <>
               <div style={{ marginBottom: 36 }}>
                 <h1
@@ -221,7 +211,7 @@ export default function Login({ onLogin }: LoginProps) {
                     <path d="M8 5v3.5M8 10.5v.5" stroke="var(--status-fail)" strokeWidth="1.3" strokeLinecap="round" />
                   </svg>
                   <span style={{ fontSize: '0.875rem', color: 'var(--status-fail-ink)', fontWeight: 500 }}>
-                    Reviewer token was rejected or audit access is unavailable. Check your token and contact an administrator if needed.
+                    Email or password is incorrect, or the account is locked or disabled. Ask an administrator if you need access.
                   </span>
                 </div>
               )}
@@ -263,7 +253,7 @@ export default function Login({ onLogin }: LoginProps) {
                 <div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6 }}>
                     <label htmlFor="login-password" style={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--text-primary)' }}>
-                      Access token
+                      Password
                     </label>
                     <button
                       type="button"
@@ -282,27 +272,60 @@ export default function Login({ onLogin }: LoginProps) {
                       Need access?
                     </button>
                   </div>
-                  <input
-                    id="login-password"
-                    type="password"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="••••••••"
-                    required
-                    style={{
-                      width: '100%',
-                      background: 'var(--card-bg)',
-                      border: `1px solid ${loginState === 'error' ? 'var(--status-fail-border)' : 'var(--border)'}`,
-                      borderRadius: 8,
-                      padding: '10px 14px',
-                      fontSize: '0.9375rem',
-                      color: 'var(--text-primary)',
-                      fontFamily: 'inherit',
-                      outline: 'none',
-                    }}
-                    onFocus={(e) => (e.target.style.borderColor = 'var(--accent-ink)')}
-                    onBlur={(e) => (e.target.style.borderColor = loginState === 'error' ? 'var(--status-fail-border)' : 'var(--border)')}
-                  />
+                  <div style={{ position: 'relative' }}>
+                    <input
+                      id="login-password"
+                      type={showPassword ? 'text' : 'password'}
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="••••••••"
+                      required
+                      style={{
+                        width: '100%',
+                        background: 'var(--card-bg)',
+                        border: `1px solid ${loginState === 'error' ? 'var(--status-fail-border)' : 'var(--border)'}`,
+                        borderRadius: 8,
+                        padding: '10px 44px 10px 14px',
+                        fontSize: '0.9375rem',
+                        color: 'var(--text-primary)',
+                        fontFamily: 'inherit',
+                        outline: 'none',
+                      }}
+                      onFocus={(e) => (e.target.style.borderColor = 'var(--accent-ink)')}
+                      onBlur={(e) => (e.target.style.borderColor = loginState === 'error' ? 'var(--status-fail-border)' : 'var(--border)')}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword(shown => !shown)}
+                      aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      aria-pressed={showPassword}
+                      aria-controls="login-password"
+                      title={showPassword ? 'Hide password' : 'Show password'}
+                      style={{
+                        position: 'absolute',
+                        top: '50%',
+                        right: 6,
+                        transform: 'translateY(-50%)',
+                        width: 32,
+                        height: 32,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        background: 'none',
+                        border: 'none',
+                        borderRadius: 6,
+                        color: 'var(--text-secondary)',
+                        cursor: 'pointer',
+                        padding: 0,
+                      }}
+                    >
+                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z" />
+                        <circle cx="12" cy="12" r="3" />
+                        {showPassword && <path d="M4 4l16 16" />}
+                      </svg>
+                    </button>
+                  </div>
                 </div>
 
                 {/* Remember me */}
@@ -364,51 +387,6 @@ export default function Login({ onLogin }: LoginProps) {
                     'Sign in'
                   )}
                 </button>
-
-                {/* Divider */}
-                <div style={{ display: 'flex', alignItems: 'center', gap: 12, margin: '4px 0' }}>
-                  <div style={{ flex: 1, height: 1, background: 'var(--canvas-bg-secondary)' }} />
-                  <span style={{ fontSize: '0.8125rem', color: 'var(--text-tertiary)', fontWeight: 500 }}>or</span>
-                  <div style={{ flex: 1, height: 1, background: 'var(--canvas-bg-secondary)' }} />
-                </div>
-
-                {/* SSO */}
-                <button
-                  type="button"
-                  style={{
-                    width: '100%',
-                    background: 'var(--card-bg)',
-                    border: '1px solid var(--border)',
-                    borderRadius: 8,
-                    padding: '10px 0',
-                    fontSize: '0.9375rem',
-                    fontWeight: 500,
-                    color: 'var(--text-primary)',
-                    cursor: 'pointer',
-                    fontFamily: 'inherit',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    gap: 10,
-                    transition: 'all 0.15s ease',
-                  }}
-                  onMouseEnter={(e) => {
-                    e.currentTarget.style.background = 'var(--canvas-bg-secondary)';
-                    e.currentTarget.style.borderColor = 'var(--border)';
-                  }}
-                  onMouseLeave={(e) => {
-                    e.currentTarget.style.background = 'var(--card-bg)';
-                    e.currentTarget.style.borderColor = 'var(--border)';
-                  }}
-                >
-                  <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-                    <rect x="2" y="2" width="5.5" height="5.5" rx="1" fill="#4285F4" />
-                    <rect x="8.5" y="2" width="5.5" height="5.5" rx="1" fill="#EA4335" />
-                    <rect x="2" y="8.5" width="5.5" height="5.5" rx="1" fill="#34A853" />
-                    <rect x="8.5" y="8.5" width="5.5" height="5.5" rx="1" fill="#FBBC04" />
-                  </svg>
-                  Continue with SSO
-                </button>
               </form>
 
               <p
@@ -425,8 +403,8 @@ export default function Login({ onLogin }: LoginProps) {
                 Contact IT for account setup.
               </p>
             </>
-          ) : loginState === 'forgot' || loginState === 'forgot-loading' ? (
-            /* Forgot password view */
+          ) : (
+            /* Access help view */
             <>
               <button
                 onClick={() => setLoginState('idle')}
@@ -452,106 +430,13 @@ export default function Login({ onLogin }: LoginProps) {
 
               <div style={{ marginBottom: 28 }}>
                 <h1 style={{ fontSize: '1.5rem', fontWeight: 700, color: 'var(--text-primary)', letterSpacing: '-0.03em', marginBottom: 8 }}>
-                  Reset your password
+                  Need access or a new password?
                 </h1>
                 <p style={{ fontSize: '0.9375rem', color: 'var(--text-secondary)' }}>
-                  Enter your email and we'll send a reset link.
+                  Accounts and passwords are managed by your administrator. Ask them to create your account or set a new password in Admin, Users.
                 </p>
               </div>
-
-              <form onSubmit={handleForgot} style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-                <div>
-                  <label htmlFor="forgot-email" style={{ display: 'block', fontSize: '0.875rem', fontWeight: 600, color: 'var(--text-primary)', marginBottom: 6 }}>
-                    Email
-                  </label>
-                  <input
-                    id="forgot-email"
-                    type="email"
-                    value={forgotEmail}
-                    onChange={(e) => setForgotEmail(e.target.value)}
-                    placeholder="you@organization.com"
-                    required
-                    style={{
-                      width: '100%',
-                      background: 'var(--card-bg)',
-                      border: '1px solid var(--border)',
-                      borderRadius: 8,
-                      padding: '10px 14px',
-                      fontSize: '0.9375rem',
-                      color: 'var(--text-primary)',
-                      fontFamily: 'inherit',
-                      outline: 'none',
-                    }}
-                    onFocus={(e) => (e.target.style.borderColor = 'var(--accent-ink)')}
-                    onBlur={(e) => (e.target.style.borderColor = 'var(--border)')}
-                  />
-                </div>
-                <button
-                  type="submit"
-                  disabled={loginState === 'forgot-loading'}
-                  style={{
-                    width: '100%',
-                    background: 'var(--accent)',
-                    border: 'none',
-                    borderRadius: 4,
-                    padding: '11px 0',
-                    fontSize: '0.9375rem',
-                    fontWeight: 600,
-                    color: 'var(--card-bg)',
-                    cursor: loginState === 'forgot-loading' ? 'wait' : 'pointer',
-                    opacity: loginState === 'forgot-loading' ? 0.75 : 1,
-                    fontFamily: 'inherit',
-                  }}
-                >
-                  {loginState === 'forgot-loading' ? 'Sending reset link...' : 'Send reset link'}
-                </button>
-              </form>
             </>
-          ) : (
-            /* Reset sent */
-            <div style={{ textAlign: 'center' }}>
-              <div
-                style={{
-                  width: 60,
-                  height: 60,
-                  borderRadius: '50%',
-                  background: 'var(--status-pass-bg)',
-                  border: '1px solid var(--status-pass-border)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  margin: '0 auto 24px',
-                }}
-              >
-                <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
-                  <path d="M5 12l4 4 10-10" stroke="var(--status-pass-ink)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
-              </div>
-              <h2 style={{ fontSize: '1.375rem', fontWeight: 700, color: 'var(--text-primary)', marginBottom: 8 }}>
-                Check your email
-              </h2>
-              <p style={{ fontSize: '0.9375rem', color: 'var(--text-secondary)', lineHeight: 1.6 }}>
-                We sent a password reset link to{' '}
-                <strong style={{ color: 'var(--text-primary)' }}>{forgotEmail}</strong>
-              </p>
-              <button
-                onClick={() => { setLoginState('idle'); setForgotSent(false); setForgotEmail(''); }}
-                style={{
-                  marginTop: 28,
-                  background: 'none',
-                  border: '1px solid var(--border)',
-                  borderRadius: 8,
-                  padding: '10px 24px',
-                  fontSize: '0.875rem',
-                  fontWeight: 600,
-                  color: 'var(--text-primary)',
-                  cursor: 'pointer',
-                  fontFamily: 'inherit',
-                }}
-              >
-                Back to sign in
-              </button>
-            </div>
           )}
         </div>
       </div>

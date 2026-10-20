@@ -1,0 +1,262 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { setAuthToken } from '../api/client';
+import { createUser, listUsers, MIN_PASSWORD_LENGTH, resetPassword, ROLE_LABELS, updateUser, type Role, type User } from '../api/users';
+
+const NEW = 'new';
+const ROLES = Object.keys(ROLE_LABELS) as Role[];
+
+interface Draft {
+  email: string;
+  display_name: string;
+  role: Role;
+  active: boolean;
+  password: string;
+}
+
+const blankDraft: Draft = { email: '', display_name: '', role: 'reviewer', active: true, password: '' };
+
+/** The signed-in person's email, as the server reported it at sign-in. */
+function signedInEmail(): string {
+  try {
+    return (sessionStorage.getItem('claimguard-demo-actor') ?? '').trim().toLowerCase();
+  } catch {
+    return '';
+  }
+}
+
+/** The server has already ended this session; leave cleanly instead of failing on the next request. */
+function signOutHere() {
+  setAuthToken('');
+  try {
+    sessionStorage.removeItem('claimguard-demo-authenticated');
+    sessionStorage.removeItem('claimguard-role');
+  } catch {
+    // Storage unavailable: the reload below still drops the in-memory session.
+  }
+  window.location.assign('/login');
+}
+
+/**
+ * Accounts are created here by an administrator, who sets the first password and
+ * passes it on. Changing a role, disabling an account or setting a new password
+ * signs that person out everywhere, so each of those asks first, and says so
+ * plainly when the account is your own. Nothing is selected on arrival, so the
+ * first form you see is never your own account's.
+ */
+export default function UserManager() {
+  const [users, setUsers] = useState<User[] | null>(null);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [draft, setDraft] = useState<Draft>(blankDraft);
+  const [newPassword, setNewPassword] = useState('');
+  const [query, setQuery] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+
+  const load = useCallback((select?: string) => {
+    listUsers()
+      .then(list => {
+        setUsers(list);
+        setSelected(current => select ?? current);
+      })
+      .catch(e => { setUsers([]); setError(e.message); });
+  }, []);
+
+  useEffect(() => { load(); }, [load]);
+
+  const current = users?.find(user => user.user_id === selected) ?? null;
+  const creating = selected === NEW;
+  const me = signedInEmail();
+  const isMe = (user: User | null) => !!user && !!me && user.email === me;
+
+  useEffect(() => {
+    setDraft(current ? { ...current, password: '' } : blankDraft);
+    setNewPassword('');
+  }, [current]);
+
+  const choose = (id: string) => { setSelected(id); setError(''); setNotice(''); };
+
+  const shown = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    return (users ?? []).filter(user => !needle || `${user.email} ${user.display_name}`.toLowerCase().includes(needle));
+  }, [users, query]);
+
+  const run = (action: () => Promise<unknown>, done: string, select?: string) => {
+    setBusy(true);
+    setError('');
+    setNotice('');
+    action()
+      .then(() => { setNotice(done); load(select); })
+      .catch(e => setError(e.message))
+      .finally(() => setBusy(false));
+  };
+
+  const create = () => {
+    const { email, display_name, role, password } = draft;
+    setBusy(true);
+    setError('');
+    setNotice('');
+    createUser({ email, display_name, role, password })
+      .then(user => { setNotice(`Account created. ${user.email} can sign in with the password you set.`); load(user.user_id); })
+      .catch(e => setError(e.message))
+      .finally(() => setBusy(false));
+  };
+
+  const save = () => {
+    if (!current) return;
+    const changes = {
+      ...(draft.display_name !== current.display_name ? { display_name: draft.display_name } : {}),
+      ...(draft.role !== current.role ? { role: draft.role } : {}),
+      ...(draft.active !== current.active ? { active: draft.active } : {}),
+    };
+    // A role change or deactivation ends that person's sessions on the server.
+    const endsSessions = 'role' in changes || changes.active === false;
+    if (endsSessions) {
+      const question = isMe(current)
+        ? `This is your own account. Saving signs you out here and everywhere${changes.active === false ? ', and you will not be able to sign in again' : ''}. Continue?`
+        : `Save changes to ${current.email}? They will be signed out everywhere.`;
+      if (!window.confirm(question)) return;
+    }
+    if (endsSessions && isMe(current)) {
+      setBusy(true);
+      updateUser(current.user_id, changes).then(signOutHere).catch(e => { setError(e.message); setBusy(false); });
+      return;
+    }
+    run(() => updateUser(current.user_id, changes), 'Saved.');
+  };
+
+  const setPassword = () => {
+    if (!current) return;
+    if (isMe(current)) {
+      if (!window.confirm('This is your own account. Setting a new password signs you out here and everywhere; you then sign in with the new password. Continue?')) return;
+      setBusy(true);
+      resetPassword(current.user_id, newPassword).then(signOutHere).catch(e => { setError(e.message); setBusy(false); });
+      return;
+    }
+    if (!window.confirm(`Set a new password for ${current.email}? They will be signed out everywhere.`)) return;
+    run(() => resetPassword(current.user_id, newPassword), `New password set. ${current.email} was signed out everywhere.`);
+  };
+
+  const dirty = current
+    ? draft.display_name !== current.display_name || draft.role !== current.role || draft.active !== current.active
+    : false;
+  const field = <K extends keyof Draft>(key: K) => (value: Draft[K]) => setDraft(d => ({ ...d, [key]: value }));
+  const passwordHint = `At least ${MIN_PASSWORD_LENGTH} characters. Give it to the person directly, not by email.`;
+
+  return (
+    <div className="ad-workspace">
+      <aside className="ad-list" aria-label="Users">
+        <div className="ad-list-head">
+          <span>Users {users ? `(${users.length})` : ''}</span>
+          <button type="button" className="ad-btn is-primary is-small" onClick={() => choose(NEW)} disabled={!users}>Add</button>
+        </div>
+        <label className="ad-search">
+          <span className="visually-hidden">Find a user</span>
+          <input type="search" placeholder="Find by email or name" value={query} onChange={e => setQuery(e.target.value)} />
+        </label>
+        <div className="ad-list-body">
+          {!users ? (
+            <p className="ad-muted">Loading…</p>
+          ) : shown.length === 0 ? (
+            <p className="ad-muted">{query ? 'Nothing matches.' : 'No accounts yet.'}</p>
+          ) : shown.map(user => (
+            <button key={user.user_id} type="button" className="ad-item" aria-current={selected === user.user_id || undefined}
+              onClick={() => choose(user.user_id)}>
+              <span className="ad-item-top">
+                <span>{user.display_name}{isMe(user) && <span className="ad-muted"> (you)</span>}</span>
+                <span className={`ad-state is-${user.active ? 'pass' : 'na'}`}>{user.active ? 'Active' : 'Disabled'}</span>
+              </span>
+              <span className="ad-item-sub">{user.email} · {ROLE_LABELS[user.role]}</span>
+            </button>
+          ))}
+        </div>
+      </aside>
+
+      <div className="ad-editor is-form">
+        {!current && !creating ? (
+          <div className="ad-blank">
+            {error && <p className="ad-error" role="alert">{error}</p>}
+            <p>{users ? 'Select an account to edit, or press Add to create one.' : 'Loading…'}</p>
+          </div>
+        ) : (
+          <>
+            <header className="ad-editor-head is-pinned">
+              <div>
+                <h2>{current ? <>Edit account: {current.display_name}{isMe(current) && ' (you)'}</> : 'New account'}</h2>
+                <p className="ad-meta">{current ? current.email : 'They sign in with this email and the password you set.'}</p>
+              </div>
+            </header>
+            <div className="ad-editor-body">
+              {error && <p className="ad-error" role="alert">{error}</p>}
+              {notice && <p className="ad-callout is-pass" role="status">{notice}</p>}
+
+              {creating && (
+                <label className="ad-field">
+                  <span>Email</span>
+                  <input type="email" value={draft.email} autoComplete="off" onChange={e => field('email')(e.target.value)} />
+                </label>
+              )}
+              <label className="ad-field">
+                <span>Name</span>
+                <input value={draft.display_name} autoComplete="off" onChange={e => field('display_name')(e.target.value)} />
+              </label>
+              <label className="ad-field">
+                <span>Role</span>
+                <select value={draft.role} onChange={e => field('role')(e.target.value as Role)}>
+                  {ROLES.map(role => <option key={role} value={role}>{ROLE_LABELS[role]}</option>)}
+                </select>
+              </label>
+
+              {current ? (
+                <>
+                  <label className="ad-toggle">
+                    <input type="checkbox" checked={draft.active} onChange={e => field('active')(e.target.checked)} />
+                    Account active (a disabled account cannot sign in)
+                  </label>
+                  <section className="ad-section">
+                    <label className="ad-field">
+                      <span>{isMe(current) ? 'Set a new password for your own account' : `Set a new password for ${current.display_name}`}</span>
+                      <input type="password" value={newPassword} autoComplete="new-password" onChange={e => setNewPassword(e.target.value)} />
+                    </label>
+                    <p className="ad-hint">
+                      {isMe(current)
+                        ? `At least ${MIN_PASSWORD_LENGTH} characters. You are signed out and sign in again with the new password.`
+                        : `${passwordHint} They are signed out everywhere.`}
+                    </p>
+                    <button type="button" className="ad-btn" onClick={setPassword}
+                      disabled={busy || newPassword.length < MIN_PASSWORD_LENGTH}>Set password</button>
+                  </section>
+                </>
+              ) : (
+                <>
+                  <label className="ad-field">
+                    <span>Password</span>
+                    <input type="password" value={draft.password} autoComplete="new-password" onChange={e => field('password')(e.target.value)} />
+                  </label>
+                  <p className="ad-hint">{passwordHint}</p>
+                </>
+              )}
+            </div>
+            <footer className="ad-bar is-footer">
+              {current ? (
+                <>
+                  <span className={dirty ? 'ad-text-review' : 'ad-muted'}>{dirty ? 'Unsaved changes' : 'All changes saved'}</span>
+                  <button type="button" className="ad-btn" onClick={() => setDraft({ ...current, password: '' })} disabled={!dirty || busy}>Discard</button>
+                  <button type="button" className="ad-btn is-primary" onClick={save} disabled={!dirty || busy}>{busy ? 'Saving…' : 'Save'}</button>
+                </>
+              ) : (
+                <>
+                  <span className="ad-muted">Nothing is saved until you create the account.</span>
+                  <button type="button" className="ad-btn is-primary" onClick={create}
+                    disabled={busy || !draft.email.trim() || !draft.display_name.trim() || draft.password.length < MIN_PASSWORD_LENGTH}>
+                    {busy ? 'Creating…' : 'Create account'}
+                  </button>
+                </>
+              )}
+            </footer>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}

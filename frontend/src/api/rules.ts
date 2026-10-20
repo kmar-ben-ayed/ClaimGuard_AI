@@ -1,4 +1,3 @@
-import { adminHeaders } from './admin';
 import { apiFetch } from './client';
 
 export type Outcome = 'PASS' | 'FAIL' | 'UNABLE_TO_ASSESS' | 'NOT_APPLICABLE';
@@ -141,7 +140,6 @@ export interface Draft {
 const post = <T>(path: string, body?: unknown) =>
   apiFetch<T>(path, {
     method: 'POST',
-    headers: adminHeaders(),
     body: body === undefined ? undefined : JSON.stringify(body),
   });
 
@@ -152,7 +150,7 @@ export const getRule = (ruleId: string, signal?: AbortSignal) =>
   apiFetch<RuleDetail>(`/api/v1/rules/${ruleId}`, { signal });
 
 export const getDraft = (draftId: string, signal?: AbortSignal) =>
-  apiFetch<Draft>(`/api/v1/rules/drafts/${draftId}`, { signal, headers: adminHeaders() });
+  apiFetch<Draft>(`/api/v1/rules/drafts/${draftId}`, { signal });
 
 export const submitDraft = (rule: RuleText, ruleId?: string) =>
   post<Draft>('/api/v1/rules/drafts', ruleId ? { ...rule, rule_id: ruleId } : rule);

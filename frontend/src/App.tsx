@@ -1,6 +1,9 @@
 import { lazy, Suspense, useState, useEffect, useRef } from 'react';
 import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom';
-import { authenticate, setAuthToken } from './api/client';
+import {
+  ApiError, authenticate, forgetSession, getAuthToken, getProfile, login, logout,
+  rememberSession, restoreRememberedSession, setAuthToken, type Profile,
+} from './api/client';
 import SearchModal from './components/SearchModal';
 import Dock, { DockIcons, type DockItem } from './components/Dock';
 import ClaimGuardCursor from './components/ClaimGuardCursor';
@@ -302,50 +305,101 @@ function TopBar({
 }
 
 // ── Profile page ───────────────────────────────────────────────────────────
+const ROLE_LABELS: Record<string, string> = {
+  auditor: 'Auditor',
+  reviewer: 'Reviewer',
+  administrator: 'Administrator',
+};
+
+function formatProfileDate(value: string | null | undefined, withTime = false): string {
+  if (!value) return 'Unknown';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return 'Unknown';
+  return date.toLocaleString(undefined, withTime ? { dateStyle: 'medium', timeStyle: 'short' } : { dateStyle: 'long' });
+}
+
+function initialsOf(name: string): string {
+  const words = name.split('@')[0].split(/[._\-\s]+/).filter(Boolean);
+  if (words.length === 0) return '?';
+  return (words.length === 1 ? words[0].slice(0, 2) : words[0][0] + words[1][0]).toUpperCase();
+}
+
+const profileCardStyle: React.CSSProperties = { background: 'var(--card-bg)', border: '1px solid var(--card-border)', borderRadius: 10, overflow: 'hidden', marginBottom: 20, boxShadow: 'var(--card-shadow)' };
+const profileCardHeadStyle: React.CSSProperties = { padding: '16px 20px', borderBottom: '1px solid var(--card-border)', fontWeight: 600, fontSize: '0.875rem', color: 'var(--text-primary)' };
+
 function ProfilePage({ theme, onSetTheme }: { theme: ThemeMode; onSetTheme: (m: ThemeMode) => void }) {
+  const [profile, setProfile] = useState<Profile | null>(null);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    const controller = new AbortController();
+    getProfile(controller.signal)
+      .then(setProfile)
+      .catch(e => { if (!controller.signal.aborted) setError(e instanceof Error ? e.message : 'Could not load your profile.'); });
+    return () => controller.abort();
+  }, []);
+
+  const account = profile?.account ?? null;
+  const name = account?.display_name || profile?.actor || '';
+  const roleLabel = ROLE_LABELS[profile?.role ?? ''] ?? profile?.role ?? '';
+  const fields = profile ? [
+    { label: 'Full name', value: name },
+    { label: 'Email', value: account?.email ?? 'No account (access token)' },
+    { label: 'Role', value: roleLabel },
+    { label: 'Member since', value: account ? formatProfileDate(account.created_at) : 'Not applicable' },
+    { label: 'Signed in with', value: account ? 'Email and password' : 'Server access token' },
+    { label: 'Session ends', value: account ? formatProfileDate(account.session_expires_at, true) : 'When the token is removed' },
+  ] : [];
+
   return (
-    <div style={{ padding: '28px 32px', maxWidth: 720 }}>
+    <div className="page-shell" style={{ maxWidth: 760 }}>
       <h1 style={{ fontSize: '1.375rem', fontWeight: 700, color: 'var(--text-primary)', letterSpacing: '-0.025em', marginBottom: 4 }}>
         Profile & Preferences
       </h1>
       <p style={{ fontSize: '0.875rem', color: 'var(--text-secondary)', marginBottom: 28 }}>
-        Manage your account information and application preferences.
+        Your account as the server knows it, and how the app looks for you.
       </p>
 
       {/* Profile section */}
-      <div style={{ background: 'var(--card-bg)', border: '1px solid var(--card-border)', borderRadius: 10, overflow: 'hidden', marginBottom: 20, boxShadow: 'var(--card-shadow)' }}>
-        <div style={{ padding: '16px 20px', borderBottom: '1px solid var(--card-border)', fontWeight: 600, fontSize: '0.875rem', color: 'var(--text-primary)' }}>
-          Account Information
-        </div>
+      <div style={profileCardStyle}>
+        <div style={profileCardHeadStyle}>Account Information</div>
         <div style={{ padding: '20px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 18, marginBottom: 24 }}>
-            <div style={{ width: 64, height: 64, borderRadius: '50%', background: 'var(--accent)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1.25rem', fontWeight: 700, color: 'var(--card-bg)' }}>
-              MA
-            </div>
-            <div>
-              <div style={{ fontSize: '1.0625rem', fontWeight: 700, color: 'var(--text-primary)' }}>Marwen Agrebi</div>
-              <div style={{ fontSize: '0.875rem', color: 'var(--text-secondary)', marginTop: 2 }}>marwen.agrebi@healthcorp.org</div>
-            </div>
-          </div>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
-            {[
-              { label: 'Full name', value: 'Marwen Agrebi' },
-              { label: 'Role', value: 'Senior Reviewer' },
-              { label: 'Email', value: 'marwen.agrebi@healthcorp.org' },
-              { label: 'Organization', value: 'HealthCorp' },
-              { label: 'Department', value: 'Claims Review' },
-              { label: 'Member since', value: 'January 2025' },
-            ].map((field) => (
-              <div key={field.label}>
-                <div style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-tertiary)', textTransform: 'uppercase', letterSpacing: '0.07em', marginBottom: 4 }}>
-                  {field.label}
+          {error ? (
+            <p role="alert" style={{ margin: 0, fontSize: '0.875rem', color: 'var(--status-fail-ink)' }}>{error}</p>
+          ) : !profile ? (
+            <p style={{ margin: 0, fontSize: '0.875rem', color: 'var(--text-secondary)' }}>Loading your profile…</p>
+          ) : (
+            <>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 18, marginBottom: 24 }}>
+                <div style={{ width: 64, height: 64, flexShrink: 0, borderRadius: '50%', background: 'var(--accent)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1.25rem', fontWeight: 700, color: 'var(--card-bg)' }}>
+                  {initialsOf(name)}
                 </div>
-                <div style={{ fontSize: '0.9375rem', color: 'var(--text-primary)', fontWeight: 500 }}>
-                  {field.value}
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ fontSize: '1.0625rem', fontWeight: 700, color: 'var(--text-primary)', overflowWrap: 'anywhere' }}>{name}</div>
+                  <div style={{ fontSize: '0.875rem', color: 'var(--text-secondary)', marginTop: 2, overflowWrap: 'anywhere' }}>
+                    {account?.email ?? roleLabel}
+                  </div>
                 </div>
               </div>
-            ))}
-          </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 16 }}>
+                {fields.map((field) => (
+                  <div key={field.label} style={{ minWidth: 0 }}>
+                    <div style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-tertiary)', textTransform: 'uppercase', letterSpacing: '0.07em', marginBottom: 4 }}>
+                      {field.label}
+                    </div>
+                    <div style={{ fontSize: '0.9375rem', color: 'var(--text-primary)', fontWeight: 500, overflowWrap: 'anywhere' }}>
+                      {field.value}
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <p style={{ margin: '20px 0 0', fontSize: '0.8125rem', color: 'var(--text-tertiary)' }}>
+                {account
+                  ? 'Your name, role and password are managed by an administrator in System Admin, Users.'
+                  : 'This session uses a server-configured access token, so there is no account to show.'}
+              </p>
+            </>
+          )}
         </div>
       </div>
 
@@ -527,30 +581,58 @@ function NotFound({ onHome }: { onHome: () => void }) {
 function AppRoutes() {
   const navigate = useNavigate();
   const location = useLocation();
-  const [isAuthenticated, setIsAuthenticated] = useState(
-    () => sessionStorage.getItem('claimguard-demo-authenticated') === 'true',
-  );
+  const [isAuthenticated, setIsAuthenticated] = useState(() => {
+    restoreRememberedSession();
+    return sessionStorage.getItem('claimguard-demo-authenticated') === 'true';
+  });
   const { mode: theme, setMode: setTheme } = useTheme();
   const navigatePage = (page: string, claimId?: string) => navigate(pagePath(page, claimId));
   const requestedPath = (location.state as { from?: { pathname?: string } } | null)?.from?.pathname;
 
-  const handleLogin = async (email: string, token: string) => {
-    const principal = await authenticate(token);
+  const handleLogin = async (email: string, password: string, remember: boolean) => {
+    let token: string;
+    let principal: { actor: string; role: string };
+    let isAccountSession = true;
+    try {
+      const session = await login(email, password);
+      token = session.token;
+      principal = session;
+    } catch (error) {
+      // A server-configured access token (CLAIMGUARD_AUTH_TOKENS) still signs in, for break-glass access.
+      if (!(error instanceof ApiError) || error.status !== 401) throw error;
+      principal = await authenticate(password).catch(() => { throw error; });
+      token = password;
+      isAccountSession = false;
+    }
     setAuthToken(token);
     sessionStorage.setItem('claimguard-demo-authenticated', 'true');
-    sessionStorage.setItem('claimguard-demo-actor', email);
+    sessionStorage.setItem('claimguard-demo-actor', principal.actor);
     sessionStorage.setItem('claimguard-role', principal.role);
+    // Only account sessions are remembered: they expire on the server. A break-glass token never does.
+    if (remember && isAccountSession) rememberSession({ token, actor: principal.actor, role: principal.role });
+    else forgetSession();
     setIsAuthenticated(true);
     navigate(requestedPath || '/app/dashboard', { replace: true });
   };
 
   const handleSignOut = () => {
+    void logout();
     sessionStorage.removeItem('claimguard-demo-authenticated');
     setAuthToken('');
     sessionStorage.removeItem('claimguard-role');
     setIsAuthenticated(false);
     navigate('/login', { replace: true });
   };
+
+  // A remembered (or long-open) sign-in may have expired on the server: check it once and
+  // send the person to the sign-in page instead of leaving every request failing.
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    authenticate(getAuthToken()).catch(error => {
+      if (error instanceof ApiError && error.status === 401) handleSignOut();
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   return (
     <Routes>

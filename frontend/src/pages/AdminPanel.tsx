@@ -1,7 +1,7 @@
 ﻿import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
-import { adminHeaders, getAdminActor, getAdminToken, setAdminActor, setAdminToken } from "../api/admin";
 import { apiFetch } from "../api/client";
 import RuleManager from "../components/RuleManager";
+import UserManager from "../components/UserManager";
 import "../styles/admin.css";
 
 const ICON_PATHS: Record<string, React.ReactNode> = {
@@ -37,6 +37,13 @@ const ICON_PATHS: Record<string, React.ReactNode> = {
       <path d="M8.6 8.6V6.4a3.4 3.4 0 0 1 6.8 0v2.2M17.4 10.2h4" />
     </>
   ),
+  users: (
+    <>
+      <circle cx="9" cy="8" r="3.6" />
+      <path d="M2.8 20c.6-3.4 3.1-5.6 6.2-5.6s5.6 2.2 6.2 5.6" />
+      <path d="M15.6 4.6a3.6 3.6 0 0 1 0 6.8M18.2 14.8c1.6.8 2.7 2.6 3 5.2" />
+    </>
+  ),
 };
 
 const FILES = [
@@ -45,6 +52,7 @@ const FILES = [
   { id: "diagnoses.json", label: "Diagnosis codes" },
   { id: "providers.json", label: "Providers" },
   { id: "services.json", label: "Services" },
+  { id: "users", label: "Users" },
 ];
 
 const API = "/api/v1/config";
@@ -285,39 +293,6 @@ function KVMapInput({ label, value, onChange, valueType = "text", keyHint = "SVC
   );
 }
 
-/**
- * Admin access for this browser tab. Changes to rules and reference data
- * take effect immediately, so the server requires its admin token for them.
- */
-function AdminAccessBar() {
-  const [token, setToken] = useState(getAdminToken());
-  const [actor, setActor] = useState(getAdminActor());
-  const [editing, setEditing] = useState(!getAdminToken());
-  if (!editing) {
-    return (
-      <div className="ad-access is-set">
-        <span>Admin access set for this tab{actor ? <> as <strong>{actor}</strong></> : ""}.</span>
-        <button type="button" className="ad-link" onClick={() => setEditing(true)}>Change</button>
-      </div>
-    );
-  }
-  return (
-    <form className="ad-access" onSubmit={e => { e.preventDefault(); if (token) setEditing(false); }}>
-      <label className="ad-field">
-        <span>Admin token</span>
-        <input id="admin-token" type="password" value={token} autoComplete="off"
-          onChange={e => { setToken(e.target.value); setAdminToken(e.target.value); }} />
-      </label>
-      <label className="ad-field">
-        <span>Your name, for the audit log</span>
-        <input id="admin-actor" value={actor} onChange={e => { setActor(e.target.value); setAdminActor(e.target.value); }} />
-      </label>
-      <button type="submit" className="ad-btn" disabled={!token}>Done</button>
-      <p className="ad-muted">Kept for this tab only. Needed to save changes and to draft, confirm or deactivate rules.</p>
-    </form>
-  );
-}
-
 function PolicyForm({ item, onChange }: { item: any; onChange: (f: string, v: any) => void }) {
   return (
     <>
@@ -406,7 +381,7 @@ export default function AdminPanel() {
   const managesRules = activeFile === "rules.json";
 
   const loadData = useCallback(() => {
-    if (activeFile === "rules.json") return; // rules have their own manager
+    if (activeFile === "rules.json" || activeFile === "users") return; // rules and users have their own managers
     setData(null);
     apiFetch<any>(`${API}/${activeFile}`)
       .then(json => {
@@ -462,7 +437,7 @@ export default function AdminPanel() {
     setSaving(true);
     apiFetch<{ status: string; message: string }>(`${API}/${activeFile}`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", ...adminHeaders() },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify(buildPayload()),
     })
       .then(response => { showToast("success", response.message || "Saved"); setDirty(false); })
@@ -535,11 +510,9 @@ export default function AdminPanel() {
       <header className="ad-head">
         <div>
           <h1>Admin</h1>
-          <p>Rules are written in plain English and checked before they run. Reference data is used by the rules.</p>
+          <p>Rules are written in plain English and checked before they run. Reference data is used by the rules. Users are the people who can sign in.</p>
         </div>
       </header>
-
-      <AdminAccessBar />
 
       <nav className="ad-tabs" aria-label="What to manage">
         {FILES.map(f => (
@@ -562,7 +535,7 @@ export default function AdminPanel() {
         ))}
       </nav>
 
-      {managesRules ? <RuleManager /> : (
+      {managesRules ? <RuleManager /> : activeFile === "users" ? <UserManager /> : (
         <div className="ad-workspace">
           <aside className="ad-list" aria-label={fileLabel}>
             <div className="ad-list-head">

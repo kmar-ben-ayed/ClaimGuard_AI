@@ -22,17 +22,12 @@ export interface AuditVerificationResponse {
   first_broken_index: number | null;
 }
 
-function auditHeaders(): HeadersInit {
-  const reviewerToken = sessionStorage.getItem('claimguard-reviewer-token');
-  return reviewerToken ? { 'X-Reviewer-Token': reviewerToken } : {};
-}
-
 export function getAuditEvents(limit = 500, signal?: AbortSignal): Promise<AuditEventsResponse> {
-  return apiFetch<AuditEventsResponse>(`/api/v1/audit/events?limit=${limit}`, { signal, headers: auditHeaders() });
+  return apiFetch<AuditEventsResponse>(`/api/v1/audit/events?limit=${limit}`, { signal });
 }
 
 export function verifyAudit(signal?: AbortSignal): Promise<AuditVerificationResponse> {
-  return apiFetch<unknown>('/api/v1/audit/verify', { signal, headers: auditHeaders() }).then(result => {
+  return apiFetch<unknown>('/api/v1/audit/verify', { signal }).then(result => {
     if (!result || typeof result !== 'object') throw new Error('Unusable audit verification response');
     const value = result as Partial<AuditVerificationResponse>;
     const validStatus = value.status === 'verified' || value.status === 'invalid' || value.status === 'unavailable';

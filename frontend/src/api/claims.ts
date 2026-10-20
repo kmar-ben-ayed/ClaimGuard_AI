@@ -205,10 +205,6 @@ export async function postReview(
       created_at: new Date().toISOString(),
       original_status: originalStatus,
     }),
-    headers: {
-      'X-Actor': sessionStorage.getItem('claimguard-demo-actor') || 'unknown-reviewer',
-      ...(sessionStorage.getItem('claimguard-reviewer-token') ? { 'X-Reviewer-Token': sessionStorage.getItem('claimguard-reviewer-token')! } : {}),
-    },
     signal,
   });
 }
@@ -221,7 +217,6 @@ export async function postClaimDecision(claimId: string, decision: ClaimDecision
   return apiFetch<ReviewResponse>(`/api/v1/claims/${encodeURIComponent(claimId)}/decision`, {
     method: 'POST',
     body: JSON.stringify({ decision, actor, reason, created_at: new Date().toISOString() }),
-    headers: { 'X-Actor': actor, ...(sessionStorage.getItem('claimguard-reviewer-token') ? { 'X-Reviewer-Token': sessionStorage.getItem('claimguard-reviewer-token')! } : {}) },
     signal,
   });
 }

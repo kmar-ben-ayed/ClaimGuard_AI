@@ -22,10 +22,6 @@ export interface WorkflowRecord {
   rejection?: { reason: string; notes?: string; reviewer: string; created_at: string };
 }
 export interface WorkflowOverview { claims: Array<{ claim_id: string; workflow_state: WorkflowState; rule_result: 'PASSED' | 'FAILED' | 'UNABLE_TO_ASSESS' }>; counts: Record<WorkflowState, number>; total: number; }
-const reviewerHeaders = (): Record<string, string> => {
-  const token = sessionStorage.getItem('claimguard-reviewer-token');
-  return token ? { 'X-Reviewer-Token': token } : {};
-};
 
 export function getWorkflow(claimId: string, signal?: AbortSignal): Promise<WorkflowRecord> {
   return apiFetch<WorkflowRecord>(`/api/v1/claims/${encodeURIComponent(claimId)}/workflow`, { signal });
@@ -35,33 +31,33 @@ export function getWorkflowOverview(signal?: AbortSignal): Promise<WorkflowOverv
 }
 export function decideWorkflow(claimId: string, decision: 'approve' | 'reject', reason: string, notes = ''): Promise<WorkflowRecord> {
   return apiFetch<WorkflowRecord>(`/api/v1/claims/${encodeURIComponent(claimId)}/workflow/decision`, {
-    method: 'POST', headers: reviewerHeaders(), body: JSON.stringify({ decision, reason, notes }),
+    method: 'POST', body: JSON.stringify({ decision, reason, notes }),
   });
 }
 export function undoWorkflowAction(claimId: string): Promise<WorkflowRecord> {
   return apiFetch<WorkflowRecord>(`/api/v1/claims/${encodeURIComponent(claimId)}/workflow/undo`, {
-    method: 'POST', headers: reviewerHeaders(), body: JSON.stringify({}),
+    method: 'POST', body: JSON.stringify({}),
   });
 }
 export function recordPhysicianResponse(claimId: string, response: string, senderReference?: string): Promise<WorkflowRecord> {
   return apiFetch<WorkflowRecord>(`/api/v1/claims/${encodeURIComponent(claimId)}/physician-responses`, {
-    method: 'POST', headers: reviewerHeaders(), body: JSON.stringify({ response, sender_reference: senderReference?.trim() || null }),
+    method: 'POST', body: JSON.stringify({ response, sender_reference: senderReference?.trim() || null }),
   });
 }
 export function requestInformation(claimId: string, payload: {
   physician_name: string; recipient_reference: string; message: string; reason: string; findings: string[]; due_date?: string;
 }): Promise<WorkflowRecord> {
   return apiFetch<WorkflowRecord>(`/api/v1/claims/${encodeURIComponent(claimId)}/information-requests`, {
-    method: 'POST', headers: reviewerHeaders(), body: JSON.stringify(payload),
+    method: 'POST', body: JSON.stringify(payload),
   });
 }
 export function applyClaimOverride(claimId: string, claim: BackendClaim, justification: string): Promise<WorkflowRecord & { modified_claim: BackendClaim; evaluation: RuleResult[] }> {
   return apiFetch<WorkflowRecord & { modified_claim: BackendClaim; evaluation: RuleResult[] }>(`/api/v1/claims/${encodeURIComponent(claimId)}/overrides`, {
-    method: 'POST', headers: reviewerHeaders(), body: JSON.stringify({ claim, justification }),
+    method: 'POST', body: JSON.stringify({ claim, justification }),
   });
 }
 export function revalidateClaim(claimId: string, claim: BackendClaim): Promise<WorkflowRecord & { modified_claim: BackendClaim; evaluation: RuleResult[] }> {
   return apiFetch<WorkflowRecord & { modified_claim: BackendClaim; evaluation: RuleResult[] }>(`/api/v1/claims/${encodeURIComponent(claimId)}/revalidate`, {
-    method: 'POST', headers: reviewerHeaders(), body: JSON.stringify({ claim }),
+    method: 'POST', body: JSON.stringify({ claim }),
   });
 }

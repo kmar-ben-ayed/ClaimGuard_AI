@@ -31,29 +31,79 @@ python -m venv .venv
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
-```powershell
-$env:PYTHONPATH = "src"
-```
 
-Write `backend\.env` with new random passwords and keys:
+### 3a. Create `backend\.env`
 
 ```powershell
-.\.venv\Scripts\python.exe -m db.setup_local --env
+Copy-Item .env.example .env
 ```
 
-Start PostgreSQL:
+Generate the secrets you need. Run each command and keep its output for the next step:
+
+```powershell
+.\.venv\Scripts\python.exe -c "import secrets; print(secrets.token_urlsafe(18))"
+```
+
+Run it twice: once for the **owner password**, once for the **app password**.
+
+```powershell
+.\.venv\Scripts\python.exe -c "import secrets; print(secrets.token_urlsafe(48))"
+```
+
+That's the **checkpoint key**.
+
+```powershell
+.\.venv\Scripts\python.exe -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+```
+
+That's the **invitation key**.
+
+Open the file:
+
+```powershell
+notepad .env
+```
+
+Set these lines (replace the `<...>` parts; remove the `#` in front of the commented ones):
+
+```
+POSTGRES_PASSWORD=<owner password>
+MIGRATION_DATABASE_URL=postgresql://cg_owner:<owner password>@127.0.0.1:5432/claimguard
+DATABASE_URL=postgresql://cg_app:<app password>@127.0.0.1:5432/claimguard
+CLAIMGUARD_AUDIT_CHECKPOINT_KEY=<checkpoint key>
+CLAIMGUARD_AUDIT_CHECKPOINT_INITIALIZE=true
+INVITATION_OUTBOX_KEY=<invitation key>
+```
+
+Leave `POSTGRES_USER=cg_owner` and `POSTGRES_DB=claimguard` as they are. Save and close Notepad.
+
+### 3b. Start PostgreSQL and create the tables
 
 ```powershell
 docker compose -f docker-compose.db.yml up -d --wait
 ```
-
-Create the tables, the app login and the audit chain:
-
 ```powershell
-.\.venv\Scripts\python.exe -m db.setup_local
+$env:PYTHONPATH = "src"
+```
+```powershell
+.\.venv\Scripts\python.exe -m db.migrate
 ```
 
-Create your administrator account (it asks for a password, 12+ characters):
+It should print `applied 0001_claimguard_schema.sql` and `up to date`.
+
+### 3c. Create the app login
+
+Replace `APP_PASSWORD` with your **app password** (keep the single quotes):
+
+```powershell
+docker exec claimguard-db psql -U cg_owner -d claimguard -c "CREATE ROLE cg_app LOGIN PASSWORD 'APP_PASSWORD'; GRANT cg_app_rw, cg_audit_append TO cg_app;"
+```
+
+It should print `CREATE ROLE` and `GRANT ROLE`.
+
+### 3d. Create your administrator account
+
+It asks for a password twice (12+ characters):
 
 ```powershell
 .\.venv\Scripts\python.exe src\create_user.py --email admin@example.org --name "Admin One"
@@ -80,6 +130,9 @@ npm run dev
 ```
 
 Open http://localhost:8443 and sign in with the account from step 3.
+
+After this first successful start, open `backend\.env` again and delete the line
+`CLAIMGUARD_AUDIT_CHECKPOINT_INITIALIZE=true`. It is only for the very first start.
 
 ## 5. Things to check
 
@@ -120,7 +173,7 @@ npm run build
 |---|---|
 | `Le jeton « && » n'est pas un séparateur` / `&& is not a valid statement separator` | Run the commands one by one, as above |
 | `container name ... already in use` | `docker rm -f cg-test-db` (or `claimguard-db`), then run the command again |
-| Login fails for `cg_owner` / `password authentication failed` | An old database volume has other passwords. **Deletes that database:** `docker compose -f docker-compose.db.yml down -v`, then step 3 from "Start PostgreSQL" |
+| Login fails for `cg_owner` / `password authentication failed` | An old database volume has other passwords. **Deletes that database:** `docker compose -f docker-compose.db.yml down -v`, then redo steps 3b to 3d |
 | `DLL load failed ... trop long / too long` | Move the project to a shorter path (`C:\dev`) |
 | Tests: `connection refused` | The test database was still starting; wait 5 seconds and run again |
 | Port 5432 or 8000 already in use | Stop the other PostgreSQL / program using it |

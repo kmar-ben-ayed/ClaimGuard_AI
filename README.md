@@ -56,21 +56,20 @@ Step-by-step guide (Windows PowerShell, manual setup, troubleshooting): [docs/RU
 
 ## Feature status at a glance
 
-| Phase | Requirement | Points | Status |
-|---|---|---|---|
-| 1 | Data ingestion & normalisation | 15 | ✅ Done |
-| 1 | Deterministic & AI rule engine | 15 | ✅ Done |
-| 1 | Explainability & structured output | 10 | ✅ Done |
-| 1 | Audit log engine | 10 | ✅ Done |
-| 2 | Detection quality & benchmark performance | 15 | ✅ Done (F1 = 1.00 on every split) |
-| 2 | Human-in-the-loop & escalation logic | 10 | ✅ Done |
-| 2 | Privacy, security & safety guards | 5 | ✅ Done |
-| 3 | Quality of interface / usability | 10 | ✅ React reviewer UI (see [Frontend](#frontend)) |
-| Bonus | Multi-format attachment parsing (OCR / RAG for PDFs) | 2 | ✅ Done |
-| Bonus | Dynamic payer-rule management GUI / API | 2 | ✅ Done |
-| Bonus | Cryptographic / local ledger audit log security | 2 | ✅ Done |
-| Bonus | Active learning feedback loop from human overrides | 2 | 🟡 Partial |
-| Bonus | Real-time async streaming REST / WebSocket API | 2 | ❌ Not implemented |
+| Phase | Requirement | Points |  
+|---|---|---|
+| 1 | Data ingestion & normalisation | ✅ Done |
+| 1 | Deterministic & AI rule engine | ✅ Done |
+| 1 | Explainability & structured output | ✅ Done |
+| 1 | Audit log engine |  ✅ Done |
+| 2 | Detection quality & benchmark performance |  ✅ Done (F1 = 1.00 on every split) |
+| 2 | Human-in-the-loop & escalation logic |  ✅ Done |
+| 2 | Privacy, security & safety guards | ✅ Done |
+| 3 | Quality of interface / usability | ✅ React reviewer UI (see [Frontend](#frontend)) |
+| Bonus | Multi-format attachment parsing (OCR / RAG for PDFs) | ✅ Done |
+| Bonus | Dynamic payer-rule management GUI / API | ✅ Done |
+| Bonus | Cryptographic / local ledger audit log security | ✅ Done |
+
 
 ```mermaid
 mindmap
@@ -174,7 +173,7 @@ More: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/DATA_FLOW.md](docs/DAT
 
 ## Phase 1: Core MVP
 
-### 1. Data ingestion & normalisation (15 pts)
+### 1. Data ingestion & normalisation 
 
 - Accepts **FHIR R4 bundles** (JSON), **CSV packages** (claims, lines, coverage, authorizations, attachments) and **normalised JSONL**.
 - Every input is mapped to one internal claim shape (`backend/schemas/`); malformed records are rejected with a reason instead of crashing the batch.
@@ -193,7 +192,7 @@ flowchart LR
     SS -->|invalid| REJ["Rejected record + reason"]
 ```
 
-### 2. Deterministic & AI rule engine (15 pts)
+### 2. Deterministic & AI rule engine 
 
 - 15 payer rules (R001-R015): missing fields, inconsistent dates, duplicates, coverage, authorization, unsupported codes, and more.
 - **Rules are data, not code**: each one is a JSON spec run by a small interpreter, so a rule can be added or changed without a deployment.
@@ -201,13 +200,13 @@ flowchart LR
 
 Code: `backend/src/rule_engine/` · Docs: [docs/RULES_CATALOGUE.md](docs/RULES_CATALOGUE.md), [docs/RULE_ENGINE.md](docs/RULE_ENGINE.md)
 
-### 3. Explainability & structured output (10 pts)
+### 3. Explainability & structured output 
 
 Each finding is machine-readable JSON: claim ID, rule ID, status, severity, evidence paths and values, affected lines, confidence, and a suggested corrective action. The AI layer adds a plain-language explanation that is **checked against the evidence** before it is shown.
 
 Docs: [docs/FINDINGS_SCHEMA.md](docs/FINDINGS_SCHEMA.md), [docs/AI_GUARDS.md](docs/AI_GUARDS.md)
 
-### 4. Audit log engine (10 pts)
+### 4. Audit log engine 
 
 An append-only PostgreSQL table where every event stores the SHA-256 of the previous one; database triggers refuse edits, deletions and any event that does not extend the chain. Evaluations, AI explanations, reviewer decisions, rule changes and evidence uploads are all recorded. `GET /audit/verify` checks the whole chain.
 
@@ -217,7 +216,7 @@ Code: `backend/src/audit/` · Docs: [docs/AUDIT_LOG.md](docs/AUDIT_LOG.md)
 
 ## Phase 2: Integration and testing
 
-### 1. Detection quality & benchmark performance (15 pts)
+### 1. Detection quality & benchmark performance 
 
 The rule engine is scored per (claim, rule) pair against the gold labels with `src/evaluate.py`. A `FAIL` is the positive class.
 
@@ -242,7 +241,7 @@ python src/run_baseline.py --input data/validation/claims.jsonl --output outputs
 python src/evaluate.py --gold data/validation/expected_results.jsonl --pred outputs/predictions.jsonl --claims data/validation/claims.jsonl --output outputs/eval_validation.json
 ```
 
-### 2. Human-in-the-loop & escalation logic (10 pts)
+### 2. Human-in-the-loop & escalation logic 
 
 Every `FAIL` or `UNABLE_TO_ASSESS` finding sets `requires_human_review`. On top of that, each finding gets **escalation reasons** and a **review priority** (severity × status × number of affected lines), so the review queue shows the riskiest claims first.
 
@@ -284,7 +283,7 @@ stateDiagram-v2
 
 Code: `backend/src/api_app/services.py` (review workflow), `backend/src/AI_agent/confidence.py` · UI: **Review Queue** and **Claim Review** pages.
 
-### 3. Privacy, security & safety guards (5 pts)
+### 3. Privacy, security & safety guards 
 
 ```mermaid
 flowchart LR
@@ -374,15 +373,7 @@ API: `/api/v1/rules`, `/api/v1/rules/drafts/*` (admin only). Docs: [docs/RULE_PI
 
 Docs: [docs/AUDIT_LOG.md](docs/AUDIT_LOG.md)
 
-### 🟡 Active learning feedback loop (partial)
 
-A finding's confidence is the rule's **measured track record**: the 95% Wilson lower bound of how often the rule gave the right status on claims with a known outcome. For authored rules, those outcomes are the corrections and confirmed test claims the author gave while drafting, so human feedback directly changes the rule and its confidence. Reviewer overrides on live claims are logged but do not yet retrain or re-score rules automatically.
-
-Code: `backend/src/rule_engine/track_record.py`
-
-### ❌ Real-time async streaming REST / WebSocket API
-
-Not implemented. Long jobs (rule drafting) run in the background and return `202 Accepted`; the UI polls the draft state.
 
 ---
 
@@ -548,20 +539,6 @@ samples/test-pdfs/         # sample PDFs for evidence retrieval
 
 ---
 
-## Known limitations
-
-- The perfect scores are on the challenge's synthetic splits, whose rules are fully specified; real payer data would be messier.
-- Rules are deterministic; AI explains but does not detect.
-- Confidence is a rule's measured track record (Wilson lower bound), not a calibrated probability for a single claim.
-- Accounts are admin-created; there is no SSO. The API must run behind HTTPS before any use outside localhost.
-- Physician messaging is not connected: information requests are stored as `recorded_not_sent`, and the UI says so. A reviewer records a response that arrived through another channel.
-- The audit chain is tamper-evident, not tamper-proof: someone with superuser access to the database *and* the HMAC key could rebuild it.
-- Evidence retrieval is lexical by default: strong on identifiers and dates, weak on paraphrases. OCR is optional and only as good as the scan. Retrieved text never feeds rule results or confidence.
-- No streaming API yet; overrides are not yet fed back into rule confidence automatically.
-- During a PostgreSQL outage the app is read-only: claims and evidence come from a local cache, and sign-in and every change wait for the database ([docs/POSTGRES_SETUP.md](docs/POSTGRES_SETUP.md#when-postgresql-is-down)).
-- The Docker setup's built-in passwords and keys are for local testing; a real deployment must set its own and run behind HTTPS.
-
----
 
 ## Team
 

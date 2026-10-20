@@ -24,7 +24,7 @@ Open **http://localhost:8443** and sign in with `admin@example.org` / `ChangeMe-
 Run the test suite with `docker compose --profile test run --rm tests`.
 Step-by-step guide (Windows PowerShell, manual setup, troubleshooting): [docs/RUNNING.md](docs/RUNNING.md).
 
-> The built-in passwords and keys are for local testing only.
+> The built-in passwords and keys are for local testing only. Ports 8443 or 8000 taken? Set `CG_WEB_PORT` / `CG_API_PORT` first (see [docs/RUNNING.md](docs/RUNNING.md)).
 
 ---
 

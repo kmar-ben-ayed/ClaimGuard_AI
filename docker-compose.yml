@@ -4,6 +4,8 @@
 #   docker compose --profile test run --rm tests     run the backend test suite
 #   docker compose down -v                 stop and delete all data
 #
+# Ports 8443 (web app) and 8000 (API) already taken? Set CG_WEB_PORT / CG_API_PORT first.
+#
 # LOCAL TESTING ONLY. The passwords and keys below are public defaults so a tester needs no
 # setup. Never use them on a shared or public server: override them with environment
 # variables (or a .env file next to this one) instead.
@@ -38,24 +40,24 @@ services:
       ADMIN_EMAIL: ${CG_ADMIN_EMAIL:-admin@example.org}
       ADMIN_PASSWORD: ${CG_ADMIN_PASSWORD:-ChangeMe-Admin-2026}
       ADMIN_NAME: Admin
-      FRONTEND_BASE_URL: http://localhost:8443
-      CLAIMGUARD_CORS_ORIGINS: http://localhost:8443,http://127.0.0.1:8443
+      FRONTEND_BASE_URL: http://localhost:${CG_WEB_PORT:-8443}
+      CLAIMGUARD_CORS_ORIGINS: http://localhost:${CG_WEB_PORT:-8443},http://127.0.0.1:${CG_WEB_PORT:-8443}
       # Optional: AI explanations and rule drafting (the app works without them).
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://integrate.api.nvidia.com/v1}
       OPENAI_MODEL: ${OPENAI_MODEL:-meta/llama-3.2-11b-vision-instruct}
     ports:
-      - "127.0.0.1:8000:8000"
+      - "127.0.0.1:${CG_API_PORT:-8000}:8000"
 
   frontend:
     build:
       context: ./frontend
       args:
-        VITE_API_BASE_URL: http://localhost:8000
+        VITE_API_BASE_URL: http://localhost:${CG_API_PORT:-8000}
     depends_on:
       - backend
     ports:
-      - "127.0.0.1:8443:80"
+      - "127.0.0.1:${CG_WEB_PORT:-8443}:80"
 
   # --- the test suite: docker compose --profile test run --rm tests
   test-db:

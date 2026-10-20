@@ -34,6 +34,13 @@ docker compose down -v
 ```
 
 The built-in passwords and keys are for local testing only. Ports used: 8443 (app) and 8000 (API).
+If either is already taken, pick others before starting, for example:
+
+```powershell
+$env:CG_WEB_PORT = "18443"; $env:CG_API_PORT = "18000"; docker compose up --build
+```
+
+then open http://localhost:18443.
 
 ---
 

@@ -101,6 +101,21 @@ class DocumentUploadTests(EvidenceApiBase):
         self.assertEqual(response.json()["filename"], "../../etc/passwd .pdf")
         self.assertFalse((Path(self.temp_dir.name).parent / "etc").exists())
 
+    def test_control_characters_in_path_ids_are_rejected_with_422(self):
+        requests = {
+            "list": lambda: self.client.get("/api/v1/claims/CG%00A/documents"),
+            "upload": lambda: self.upload("CG%00A", make_pdf(["x"])),
+            "delete claim id": lambda: self.client.delete("/api/v1/claims/CG%00A/documents/evd-1"),
+            "delete document id": lambda: self.client.delete("/api/v1/claims/CG-A/documents/evd%001"),
+            "decision": lambda: self.client.post("/api/v1/claims/CG%0AA/decision", json={}),
+        }
+        for label, send in requests.items():
+            with self.subTest(label):
+                response = send()
+                self.assertEqual(response.status_code, 422, response.text)
+                self.assertEqual(response.json()["code"], "request_validation_error")
+        self.assertEqual(self.client.get("/api/v1/claims/CG-A/documents").status_code, 200)
+
     def test_image_only_pdf_is_accepted_with_a_warning(self):
         response = self.upload("CG-A", make_pdf([""]), attachment_id="DOC-SCAN")
         self.assertEqual(response.status_code, 201, response.text)

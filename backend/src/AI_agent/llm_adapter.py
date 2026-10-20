@@ -132,7 +132,7 @@ _CLINICAL_SUGGESTIONS = (
     r"\b(?:is|was|been|be)\s+diagnosed\b|\bsuffer(?:s|ing)?\s+from\b",
     rf"\b(?:needs?|requires?|should (?:get|have|receive|undergo))\b(?:\s+\w+){{0,3}}?\s+{_CARE}\b"
     r"(?!\s*(?:authori[sz]ation|approval|code|claim|document|record|line))",
-    rf"\bshould be (?:given|started|treated|referred|admitted|prescribed)\b",
+    r"\bshould be (?:given|started|treated|referred|admitted|prescribed)\b",
 )
 
 

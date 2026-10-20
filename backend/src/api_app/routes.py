@@ -23,7 +23,7 @@ from api_app.schemas import (
     ClaimOverrideRequest,
     TextIngestRequest,
 )
-from api_app.security import acting_admin, bearer_token, require_admin, require_audit_reader, principal_from_request, require_role
+from api_app.security import acting_admin, bearer_token, require_admin, require_audit_reader, require_role
 from api_app.services import ApiProblem, DATASET_SPLITS, load_claim_file
 from audit.logger import AuditWriteError
 from db.connection import DatabaseUnavailable
@@ -39,6 +39,9 @@ ALLOWED_CONFIG_FILES = {"rules.json", "policies.json", "diagnoses.json", "provid
 # through /api/v1/rules, which drafts and checks an implementation first.
 READ_ONLY_CONFIG_FILES = {"rules.json"}
 
+# Identifiers in a URL path never contain control characters. PostgreSQL text cannot hold a
+# NUL byte, so without this a NUL reached the store and came back as a misleading 503.
+NO_CONTROL_CHARACTERS = r"^[^\x00-\x1f\x7f]+$"
 
 
 def _service(request: Request, name: str) -> Any:
@@ -433,7 +436,7 @@ def record_review(payload: ReviewDecisionRequest, request: Request):
 def record_claim_decision(
     payload: ClaimDecisionRequest,
     request: Request,
-    claim_id: str = PathParam(min_length=1, max_length=128),
+    claim_id: str = PathParam(min_length=1, max_length=128, pattern=NO_CONTROL_CHARACTERS),
 ):
     decision = payload.model_dump(mode="json")
     decision["actor"] = _review_actor(request)
@@ -529,7 +532,7 @@ def search_evidence(payload: EvidenceRequest, request: Request):
 def upload_document(
     payload: DocumentUploadRequest,
     request: Request,
-    claim_id: str = PathParam(min_length=1, max_length=128),
+    claim_id: str = PathParam(min_length=1, max_length=128, pattern=NO_CONTROL_CHARACTERS),
 ):
     actor = _evidence_actor(request)
     return _service(request, "evidence_service").upload(
@@ -538,15 +541,15 @@ def upload_document(
 
 
 @v1_router.get("/claims/{claim_id}/documents", tags=["evidence"])
-def list_documents(request: Request, claim_id: str = PathParam(min_length=1, max_length=128)):
+def list_documents(request: Request, claim_id: str = PathParam(min_length=1, max_length=128, pattern=NO_CONTROL_CHARACTERS)):
     return _service(request, "evidence_service").list_documents(claim_id)
 
 
 @v1_router.delete("/claims/{claim_id}/documents/{document_id}", tags=["evidence"])
 def delete_document(
     request: Request,
-    claim_id: str = PathParam(min_length=1, max_length=128),
-    document_id: str = PathParam(min_length=1, max_length=64),
+    claim_id: str = PathParam(min_length=1, max_length=128, pattern=NO_CONTROL_CHARACTERS),
+    document_id: str = PathParam(min_length=1, max_length=64, pattern=NO_CONTROL_CHARACTERS),
 ):
     actor = _evidence_actor(request)
     return _service(request, "evidence_service").delete(claim_id, document_id, actor)

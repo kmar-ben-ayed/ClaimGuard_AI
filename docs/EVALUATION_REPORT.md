@@ -57,7 +57,7 @@ which scores the rules currently running, including rules added at runtime.
 
 ## Automated tests
 
-517 backend tests (`backend/tests/`) run against PostgreSQL on every push (GitHub Actions,
+518 backend tests (`backend/tests/`) run against PostgreSQL on every push (GitHub Actions,
 `.github/workflows/postgres.yml`). They cover ingestion and FHIR edge cases, every rule, the
 findings schema, AI output guards, the review workflow, access control per role, the audit
 chain (tampering, truncation, forks), evidence retrieval, database outages, invitations,

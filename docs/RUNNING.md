@@ -59,7 +59,7 @@ To check it worked, open a claim and click a failed finding so its explanation l
 **Audit Trail**: the `AI_EXPLANATION` event names your model (for example
 `meta/llama-3.2-11b-vision-instruct explanation recorded`) instead of the fallback.
 
-Run the backend test suite (about 5 minutes, expect `517 passed`):
+Run the backend test suite (about 5 minutes, expect `518 passed`):
 
 ```powershell
 docker compose --profile test run --rm tests
@@ -244,7 +244,7 @@ $env:TEST_DATABASE_URL = "postgresql://postgres:testpw@127.0.0.1:55432/claimguar
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
-Expected: `517 passed` (about 5 minutes).
+Expected: `518 passed` (about 5 minutes).
 
 Frontend check, from `frontend\`:
 

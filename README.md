@@ -318,7 +318,7 @@ Docs: [docs/AI_GUARDS.md](docs/AI_GUARDS.md), [docs/AUDIT_LOG.md](docs/AUDIT_LOG
 |---|---|
 | Test evaluation report (detection metrics, F1, false-positive rate, latency, limitations) | [docs/EVALUATION_REPORT.md](docs/EVALUATION_REPORT.md), live **Analytics** page |
 | Privacy & security note (threat model, access control, least privilege, auditability) | [docs/SECURITY_NOTE.md](docs/SECURITY_NOTE.md), with details in [docs/AUDIT_LOG.md](docs/AUDIT_LOG.md) and [docs/AI_GUARDS.md](docs/AI_GUARDS.md) |
-| Automated tests | 517 backend tests in `backend/tests/`, run against PostgreSQL (no real model calls); CI on every push |
+| Automated tests | 518 backend tests in `backend/tests/`, run against PostgreSQL (no real model calls); CI on every push |
 
 ---
 

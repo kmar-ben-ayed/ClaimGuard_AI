@@ -1,6 +1,6 @@
 # ClaimGuard AI : Trustworthy Agentic Copilot for Healthcare Claim Pre-Validation
 
-[![Tests](https://github.com/kmar-ben-ayed/CSTAM_HealthTech/actions/workflows/postgres.yml/badge.svg?branch=db_integration_hitl_rag)](https://github.com/kmar-ben-ayed/CSTAM_HealthTech/actions/workflows/postgres.yml)
+[![Tests](https://github.com/kmar-ben-ayed/CSTAM_HealthTech/actions/workflows/postgres.yml/badge.svg?branch=main)](https://github.com/kmar-ben-ayed/CSTAM_HealthTech/actions/workflows/postgres.yml)
 
 Challenge **CSTAM-VELODOC** (CSTAM 3.0 x Velodoc)
 
@@ -15,7 +15,7 @@ ClaimGuard AI ingests **synthetic** healthcare claim packages (FHIR R4 JSON, CSV
 Needs only **Git** and **Docker Desktop**.
 
 ```bash
-git clone --branch db_integration_hitl_rag https://github.com/kmar-ben-ayed/CSTAM_HealthTech.git
+git clone https://github.com/kmar-ben-ayed/CSTAM_HealthTech.git
 cd CSTAM_HealthTech
 docker compose up --build
 ```

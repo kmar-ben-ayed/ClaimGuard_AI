@@ -5,7 +5,7 @@
 Only **Git** and **Docker Desktop** (started) are needed.
 
 ```powershell
-git clone --branch db_integration_hitl_rag https://github.com/kmar-ben-ayed/CSTAM_HealthTech.git
+git clone https://github.com/kmar-ben-ayed/CSTAM_HealthTech.git
 ```
 ```powershell
 cd CSTAM_HealthTech
@@ -56,7 +56,7 @@ Keep the project in a short path, for example `C:\dev`. Very long paths break so
 cd C:\dev
 ```
 ```powershell
-git clone --branch db_integration_hitl_rag https://github.com/kmar-ben-ayed/CSTAM_HealthTech.git
+git clone https://github.com/kmar-ben-ayed/CSTAM_HealthTech.git
 ```
 ```powershell
 cd CSTAM_HealthTech\backend

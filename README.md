@@ -221,14 +221,15 @@ Code: `backend/src/audit/` · Docs: [docs/AUDIT_LOG.md](docs/AUDIT_LOG.md)
 
 The rule engine is scored per (claim, rule) pair against the gold labels with `src/evaluate.py`. A `FAIL` is the positive class.
 
-| Split | Claims | Pairs scored | Precision | Recall | Issue F1 | Macro F1 (15 rules) | False-alarm rate | Status accuracy |
+| Split | Claims | Pairs scored | Precision | Recall | Issue F1 | Macro F1 | False-alarm rate | Status accuracy |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| Validation | 150 | 2,250 | 1.00 | 1.00 | **1.00** | **1.00** | **0.00** | 1.00 |
-| Development | 400 | 6,000 | 1.00 | 1.00 | **1.00** | **1.00** | **0.00** | 1.00 |
-| Stress | 52 (50 labelled) | 750 | 1.00 | 1.00 | **1.00** | **1.00** | **0.00** | 1.00 |
+| Validation | 150 | 2,250 | 1.00 | 1.00 | **1.00** | **1.00** (15 of 15 rules) | **0.00** | 1.00 |
+| Development | 400 | 6,000 | 1.00 | 1.00 | **1.00** | **1.00** (15 of 15 rules) | **0.00** | 1.00 |
+| Stress | 52 (50 labelled) | 750 | 1.00 | 1.00 | **1.00** | **1.00** (6 of 15 rules) | **0.00** | 1.00 |
 
+- **Macro F1 is the mean of the per-rule F1 scores.** Every rule has expected failures in validation and development, so their macro F1 covers all 15 rules. The stress labels contain failures for only 6 rules; the other 9 have nothing to detect there and are left out of the stress average (stress still checks them for false alarms and exact status).
 - **No valid claim is flagged** (0 false positives on 8,538 non-issue pairs), and no missed or false abstentions.
-- **Latency**: median **0.66 ms** per claim for all 15 rules (p95 1.26 ms, in-process, validation split).
+- **Latency**: median **0.92 ms** per claim for all 15 rules (p95 2.10 ms, in-process, validation split, Docker image).
 - Full report: [docs/EVALUATION_REPORT.md](docs/EVALUATION_REPORT.md).
 - The same metrics are live in the UI (**Analytics** page) through `GET /api/v1/quality/{split}`, which scores the current engine, including rules added at runtime.
 - The rule-authoring agent has its own reliability benchmark (`src/run_rule_benchmark.py`): it drafts ~35 rules from English text and checks each draft against the reference behaviour ([docs/RULE_ENGINE.md §6](docs/RULE_ENGINE.md)).

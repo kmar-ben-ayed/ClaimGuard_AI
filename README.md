@@ -49,14 +49,13 @@ Step-by-step guide (Windows PowerShell, manual setup, troubleshooting): [docs/RU
 7. [Installation and run](#installation-and-run)
 8. [Project structure](#project-structure)
 9. [Documentation index](#documentation-index)
-10. [Known limitations](#known-limitations)
-11. [Team](#team)
+10. [Team](#team)
 
 ---
 
 ## Feature status at a glance
 
-| Phase | Requirement | Points |  
+| Phase | Requirement | Status |
 |---|---|---|
 | 1 | Data ingestion & normalisation | ✅ Done |
 | 1 | Deterministic & AI rule engine | ✅ Done |

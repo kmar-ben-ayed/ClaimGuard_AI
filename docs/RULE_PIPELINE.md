@@ -52,7 +52,7 @@ The admin fills in the rule in the admin panel:
 
 The panel sends it to `POST /api/v1/rules/drafts`. The server then:
 
-1. **Checks the admin token** (`X-Admin-Token`). Without it, rules cannot be changed.
+1. **Checks the caller is a signed-in administrator.** Nobody else can change rules.
 2. **Enforces the rate limit** (20 drafts per hour) and one open draft per rule.
 3. **Assigns the rule id.** A new rule gets the next `R` number. A revision keeps its id, and
    the current version keeps running until the new one is confirmed.
@@ -262,4 +262,3 @@ full list.
 | `RULE_OFFER_EXAMPLE_CLAIMS` | `false` | Offer "give example claims" when drafting stops |
 | `RULE_INDEPENDENT_READING` | `off` | A second model's reading: `advice` or `block` |
 | `RULE_DRAFTS_PER_HOUR` | `20` | Rate limit on submissions |
-| `CLAIMGUARD_ADMIN_TOKEN` | unset | Required for any rule change |

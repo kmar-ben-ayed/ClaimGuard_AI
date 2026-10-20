@@ -12,7 +12,7 @@ ClaimGuard AI ingests **synthetic** healthcare claim packages (FHIR R4 JSON, CSV
 |---|---|
 | Data ingestion & normalisation (15) | `backend/src/normalisation/`, `api_app/services.py` -> [docs/INGESTION.md](docs/INGESTION.md) |
 | Deterministic & AI rule engine (15) | `backend/src/rule_engine/`, `backend/src/rule_authoring/`, `backend/src/AI_agent/` -> [docs/RULES_CATALOGUE.md](docs/RULES_CATALOGUE.md), [docs/RULE_ENGINE.md](docs/RULE_ENGINE.md) |
-| Explainability & structured output (10) | [docs/FINDINGS_SCHEMA.md](docs/FINDINGS_SCHEMA.md) |
+| Explainability & structured output (10) | [docs/FINDINGS_SCHEMA.md](docs/FINDINGS_SCHEMA.md), AI guards: [docs/AI_GUARDS.md](docs/AI_GUARDS.md) |
 | Audit log engine (10) | `backend/src/audit/` -> [docs/AUDIT_LOG.md](docs/AUDIT_LOG.md) |
 | Architecture & data flow | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/DATA_FLOW.md](docs/DATA_FLOW.md) |
 
@@ -68,9 +68,8 @@ Without `OPENAI_API_KEY` the explanation layer uses the deterministic mock provi
 | `OPENAI_MODEL` | Model name |
 | `CLAIMGUARD_AUDIT_LOG` | Audit log path (default `outputs/audit_log.jsonl`) |
 | `CLAIMGUARD_CORS_ORIGINS` | Comma-separated allowed origins |
-| `CLAIMGUARD_ADMIN_TOKEN` | Admin token (16+ characters) required to change rules or reference data; unset = admin changes disabled |
-| `CLAIMGUARD_ENV` | Set to `production` to require reviewer tokens for every workflow action; defaults to local development mode |
-| `CLAIMGUARD_REVIEWER_TOKENS` | Optional JSON object mapping reviewer access tokens (16+ characters) to server recorded reviewer names; required in production |
+| `CLAIMGUARD_AUTH_TOKENS` | Optional break-glass Bearer tokens: JSON object of token (16+ characters) to `{actor, role}`. People normally sign in with accounts (see below) |
+| `CLAIMGUARD_AUDIT_CHECKPOINT_KEY` | HMAC key (32+ characters) for the audit checkpoint; required for the default audit log. See [docs/AUDIT_LOG.md](docs/AUDIT_LOG.md) |
 | `RULE_DRAFTER_MODEL`, `RULE_ORACLE_MODEL` | Models for rule drafting and the independent reading (default `OPENAI_MODEL`; use two different models) |
 | `RULE_REQUIRE_AUTHOR_CONFIRMATION` | `true` (default): a checked rule waits for the author to confirm its readback |
 | `RULE_DRAFTS_PER_HOUR` | Rate limit on rule drafts (default 20) |
@@ -163,7 +162,7 @@ docs/
 
 - Rules are deterministic only; AI explains but does not detect.
 - Confidence scores are heuristic, not calibrated.
-- In local development, reviewer actions are recorded as `Local Reviewer` without a token. In production, set `CLAIMGUARD_ENV=production` and configure `CLAIMGUARD_REVIEWER_TOKENS` (for example `{"long-random-token-value":"Reviewer One"}`); the server maps the token to the audit identity. This is a lightweight token map, not SSO or full RBAC. Protect the API and issue individual tokens through a proper identity service before production use. Rule and reference-data changes use a separate shared admin token.
+- Everyone signs in with an account an administrator creates (Admin > Users; the first one with `python src/create_user.py --email ... --name ...`). Three roles: auditor (read only), reviewer, administrator. The identity in the audit log always comes from the sign-in, never from a client header. There is no SSO, and the API is meant to run behind HTTPS before any use outside localhost.
 - Physician messaging, delivery, physician authentication, and reviewer notifications are not configured. A request is persisted with `delivery_status=recorded_not_sent` and moves the workflow to `WAITING_FOR_INFORMATION`; the UI clearly tells the reviewer it was not sent. A reviewer can record a response that actually arrived through an external channel. That record moves the claim to `INFORMATION_RECEIVED`, displays it in the review screen, and requires an explicit deterministic re-evaluation before the claim returns to `PENDING_REVIEW`. The sender reference is reviewer supplied and is not externally verified. Attachment upload is not supported.
 - Workflow categories are persisted independently from rule results: `PENDING_REVIEW` (Needs review), `READY_TO_SUBMIT`, `REJECTED`, `WAITING_FOR_INFORMATION`, and `INFORMATION_RECEIVED`. Legacy `REVALIDATION_REQUIRED` records are displayed as `PENDING_REVIEW`.
 - Audit chain is tamper-evident, not tamper-proof.

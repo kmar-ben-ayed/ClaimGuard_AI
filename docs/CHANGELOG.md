@@ -1,0 +1,143 @@
+# ClaimGuard security and accounts: change log
+
+2026-10-20 · Marwen Agrebi
+
+## Summary
+
+This round makes ClaimGuard sign-in based end to end: every API call needs a sign-in, the audit log always names the signed-in person, and auditors can only read. It also fixes two merge bugs that stopped the API starting, adds admin-managed accounts, closes audit gaps and tightens the AI output guards.
+
+It was committed to the `HITL_evidence_rag` branch on 2026-10-20, on top of the branch as it stood on GitHub (14 commits ahead of `main`). The backend suite runs 454 tests; the only failure comes from a local test rule (R016) that is not part of this push.
+
+## Merge bug fixes
+
+The merge `f52ad30` joined two security branches and left two bugs behind.
+
+| Bug | Effect | Fix |
+| --- | --- | --- |
+| `routes.py` used `require_audit_reader` without importing it | The API did not start at all | Added the import |
+| `deterministic_fallback(finding)` used `rule`, which it never received | Any refused AI explanation (clinical advice, invented value, bad JSON) crashed with a 500 instead of falling back | It now takes `rule`, and the explanation agent passes it |
+
+## Access control and least privilege
+
+Every `/api` route now needs a sign-in token, and each role can do only its own job.
+
+| Role | Can do |
+| --- | --- |
+| Auditor | Read claims, results, rules and the audit trail; sign out. Every other write is refused (403) |
+| Reviewer | Everything an auditor can, plus ingest and evaluate claims, review decisions, evidence uploads |
+| Administrator | Everything a reviewer can, plus rules, reference data, claim deletion and accounts |
+
+- **Legacy routes closed.** The unversioned `/api/fhir/ingest`, `/api/fhir/validate`, `/api/fhir/export` and `/api/datasets` used to accept writes with no sign-in. They now need one like `/api/v1`. Only health checks, `/api` and the sign-in route stay public.
+- **Auditor is read-only.** The auth middleware refuses any non-GET request from an auditor, except sign-out.
+- **Audit trail readable with a sign-in.** Before, it only accepted the old reviewer/admin header tokens, so the Audit Trail page and the auditor role could not read it.
+- **Browser login fixed.** The auth check ran before CORS, so preflights and 401/403 replies reached the browser without CORS headers and login failed cross-origin. CORS now wraps the auth check.
+- **Checked route by route.** A script called all 60+ routes as anonymous, auditor, reviewer and administrator: every protected route refuses anonymous callers, every write refuses auditors, every admin route refuses reviewers.
+
+## Accounts and sign-in
+
+People now sign in with an email and password that an administrator sets; there is no self sign-up.
+
+- **Storage** (`api_app/accounts.py`): users and sessions in `outputs/users.sqlite3`. Passwords are salted scrypt hashes (standard library, no new dependency). A session is a random token given to the browser once; the server keeps only its SHA-256.
+- **Rules:** passwords are 12 to 256 characters. Sessions last 8 hours. Five wrong passwords lock the account for 15 minutes. Twenty failed sign-ins from one address in 10 minutes block that address (429). A wrong password, an unknown email, a locked and a disabled account all get the same message.
+- **Routes** (`api_app/user_routes.py`): `POST /auth/login`, `POST /auth/logout`, and admin-only `GET/POST /users`, `PATCH /users/{id}`, `POST /users/{id}/password`. `GET /auth/me` now also returns the account's name, email, role, creation date and session expiry.
+- **Safety rails:** changing a role, disabling an account or setting a new password ends that person's sessions at once. The last active administrator cannot be demoted or disabled.
+- **Admin > Users tab** (`components/UserManager.tsx`): list, add, edit role or name, disable, set a password. It opens with nothing selected, marks your own account "(you)", and asks for confirmation before any change that signs someone out, with a stronger warning on your own account.
+- **Command line** (`src/create_user.py`): creates the first administrator, and `--reset-password --email ...` recovers a locked-out account (clears the lock, ends sessions). Both are audited.
+- **Break-glass tokens:** `CLAIMGUARD_AUTH_TOKENS` still maps long tokens to a name and role, for emergencies. They can be pasted into the password field but are never remembered by the browser.
+
+## Login, profile and preferences pages
+
+- **Sign-in page** (`pages/Login.tsx`): the field is now a real password, with an eye icon to show or hide it. "Continue with SSO" and its divider are removed. The fake "send reset link" screen now says passwords are reset by an administrator.
+- **Remember me** did nothing before. Ticked, it now keeps an account session in the browser's local storage so you stay signed in after closing it. Signing out forgets it, and an expired session sends you back to the sign-in page.
+- **Profile and preferences** (`App.tsx`): the hard-coded name, email, organization and department are gone. The page loads your real account from `/auth/me` (name, email, role, member since, sign-in method, session end) and sits centered like the other pages. The theme section is unchanged.
+
+## Auditability
+
+Every change that matters now reaches the audit log, under the name of whoever is signed in.
+
+| Event | Recorded when | What it stores |
+| --- | --- | --- |
+| `login_succeeded`, `login_failed`, `logout` | Every sign-in attempt and sign-out | Account id and reason; for an unknown email only its SHA-256 |
+| `login_rate_limited` | Once, when an address is blocked | The address, limit and window |
+| `user_created`, `user_updated`, `user_password_reset` | Account changes, from the app or `create_user.py` | Email, role, what changed; never a password |
+| `claim_deleted` | An administrator deletes a claim | Claim id and actor |
+| `reference_data_saved` | A save of `policies`, `services`, `providers` or `diagnoses` | Entry counts, codes added, removed and changed, hash of the new file |
+
+- **Recorded before applied.** Claim deletes and reference-data saves are written to the log first. If the log cannot record them, the change is refused (503).
+- **Checkpoint set up locally.** The real app requires `CLAIMGUARD_AUDIT_CHECKPOINT_KEY`. A key was added to `backend/.env` and the existing 850-event log was anchored, with an evidence copy kept in `outputs/audit_recovery_20261019/`.
+- **Docs:** `AUDIT_LOG.md` now gives the working recovery command (`python -m audit.recover_checkpoint` from `backend/src`).
+
+## Data checks and AI guards
+
+- **Wider clinical-advice filter** (`AI_agent/llm_adapter.py`). It already blocked drug and dose instructions. It now also blocks treatment suggestions with no drug named ("consider switching the patient to insulin"), diagnosis claims ("likely has pneumonia", "was diagnosed with") and care needs ("needs a chest X-ray", "requires an MRI scan"). Administrative wording such as "the surgery line requires authorization" and every rule's corrective action still pass.
+- **Reference files validated** (`api_app/routes.py`). Saving an empty `policies`, `services`, `providers` or `diagnoses` file is refused (422); before, it was accepted and would have failed every claim. Wrong-typed fields and invalid JSON now get a 422 with a message instead of a 500.
+- **AI guards documented.** The stale `AI_agent/prompt_injection_safety.txt`, an old copy of Python code, is deleted. `docs/AI_GUARDS.md` lists each real guard, where it is in the code and which tests cover it.
+- **Dependencies pinned:** `python-dotenv>=1.0,<2` and `openai>=3.19,<4`.
+
+## Removed: legacy header tokens
+
+The server now trusts only the sign-in token for identity; nothing the client sends can name the actor.
+
+- **Removed from the backend:** the `X-Admin-Token`, `X-Reviewer-Token` and `X-Actor` headers, the `CLAIMGUARD_ADMIN_TOKEN` and `CLAIMGUARD_REVIEWER_TOKENS` settings, and the "Local Reviewer" shortcut that let reviews through without a token in development. `api_app/security.py` is now about 90 lines.
+- **Removed from the frontend:** the "Admin token" bar on the Admin page (typing in it replaced the real sign-in on admin requests), `api/admin.ts` and every leftover header.
+- **Test-only no-login mode is now explicit.** It used to switch on silently whenever the app was built with its own audit log path; now a test must ask for it, and it still needs a sign-in for anything that records who acted.
+- **Demo loader fixed.** `load_demo_documents.py` had been refused since every route required a sign-in. It now signs in with a one-off token; `--verify` passes all 6 scenarios.
+- **Tests migrated** to sign-in tokens across 10 test files; tests that checked a client-supplied actor now check that it is ignored.
+- **Docs updated:** README, `.env.example`, `API_REFERENCE.md`, `AUDIT_LOG.md`, `DATA_FLOW.md`, `RULE_ENGINE.md`, `RULE_PIPELINE.md`.
+
+## Setup for teammates after pulling
+
+The backend will not start until steps 1 and 2 are done; nobody can sign in until step 3.
+
+1. Add a checkpoint key to your own `backend/.env` (never commit it):
+   - generate one with `python -c "import secrets; print(secrets.token_urlsafe(48))"`
+   - add the line `CLAIMGUARD_AUDIT_CHECKPOINT_KEY=<the value>`
+2. If you already have an audit log in `backend/outputs/`, anchor it once, from `backend/src`, with the key set in your shell: `python -m audit.recover_checkpoint --ledger ../outputs/audit_log.jsonl --evidence-dir ../outputs/audit_recovery_<date> --confirm-current-chain`. A brand-new empty log instead uses `CLAIMGUARD_AUDIT_CHECKPOINT_INITIALIZE=true` once.
+3. Create your first administrator: `python src/create_user.py --email you@example.org --name "Your Name"`. Add everyone else from Admin > Users.
+4. Delete `CLAIMGUARD_ADMIN_TOKEN` and `CLAIMGUARD_REVIEWER_TOKENS` from your `.env`; nothing reads them now.
+5. Reinstall dependencies (`pip install -r requirements.txt`) and restart the backend.
+
+## Files changed
+
+47 files: 7 new, 2 deleted, 38 modified, plus this change log (`docs/CHANGELOG.md`).
+
+| Area | New | Modified | Deleted |
+| --- | --- | --- | --- |
+| Backend code | `api_app/accounts.py`, `api_app/user_routes.py`, `create_user.py` | `api_app/main.py`, `routes.py`, `security.py`, `services.py`, `schemas.py`, `AI_agent/llm_adapter.py`, `load_demo_documents.py`, `requirements.txt` | `AI_agent/prompt_injection_safety.txt` |
+| Backend tests | `test_user_accounts.py` | `__init__.py`, `test_api.py`, `test_audit_hardening.py`, `test_authentication_roles.py`, `test_confidence.py`, `test_evidence_genericity.py`, `test_evidence_rag.py`, `test_evidence_retrieval.py`, `test_explanation_validation.py`, `test_fhir.py`, `test_ingest_and_workflow_fixes.py`, `test_review_workflow.py`, `test_rule_authoring.py`, `test_storage_and_deletion.py` | |
+| Frontend | `api/users.ts`, `components/UserManager.tsx` | `App.tsx`, `api/client.ts`, `api/audit.ts`, `api/claims.ts`, `api/rules.ts`, `api/workflow.ts`, `pages/AdminPanel.tsx`, `pages/Login.tsx`, `styles/admin.css` | `api/admin.ts` |
+| Docs and config | `docs/AI_GUARDS.md` | `README.md`, `backend/.env.example`, `docs/API_REFERENCE.md`, `AUDIT_LOG.md`, `DATA_FLOW.md`, `RULE_ENGINE.md`, `RULE_PIPELINE.md` | |
+
+`backend/.env` and `backend/outputs/` (databases, audit log, checkpoint) are ignored by git and never pushed.
+
+## Testing and checks
+
+| Check | Result |
+| --- | --- |
+| Backend suite (`python -m unittest discover -s tests -t .`) | 454 tests, 1 failure: the local R016 rule, not in this push |
+| New tests added | 32 (422 before, 454 now): accounts and sessions, roles, sign-in limit, audit of deletes and saves, reference-file checks, clinical filter, removed headers |
+| Route matrix (every route x anonymous / auditor / reviewer / admin) | Only health, `/api`, `/` and sign-in answer anonymous callers; roles enforced everywhere |
+| Frontend type-check and build | Pass |
+| Browser, against a throwaway backend | Sign-in, Remember me, password toggle, profile page, Users tab, confirmations, reference-data save and Audit Trail all work |
+| Demo loader `--verify` | 6 of 6 scenarios pass, audit ledger verified |
+| Real audit log | Verifies after anchoring |
+
+Browser checks ran against throwaway copies on ports 8001 and 8444, so the real `outputs/` data was not touched.
+
+## Known limitations and what is left out
+
+Left out of this push on purpose:
+
+- the R016 "New Rule" test entry in `backend/rules/rules.json`, which is why one test fails;
+- the deletion of the three `design-preview/*.html` files.
+
+Still open, to state in the Privacy and Security Note:
+
+- Refused requests (401/403) are not logged; only failed sign-ins are.
+- The sign-in limit is in memory, so a restart clears it; behind a reverse proxy, uvicorn must be told to trust forwarded addresses.
+- Plain HTTP and no security headers (`Content-Security-Policy` and others). Needed before any use outside localhost, more so because Remember me keeps a token in local storage.
+- SQLite files are not encrypted, and file permissions are not enforced on Windows.
+- The checkpoint key sits on the same machine as the audit log, so someone with full access to that machine could rewrite both.
+- The clinical-advice filter is a pattern list, not a guarantee; the deterministic fallback is the safety net.
+- Explanations call the model even for passing findings, and rule drafting sends example claims to the model. Fine with this synthetic data, not with real patient data.
+- No self-service password change or email reset.

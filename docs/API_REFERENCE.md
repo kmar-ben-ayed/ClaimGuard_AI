@@ -5,6 +5,13 @@ Errors always have the shape `{"error": "...", "code": "..."}`.
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/health` | Liveness + version |
+| POST | `/auth/login` | `{email, password}` -> `{token, expires_at, actor, display_name, role}`; the only `/api` route besides health that needs no token |
+| POST | `/auth/logout` | Revoke the caller's session |
+| GET | `/auth/me` | `{actor, role}` of the Bearer token |
+| GET | `/users` | All accounts, no password data. **Administrator** |
+| POST | `/users` | Create an account `{email, display_name, role, password}` (201). **Administrator** |
+| PATCH | `/users/{user_id}` | Change `display_name`, `role` or `active`. **Administrator** |
+| POST | `/users/{user_id}/password` | Set a new password `{password}`. **Administrator** |
 | GET | `/datasets/{split}?limit=` | Evaluate a built-in split (`development`, `validation`, `stress`), no audit write |
 | GET | `/claims?limit=` | Accumulated ingested claims + evaluations |
 | GET | `/claims/{claim_id}` | One ingested claim + its findings |
@@ -34,12 +41,18 @@ Errors always have the shape `{"error": "...", "code": "..."}`.
 | POST | `/config/{file}` | Save a reference file. **Admin token required**; `rules.json` is read-only here (409) |
 | GET / POST | `/rules`, `/rules/drafts`, ... | Rule catalogue and rule authoring, see [RULE_ENGINE.md](RULE_ENGINE.md#4-api) |
 
-Endpoints that change rules or reference data require the `X-Admin-Token` header (matching `CLAIMGUARD_ADMIN_TOKEN` on the server; if it is not set, they return 503). `X-Actor` names the admin in the audit log.
+## Authentication and roles
 
-All reviewer writes (`/reviews`, claim decisions, information requests, overrides, revalidation, and response intake) require `X-Reviewer-Token`, which the server maps to an audit identity from `CLAIMGUARD_REVIEWER_TOKENS` (JSON object of token to reviewer name). The server supplies timestamps and previous state. With no mapping configured, reviewer writes are disabled. The five persisted workflow categories are `PENDING_REVIEW`, `READY_TO_SUBMIT`, `REJECTED`, `WAITING_FOR_INFORMATION`, and `INFORMATION_RECEIVED`, independently of rule evaluation. Information requests use `delivery_status=recorded_not_sent`: they are not sent to a physician. Response intake records text and optional sender reference only after a reviewer reports that a response actually arrived; it does not authenticate the physician. The reviewer must explicitly re-evaluate the claim after receipt. Attachment upload, physician authentication, outbound delivery, and reviewer notifications require external integration.
+Every `/api` route except `/health`, `/api/health`, `/api` and `/auth/login` needs `Authorization: Bearer <token>`. The token is either a session from `/auth/login` or a server-configured token from `CLAIMGUARD_AUTH_TOKENS` (JSON object of token to `{actor, role}`, kept for break-glass access). Roles: `auditor` may only send GET requests; `reviewer` may also ingest, evaluate and record review decisions; `administrator` may also change rules, reference data and accounts.
+
+Accounts are created by an administrator (Admin > Users), or the first one with `python src/create_user.py --email admin@example.org --name "Admin One"`. If nobody can sign in to reset a password (for example the only administrator is locked out), run `python src/create_user.py --reset-password --email <email>` on the server: it sets a new password, clears the lockout, ends that account's sessions and writes `user_password_reset` to the audit log. Passwords are at least 12 characters and stored as salted scrypt hashes; sessions last 8 hours and only their SHA-256 is stored. Five wrong passwords lock an account for 15 minutes. Twenty failed sign-ins from one address within 10 minutes block sign-in from that address (429 `too_many_attempts`) until the window passes; the block is written to the audit log once (`login_rate_limited`). A role change, deactivation or new password ends that account's sessions at once. The last active administrator cannot be demoted or disabled. Sign-ins (successful and failed), sign-outs and account changes are written to the audit log under claim id `user:<user_id>`; a failed sign-in for an unknown email records only the SHA-256 of the address, and no password is ever logged.
+
+Endpoints that change rules, reference data, claims or accounts require the administrator role. The acting person recorded in the audit log is always the signed-in account; no header or body field can set it.
+
+All reviewer writes (`/reviews`, claim decisions, information requests, overrides, revalidation, and response intake) require the reviewer or administrator role; the audit identity is the signed-in account. The server supplies timestamps and previous state. The five persisted workflow categories are `PENDING_REVIEW`, `READY_TO_SUBMIT`, `REJECTED`, `WAITING_FOR_INFORMATION`, and `INFORMATION_RECEIVED`, independently of rule evaluation. Information requests use `delivery_status=recorded_not_sent`: they are not sent to a physician. Response intake records text and optional sender reference only after a reviewer reports that a response actually arrived; it does not authenticate the physician. The reviewer must explicitly re-evaluate the claim after receipt. Attachment upload, physician authentication, outbound delivery, and reviewer notifications require external integration.
 
 Review body: `claim_id, rule_id (R + digits), action (confirm_issue | dismiss_with_reason | request_information | mark_corrected_for_recheck), actor, reason, created_at, original_status`.
 
-Common error codes: `invalid_claim` 422, `request_validation_error` 422, `body_too_large` 413, `claims_not_found` 404, `rule_not_found` 404, `rule_not_active` 404, `dataset_not_found` 404, `draft_in_progress` 409, `too_many_drafts` 429, `audit_unavailable` 503, `audit_integrity_error` 503, `invalid_document` 422, `document_too_large` 422, `document_not_found` 404, `evidence_unavailable` 503.
+Common error codes: `invalid_claim` 422, `request_validation_error` 422, `body_too_large` 413, `claims_not_found` 404, `rule_not_found` 404, `rule_not_active` 404, `dataset_not_found` 404, `draft_in_progress` 409, `too_many_drafts` 429, `audit_unavailable` 503, `audit_integrity_error` 503, `invalid_document` 422, `document_too_large` 422, `document_not_found` 404, `evidence_unavailable` 503, `authentication_required` 401, `login_failed` 401, `forbidden` 403, `weak_password` 422, `invalid_email` 422, `email_taken` 409, `last_administrator` 409, `user_not_found` 404, `too_many_attempts` 429.
 
-Legacy routes under `/api/*` (health, datasets, fhir validate/ingest/export) are kept for the first static UI.
+Legacy routes under `/api/*` (health, datasets, fhir validate/ingest/export) are kept for the first static UI and need the same Bearer token as `/api/v1`.

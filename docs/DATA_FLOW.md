@@ -58,7 +58,7 @@ sequenceDiagram
     API-->>UI: explanation + recommendation + assessment
 
     R->>UI: Choose action + reason
-    UI->>API: POST /api/v1/reviews (X-Actor header)
+    UI->>API: POST /api/v1/reviews (Bearer sign-in token)
     API->>AUD: log_human_decision (reason stored as SHA-256 hash)
     API-->>UI: 201 audit_index + entry_hash
     UI->>API: GET /api/v1/audit/verify

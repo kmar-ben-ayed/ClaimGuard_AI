@@ -645,7 +645,6 @@ save now needs the admin token.
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `CLAIMGUARD_ADMIN_TOKEN` | unset, so admin changes are **disabled** | Shared token (at least 16 characters) sent as `X-Admin-Token` |
 | `CLAIMGUARD_RULES_DB` | `outputs/rules.sqlite3` | Rule spec and draft database |
 | `RULE_DRAFTER_MODEL` | `OPENAI_MODEL` | Model for the drafter (should be good at following JSON instructions) |
 | `RULE_INDEPENDENT_READING` | `off` | `off`, `advice` or `block` (see "The optional second reading") |

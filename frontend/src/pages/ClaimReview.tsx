@@ -241,6 +241,7 @@ export default function ClaimReview({ claimId }: ClaimReviewProps) {
   const location = useLocation();
   const inspectorRef = useRef<HTMLElement>(null);
   const [queue, setQueue] = useState<string[] | null>(null);
+  const [claimNavigationDirection, setClaimNavigationDirection] = useState<'next' | 'previous' | null>(null);
   const [fhirStatus, setFhirStatus] = useState('');
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -273,6 +274,10 @@ export default function ClaimReview({ claimId }: ClaimReviewProps) {
   useEffect(() => {
     setApprovalNotice((location.state as { workflowNotice?: { claimId: string; state: WorkflowState } } | null)?.workflowNotice ?? null);
   }, [location.key, location.state]);
+
+  useEffect(() => {
+    if (loaded?.claim.claim_id === claimId) setClaimNavigationDirection(null);
+  }, [claimId, loaded?.claim.claim_id]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -395,7 +400,10 @@ export default function ClaimReview({ claimId }: ClaimReviewProps) {
   const position = queue ? queue.indexOf(claim.claim_id) : -1;
   const previousId = queue && position > 0 ? queue[position - 1] : null;
   const nextId = queue ? ((position >= 0 ? queue[position + 1] : queue.find((id) => id !== claim.claim_id)) ?? null) : null;
-  const openClaim = (id: string) => navigate(`/app/claims/${encodeURIComponent(id)}`);
+  const openClaim = (id: string, direction: 'next' | 'previous') => {
+    setClaimNavigationDirection(direction);
+    navigate(`/app/claims/${encodeURIComponent(id)}`);
+  };
   // After a decision: the reviewer stays on this claim, and Next leads to a claim still pending.
   const refreshQueue = () => {
     invalidateReviewQueue();
@@ -556,8 +564,8 @@ export default function ClaimReview({ claimId }: ClaimReviewProps) {
 
   return (
     <div className="review-page">
-      {showingPreviousClaim && (
-        <p className="review-page-transition" role="status">Decision recorded. Opening the next claim…</p>
+      {showingPreviousClaim && claimNavigationDirection && (
+        <p className="review-page-transition" role="status">Heading to the {claimNavigationDirection} claim…</p>
       )}
       <div className="review-bar">
         <div className="review-bar-nav">
@@ -567,10 +575,10 @@ export default function ClaimReview({ claimId }: ClaimReviewProps) {
               <span className="review-queue-pos">
                 {position >= 0 ? `${position + 1} of ${queue.length} in the queue` : `${queue.length} in the queue`}
               </span>
-              <button type="button" className="button-secondary" disabled={!previousId} onClick={() => previousId && openClaim(previousId)}>
+              <button type="button" className="button-secondary" disabled={!previousId} onClick={() => previousId && openClaim(previousId, 'previous')}>
                 Previous
               </button>
-              <button type="button" className="button-secondary" disabled={!nextId} onClick={() => nextId && openClaim(nextId)}>
+              <button type="button" className="button-secondary" disabled={!nextId} onClick={() => nextId && openClaim(nextId, 'next')}>
                 Next claim
               </button>
             </>

@@ -20,6 +20,45 @@ http://localhost:8443 and sign in:
 - Email: `admin@example.org`
 - Password: `ChangeMe-Admin-2026`
 
+### Optional: turn on the AI features
+
+Without an LLM key everything works, but explanations come from the deterministic fallback and
+new rules cannot be drafted on the **Rules** page. To use a real model, create a file named `.env`
+in the project folder (next to `docker-compose.yml`, **not** in `backend\`):
+
+```powershell
+notepad .env
+```
+
+Notepad asks to create the file: answer yes, paste these three lines with your own key, save and close:
+
+```
+OPENAI_API_KEY=<your key>
+OPENAI_BASE_URL=https://integrate.api.nvidia.com/v1
+OPENAI_MODEL=meta/llama-3.2-11b-vision-instruct
+```
+
+Rule drafting uses its own model, set by two more optional lines. Their defaults are the tested
+settings, so with NVIDIA you can leave them out:
+
+```
+RULE_DRAFTER_MODEL=nvidia/nemotron-3-super-120b-a12b
+RULE_FULL_LANGUAGE_FALLBACK=false
+```
+
+Any OpenAI-compatible provider works. For OpenAI itself use `OPENAI_BASE_URL=https://api.openai.com/v1`,
+a model such as `gpt-4o-mini`, **and** `RULE_DRAFTER_MODEL=gpt-4o-mini`: the default drafter only exists
+on NVIDIA. The file is ignored by Git, so the key is never committed.
+Then start (or restart) the app:
+
+```powershell
+docker compose up --build
+```
+
+To check it worked, open a claim and click a failed finding so its explanation loads, then open
+**Audit Trail**: the `AI_EXPLANATION` event names your model (for example
+`meta/llama-3.2-11b-vision-instruct explanation recorded`) instead of the fallback.
+
 Run the backend test suite (about 5 minutes, expect `517 passed`):
 
 ```powershell

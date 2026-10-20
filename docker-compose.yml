@@ -46,6 +46,9 @@ services:
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://integrate.api.nvidia.com/v1}
       OPENAI_MODEL: ${OPENAI_MODEL:-meta/llama-3.2-11b-vision-instruct}
+      # Rule drafting, with the tested settings (backend/.env.example). The default drafter is on NVIDIA's endpoint.
+      RULE_DRAFTER_MODEL: ${RULE_DRAFTER_MODEL:-nvidia/nemotron-3-super-120b-a12b}
+      RULE_FULL_LANGUAGE_FALLBACK: ${RULE_FULL_LANGUAGE_FALLBACK:-false}
     ports:
       - "127.0.0.1:${CG_API_PORT:-8000}:8000"
 

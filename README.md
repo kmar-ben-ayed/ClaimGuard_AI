@@ -22,6 +22,16 @@ docker compose up --build
 
 Open **http://localhost:8443** and sign in with `admin@example.org` / `ChangeMe-Admin-2026`.
 Run the test suite with `docker compose --profile test run --rm tests`.
+
+**AI features (optional).** The app runs fully without an LLM, using deterministic fallback explanations. To turn on model explanations and rule drafting, create a `.env` file next to `docker-compose.yml` (Git ignores it) with:
+
+```
+OPENAI_API_KEY=<your key>
+OPENAI_BASE_URL=https://integrate.api.nvidia.com/v1
+OPENAI_MODEL=meta/llama-3.2-11b-vision-instruct
+```
+
+then run `docker compose up --build` again. Rule drafting defaults to the tested setup (`RULE_DRAFTER_MODEL=nvidia/nemotron-3-super-120b-a12b`, `RULE_FULL_LANGUAGE_FALLBACK=false`). Any OpenAI-compatible endpoint works; with a provider other than NVIDIA, also set `RULE_DRAFTER_MODEL` to one of its models. Details: [docs/RUNNING.md](docs/RUNNING.md).
 Step-by-step guide (Windows PowerShell, manual setup, troubleshooting): [docs/RUNNING.md](docs/RUNNING.md).
 
 > The built-in passwords and keys are for local testing only. Ports 8443 or 8000 taken? Set `CG_WEB_PORT` / `CG_API_PORT` first (see [docs/RUNNING.md](docs/RUNNING.md)).

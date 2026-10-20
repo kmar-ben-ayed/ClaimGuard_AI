@@ -1,4 +1,4 @@
-# ClaimGuard for testers: the whole app with one command.
+# ClaimGuard for testers: the whole app with one command (full guide: docs/RUNNING.md).
 #
 #   docker compose up --build              then open http://localhost:8443
 #   docker compose --profile test run --rm tests     run the backend test suite

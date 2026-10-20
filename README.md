@@ -1,178 +1,559 @@
 # ClaimGuard AI : Trustworthy Agentic Copilot for Healthcare Claim Pre-Validation
 
+[![Tests](https://github.com/kmar-ben-ayed/CSTAM_HealthTech/actions/workflows/postgres.yml/badge.svg?branch=db_integration_hitl_rag)](https://github.com/kmar-ben-ayed/CSTAM_HealthTech/actions/workflows/postgres.yml)
+
 Challenge **CSTAM-VELODOC** (CSTAM 3.0 x Velodoc)
 
-ClaimGuard AI ingests **synthetic** healthcare claim packages (FHIR R4 JSON, CSV, normalised JSONL), validates them against a fictional payer-rule catalogue (R001-R015), explains each finding with evidence-grounded AI, routes uncertain / high-severity cases to a human reviewer, and records everything in a tamper-evident audit log.
+ClaimGuard AI ingests **synthetic** healthcare claim packages (FHIR R4 JSON, CSV, normalised JSONL), validates them against a fictional payer-rule catalogue (R001-R015), explains each finding with evidence-grounded AI, routes uncertain or high-severity cases to a human reviewer, and records everything in a tamper-evident audit log.
 
 > Synthetic data only. The system never makes clinical decisions or approves payment.
 
-## Phase 1 coverage
+**Key idea: rules decide, AI explains, humans approve.** The LLM cannot change a verdict, a severity or the human-review flag. Invalid AI output is replaced by a deterministic fallback, and every decision lands in a hash-chained audit log.
 
-| Requirement (points) | Where |
-|---|---|
-| Data ingestion & normalisation (15) | `backend/src/normalisation/`, `api_app/services.py` -> [docs/INGESTION.md](docs/INGESTION.md) |
-| Deterministic & AI rule engine (15) | `backend/src/rule_engine/`, `backend/src/rule_authoring/`, `backend/src/AI_agent/` -> [docs/RULES_CATALOGUE.md](docs/RULES_CATALOGUE.md), [docs/RULE_ENGINE.md](docs/RULE_ENGINE.md) |
-| Explainability & structured output (10) | [docs/FINDINGS_SCHEMA.md](docs/FINDINGS_SCHEMA.md), AI guards: [docs/AI_GUARDS.md](docs/AI_GUARDS.md) |
-| Audit log engine (10) | `backend/src/audit/` -> [docs/AUDIT_LOG.md](docs/AUDIT_LOG.md) |
-| Architecture & data flow | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/DATA_FLOW.md](docs/DATA_FLOW.md) |
+## Quick start
 
-## Architecture in one picture
+Needs only **Git** and **Docker Desktop**.
+
+```bash
+git clone --branch db_integration_hitl_rag https://github.com/kmar-ben-ayed/CSTAM_HealthTech.git
+cd CSTAM_HealthTech
+docker compose up --build
+```
+
+Open **http://localhost:8443** and sign in with `admin@example.org` / `ChangeMe-Admin-2026`.
+Run the test suite with `docker compose --profile test run --rm tests`.
+Step-by-step guide (Windows PowerShell, manual setup, troubleshooting): [docs/RUNNING.md](docs/RUNNING.md).
+
+> The built-in passwords and keys are for local testing only.
+
+---
+
+## Contents
+
+1. [Quick start](#quick-start)
+2. [Feature status at a glance](#feature-status-at-a-glance)
+3. [Architecture](#architecture)
+4. [Phase 1: Core MVP](#phase-1-core-mvp)
+5. [Phase 2: Integration and testing](#phase-2-integration-and-testing)
+6. [Bonus features](#bonus-features)
+7. [Installation and run](#installation-and-run)
+8. [Project structure](#project-structure)
+9. [Documentation index](#documentation-index)
+10. [Known limitations](#known-limitations)
+11. [Team](#team)
+
+---
+
+## Feature status at a glance
+
+| Phase | Requirement | Points | Status |
+|---|---|---|---|
+| 1 | Data ingestion & normalisation | 15 | ✅ Done |
+| 1 | Deterministic & AI rule engine | 15 | ✅ Done |
+| 1 | Explainability & structured output | 10 | ✅ Done |
+| 1 | Audit log engine | 10 | ✅ Done |
+| 2 | Detection quality & benchmark performance | 15 | ✅ Done (F1 = 1.00 on every split) |
+| 2 | Human-in-the-loop & escalation logic | 10 | ✅ Done |
+| 2 | Privacy, security & safety guards | 5 | ✅ Done |
+| 3 | Quality of interface / usability | 10 | ✅ React reviewer UI (see [Frontend](#frontend)) |
+| Bonus | Multi-format attachment parsing (OCR / RAG for PDFs) | 2 | ✅ Done |
+| Bonus | Dynamic payer-rule management GUI / API | 2 | ✅ Done |
+| Bonus | Cryptographic / local ledger audit log security | 2 | ✅ Done |
+| Bonus | Active learning feedback loop from human overrides | 2 | 🟡 Partial |
+| Bonus | Real-time async streaming REST / WebSocket API | 2 | ❌ Not implemented |
+
+```mermaid
+mindmap
+  root((ClaimGuard AI))
+    Phase 1
+      Ingestion FHIR / CSV / JSONL
+      Rule engine R001-R015
+      Structured findings + AI explanation
+      Hash-chained audit log
+    Phase 2
+      Benchmark: F1 1.00, 0 false alarms
+      Human review workflow + escalation
+      Accounts, roles, AI guards
+    Bonus
+      PDF evidence retrieval RAG + OCR
+      Rule authoring in plain English
+      HMAC checkpoint for the ledger
+      Rule track record from author corrections
+```
+
+---
+
+## Architecture
 
 ```mermaid
 flowchart LR
-    UI["React reviewer UI"] --> API["FastAPI"]
-    API --> NORM["FHIR / CSV / JSONL<br/>normalisation"]
-    NORM --> RULES["Deterministic rule engine<br/>R001-R015"]
-    RULES --> AI["Grounded AI explanation<br/>validated + fallback"]
-    RULES --> AUDIT[("Hash-chained audit log")]
-    AI --> AUDIT
-    UI -->|"review decision"| AUDIT
+    subgraph Client
+        UI["React + TypeScript<br/>reviewer UI"]
+    end
+
+    subgraph API["FastAPI (/api/v1)"]
+        AUTH["Sign-in + roles<br/>auditor / reviewer / admin"]
+        NORM["Normalisation<br/>FHIR R4 · CSV · JSONL"]
+        RULES["Deterministic rule engine<br/>R001-R015 + authored rules"]
+        CONF["Escalation + review priority<br/>rule track-record confidence"]
+        AI["Grounded AI explanation<br/>guards + deterministic fallback"]
+        HITL["Review workflow<br/>approve · reject · request info · override"]
+        RAG["Evidence retrieval<br/>PDF extract · OCR · BM25"]
+        AUTHOR["Rule authoring agent<br/>drafter + independent checks"]
+    end
+
+    subgraph Storage["PostgreSQL (system of record)"]
+        SQL[("claims · workflow · rules<br/>users · evidence")]
+        LEDGER[("Append-only audit chain<br/>+ HMAC-signed head")]
+    end
+
+    LLM["OpenAI-compatible LLM<br/>(optional, mock offline)"]
+
+    UI --> AUTH --> NORM --> RULES --> CONF --> AI
+    AI -.-> LLM
+    AUTHOR -.-> LLM
+    CONF --> HITL
+    UI --> HITL
+    UI --> RAG
+    UI --> AUTHOR
+    AUTHOR --> RULES
+    RULES --> SQL
+    RAG --> SQL
+    HITL --> SQL
+    RULES --> LEDGER
+    AI --> LEDGER
+    HITL --> LEDGER
+    AUTHOR --> LEDGER
 ```
 
-Key idea: **rules decide, AI explains.** The LLM cannot change a verdict, severity or the human-review flag; invalid output is replaced by a deterministic fallback.
+### End-to-end claim journey
 
-Rules are data, not code: each one is a JSON spec evaluated by the server. New rules are written in English. A drafting agent proposes a spec, and code checks it against an independent reading and generated edge cases before the rule can run ([docs/RULE_ENGINE.md](docs/RULE_ENGINE.md)).
+```mermaid
+sequenceDiagram
+    autonumber
+    actor R as Reviewer
+    participant UI as React UI
+    participant API as FastAPI
+    participant N as Normaliser
+    participant E as Rule engine
+    participant X as AI explainer
+    participant A as Audit log
 
-## Tech stack
+    R->>UI: Upload FHIR / CSV / JSONL package
+    UI->>API: POST /ingest/{fhir|csv|jsonl}
+    API->>N: Parse + normalise
+    N-->>API: Claims + rejected records (with reasons)
+    API->>E: Evaluate R001-R015
+    E-->>API: Findings (status, severity, evidence, confidence)
+    API->>A: claim_evaluated (hash-chained)
+    R->>UI: Open a FAIL / UNABLE_TO_ASSESS finding
+    UI->>API: POST /explanations
+    API->>X: Finding only (minimised, no free text)
+    X-->>API: Explanation (validated) or fallback
+    API->>A: explanation event (hash, no text)
+    R->>UI: Approve / reject / request info / override
+    UI->>API: POST /claims/{id}/workflow/decision
+    API->>E: Re-check blocking high-severity findings
+    API->>A: reviewer decision (reason hashed)
+    API-->>UI: New workflow state + audit index
+```
 
-Python 3.11+, FastAPI, Pydantic, Uvicorn, SQLite, OpenAI-compatible client (works with NVIDIA NIM / OpenAI) - React, TypeScript, Vite.
+More: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/DATA_FLOW.md](docs/DATA_FLOW.md).
 
-## Prerequisites
+---
 
-- Python 3.11+
-- Node.js 18+ and npm
+## Phase 1: Core MVP
+
+### 1. Data ingestion & normalisation (15 pts)
+
+- Accepts **FHIR R4 bundles** (JSON), **CSV packages** (claims, lines, coverage, authorizations, attachments) and **normalised JSONL**.
+- Every input is mapped to one internal claim shape (`backend/schemas/`); malformed records are rejected with a reason instead of crashing the batch.
+- Round trip: claims can be exported back to FHIR (`POST /fhir/export`).
+
+Code: `backend/src/normalisation/`, `backend/src/api_app/services.py` · Docs: [docs/INGESTION.md](docs/INGESTION.md)
+
+```mermaid
+flowchart LR
+    F["FHIR R4 bundle"] --> FA["fhir_adapter.py"]
+    C["CSV package<br/>claims · lines · coverage<br/>authorizations · attachments"] --> CJ["csv_to_jsonl.py"]
+    J["JSONL"] --> SS
+    FA --> SS["schema_subset.py<br/>validate shape"]
+    CJ --> SS
+    SS -->|valid| OK["Normalised claim"]
+    SS -->|invalid| REJ["Rejected record + reason"]
+```
+
+### 2. Deterministic & AI rule engine (15 pts)
+
+- 15 payer rules (R001-R015): missing fields, inconsistent dates, duplicates, coverage, authorization, unsupported codes, and more.
+- **Rules are data, not code**: each one is a JSON spec run by a small interpreter, so a rule can be added or changed without a deployment.
+- Five statuses: `PASS`, `FAIL`, `UNABLE_TO_ASSESS`, `NOT_APPLICABLE`, `NOT_IMPLEMENTED`.
+
+Code: `backend/src/rule_engine/` · Docs: [docs/RULES_CATALOGUE.md](docs/RULES_CATALOGUE.md), [docs/RULE_ENGINE.md](docs/RULE_ENGINE.md)
+
+### 3. Explainability & structured output (10 pts)
+
+Each finding is machine-readable JSON: claim ID, rule ID, status, severity, evidence paths and values, affected lines, confidence, and a suggested corrective action. The AI layer adds a plain-language explanation that is **checked against the evidence** before it is shown.
+
+Docs: [docs/FINDINGS_SCHEMA.md](docs/FINDINGS_SCHEMA.md), [docs/AI_GUARDS.md](docs/AI_GUARDS.md)
+
+### 4. Audit log engine (10 pts)
+
+An append-only PostgreSQL table where every event stores the SHA-256 of the previous one; database triggers refuse edits, deletions and any event that does not extend the chain. Evaluations, AI explanations, reviewer decisions, rule changes and evidence uploads are all recorded. `GET /audit/verify` checks the whole chain.
+
+Code: `backend/src/audit/` · Docs: [docs/AUDIT_LOG.md](docs/AUDIT_LOG.md)
+
+---
+
+## Phase 2: Integration and testing
+
+### 1. Detection quality & benchmark performance (15 pts)
+
+The rule engine is scored per (claim, rule) pair against the gold labels with `src/evaluate.py`. A `FAIL` is the positive class.
+
+| Split | Claims | Pairs scored | Precision | Recall | Issue F1 | Macro F1 (15 rules) | False-alarm rate | Status accuracy |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Validation | 150 | 2,250 | 1.00 | 1.00 | **1.00** | **1.00** | **0.00** | 1.00 |
+| Development | 400 | 6,000 | 1.00 | 1.00 | **1.00** | **1.00** | **0.00** | 1.00 |
+| Stress | 52 (50 labelled) | 750 | 1.00 | 1.00 | **1.00** | **1.00** | **0.00** | 1.00 |
+
+- **No valid claim is flagged** (0 false positives on 8,538 non-issue pairs), and no missed or false abstentions.
+- **Latency**: median **0.9 ms** per claim for all 15 rules (p95 1.9 ms, in-process, validation split).
+- The same metrics are live in the UI (**Analytics** page) through `GET /api/v1/quality/{split}`, which scores the current engine, including rules added at runtime.
+- The rule-authoring agent has its own reliability benchmark (`src/run_rule_benchmark.py`): it drafts ~35 rules from English text and checks each draft against the reference behaviour ([docs/RULE_ENGINE.md §6](docs/RULE_ENGINE.md)).
+
+Reproduce:
+
+```bash
+cd backend
+python src/run_baseline.py --input data/validation/claims.jsonl --output outputs/predictions.jsonl
+python src/evaluate.py --gold data/validation/expected_results.jsonl --pred outputs/predictions.jsonl --claims data/validation/claims.jsonl --output outputs/eval_validation.json
+```
+
+### 2. Human-in-the-loop & escalation logic (10 pts)
+
+Every `FAIL` or `UNABLE_TO_ASSESS` finding sets `requires_human_review`. On top of that, each finding gets **escalation reasons** and a **review priority** (severity × status × number of affected lines), so the review queue shows the riskiest claims first.
+
+```mermaid
+flowchart TD
+    F["Rule finding"] --> S{"Status?"}
+    S -->|PASS / NOT_APPLICABLE| NOREV["No review needed"]
+    S -->|FAIL / UNABLE_TO_ASSESS| REV["requires_human_review = true"]
+    REV --> CHK{"Escalation checks"}
+    CHK -->|"severity high / critical"| E1["high_severity"]
+    CHK -->|"no evidence"| E2["no_evidence"]
+    CHK -->|"evidence completeness < 0.5"| E3["low_evidence_completeness"]
+    CHK -->|"AI reply refused"| E4["ai_explanation_failed"]
+    CHK -->|"grounding < 0.5"| E5["weak_grounding"]
+    CHK -->|"text contradicts status"| E6["explanation_contradicts_status"]
+    E1 & E2 & E3 & E4 & E5 & E6 --> Q["Review queue<br/>sorted by review_priority"]
+```
+
+The claim then follows a persisted workflow. Each step needs a signed-in reviewer and a reason, and is written to the audit chain (the reason is stored as a hash).
+
+```mermaid
+stateDiagram-v2
+    [*] --> PENDING_REVIEW: claim evaluated
+    PENDING_REVIEW --> READY_TO_SUBMIT: approve (blocked while a high-severity FAIL remains)
+    PENDING_REVIEW --> REJECTED: reject with reason
+    PENDING_REVIEW --> WAITING_FOR_INFORMATION: request information
+    WAITING_FOR_INFORMATION --> INFORMATION_RECEIVED: record response
+    WAITING_FOR_INFORMATION --> REJECTED: reject
+    INFORMATION_RECEIVED --> PENDING_REVIEW: re-evaluate rules
+    INFORMATION_RECEIVED --> REJECTED: reject
+    PENDING_REVIEW --> PENDING_REVIEW: manual override (edit + justification) then revalidate
+    READY_TO_SUBMIT --> PENDING_REVIEW: undo approval
+    REJECTED --> PENDING_REVIEW: undo
+```
+
+- **Manual overrides**: a reviewer can correct claim values with a justification; the claim ID is immutable and the rules must be re-run before approval.
+- **Approval guard**: approval re-runs the current rules and is refused while a mandatory high-severity finding fails.
+- **Feedback logging**: decisions, overrides, information requests and responses are kept in the claim's history and in the audit log.
+
+Code: `backend/src/api_app/services.py` (review workflow), `backend/src/AI_agent/confidence.py` · UI: **Review Queue** and **Claim Review** pages.
+
+### 3. Privacy, security & safety guards (5 pts)
+
+```mermaid
+flowchart LR
+    U["User"] -->|"email + password<br/>(scrypt hash)"| LOGIN["Sign-in"]
+    LOGIN --> TOK["Session token<br/>(server keeps SHA-256 only)"]
+    TOK --> RBAC{"Role check"}
+    RBAC -->|auditor| RO["Read only"]
+    RBAC -->|reviewer| RV["Ingest · evaluate · review · evidence"]
+    RBAC -->|admin| AD["+ rules · reference data · accounts"]
+    RV --> MIN["Data minimisation<br/>finding only to the LLM"]
+    MIN --> LLM["LLM"]
+    LLM --> G["Output guards<br/>no clinical advice · no invented values<br/>valid JSON · status not contradicted"]
+    G -->|refused| FB["Deterministic fallback"]
+    G -->|ok| OUT["Explanation shown"]
+```
+
+| Area | What we do |
+|---|---|
+| Access control | Every `/api` route needs a sign-in; three roles with least privilege (auditor read-only, reviewer, administrator). All 60+ routes were checked for each role. |
+| Accounts | No self sign-up: an administrator creates the account or sends a one-time email invitation (the invitee sets their own password). Salted scrypt passwords; the server stores only a hash of the session token. Lockout is per account *and* client address, so nobody can lock someone else out. Identity in the audit log always comes from the sign-in, never a client header. |
+| Database | PostgreSQL with two logins: the API's login cannot alter tables or rewrite the audit log. During a database outage, claims and evidence stay readable from a local cache and every change is refused (`503`). |
+| Data minimisation | The LLM receives the finding, not the full clinical record. Audit events store hashes of free text (reasons, explanations), and API responses use per-event allowlists. |
+| Prompt / AI guards | Clinical advice, invented values, malformed JSON and contradictions of the rule status are refused and replaced by a deterministic fallback. PDF text used as evidence is sanitised and flagged for injection attempts. |
+| Malformed FHIR | Bad records are rejected with a reason; the rest of the batch continues. |
+| Error handling | Typed API errors (`401`, `403`, `409 invalid_transition`, `422`, `503`) with readable messages, no stack traces to the client. |
+
+Docs: [docs/AI_GUARDS.md](docs/AI_GUARDS.md), [docs/AUDIT_LOG.md](docs/AUDIT_LOG.md) (threat model), [docs/CHANGELOG.md](docs/CHANGELOG.md) (access control and accounts).
+
+### Phase 2 deliverables
+
+| Deliverable | Where |
+|---|---|
+| Test evaluation report (detection metrics, F1, false-positive rate, latency, limitations) | [Detection quality](#1-detection-quality--benchmark-performance-15-pts) above, `src/evaluate.py` output, live **Analytics** page, [Known limitations](#known-limitations) |
+| Privacy & security note (threat model, access control, least privilege, auditability) | [Privacy, security & safety guards](#3-privacy-security--safety-guards-5-pts) above, [docs/AUDIT_LOG.md](docs/AUDIT_LOG.md), [docs/AI_GUARDS.md](docs/AI_GUARDS.md), [docs/CHANGELOG.md](docs/CHANGELOG.md) |
+| Automated tests | 517 backend tests in `backend/tests/`, run against PostgreSQL (no real model calls); CI on every push |
+
+---
+
+## Bonus features
+
+### ✅ Multi-format attachment parsing (OCR / RAG for PDF clinical notes)
+
+When a reviewer opens a `FAIL` or `UNABLE_TO_ASSESS` finding, the inspector searches **that claim's own** attached PDFs and shows the most relevant passages with factual signals: patient match, service-date relation, identifiers found, a status hint (approved / denied / final) and a prompt-injection flag. Retrieval **never changes** a rule result, severity or score, and works offline.
+
+```mermaid
+flowchart LR
+    PDF["Claim PDF"] --> EX["Text extraction<br/>pypdf"]
+    EX -->|"scanned page"| OCR["OCR<br/>(optional Tesseract)"]
+    EX --> CH["Chunk + sanitise"]
+    OCR --> CH
+    CH --> ST[("evidence.sqlite3")]
+    FND["Finding + claim"] --> QRY["Query from rule evidence<br/>IDs · dates · codes"]
+    QRY --> RANK["BM25 + identifier / date boosts<br/>(optional embedding re-rank)"]
+    ST --> RANK
+    RANK --> SIG["Signals: patient match, date relation,<br/>status hint, injection flag"]
+    SIG --> UIP["Supporting passages in the UI"]
+```
+
+- Attach PDFs on the claim page (**Documents** panel) or via `POST /api/v1/claims/{claim_id}/documents`; search with `POST /api/v1/claims/evidence`.
+- Six demo PDFs cover the tricky cases (authorization letter, draft vs final, wrong patient, prompt injection, scanned image, unrelated note): `python src/load_demo_documents.py`.
+
+Docs: [docs/EVIDENCE_RAG.md](docs/EVIDENCE_RAG.md)
+
+### ✅ Dynamic payer-rule management GUI / API
+
+Administrators write a new rule **in plain English** on the **Rules** page. A drafting agent turns it into a JSON spec, and plain code checks it against an independent reading and generated edge cases before it can run. Rules can be activated, revised and deactivated at runtime, with every change audited.
+
+```mermaid
+flowchart LR
+    A["Admin writes rule<br/>in English"] --> D["Drafting agent<br/>JSON spec"]
+    D --> C["Code checks<br/>edge cases · independent reading"]
+    C -->|"missing data?"| Q["Questions to the author"]
+    Q --> D
+    C --> RB["Readback for confirmation"]
+    RB -->|confirm| ACT["Active rule<br/>(audited)"]
+    RB -->|correct| D
+```
+
+API: `/api/v1/rules`, `/api/v1/rules/drafts/*` (admin only). Docs: [docs/RULE_PIPELINE.md](docs/RULE_PIPELINE.md), [docs/RULE_ENGINE.md](docs/RULE_ENGINE.md)
+
+### ✅ Cryptographic / local ledger audit log security
+
+- SHA-256 hash chain over canonical JSON (index, timestamp, event, claim, actor, payload, previous hash).
+- **HMAC-SHA-256 signed head** (`audit.anchors`), made with a key that never enters the database, detects truncation and full chain rebuilds that a plain chain cannot.
+- Append-only tables enforced by database triggers (even for the owner), a trigger that refuses forks, a full re-check before each append, and events committed in the same transaction as the head that covers them; a mismatch blocks writes instead of silently repairing.
+- The **Audit Trail** page shows the verification state and never shows "Verified" without a trusted checkpoint.
+
+Docs: [docs/AUDIT_LOG.md](docs/AUDIT_LOG.md)
+
+### 🟡 Active learning feedback loop (partial)
+
+A finding's confidence is the rule's **measured track record**: the 95% Wilson lower bound of how often the rule gave the right status on claims with a known outcome. For authored rules, those outcomes are the corrections and confirmed test claims the author gave while drafting, so human feedback directly changes the rule and its confidence. Reviewer overrides on live claims are logged but do not yet retrain or re-score rules automatically.
+
+Code: `backend/src/rule_engine/track_record.py`
+
+### ❌ Real-time async streaming REST / WebSocket API
+
+Not implemented. Long jobs (rule drafting) run in the background and return `202 Accepted`; the UI polls the draft state.
+
+---
 
 ## Installation and run
 
-### Backend
+### Tech stack
+
+Python 3.12+, FastAPI, Pydantic, Uvicorn, PostgreSQL 16 (psycopg 3), OpenAI-compatible client (works with NVIDIA NIM / OpenAI), pypdf · React, TypeScript, Vite · Docker Compose.
+
+### With Docker (recommended)
+
+See [Quick start](#quick-start). `docker compose up --build` starts PostgreSQL, the API (http://localhost:8000, docs at `/docs`) and the web app (http://localhost:8443). On first start the API creates the tables, its database login, the audit chain and the first administrator. `docker compose down -v` deletes all data.
+
+### Without Docker
+
+Prerequisites: Python 3.12+, Node.js 20+, and a PostgreSQL 16 server (the repository's `backend/docker-compose.db.yml` starts one). The full sequence, with Windows PowerShell commands, is in [docs/RUNNING.md](docs/RUNNING.md); in short:
 
 ```bash
 cd backend
-python -m venv .venv
-source .venv/bin/activate        # Windows: .venv\Scripts\activate
-pip install fastapi uvicorn pydantic openai python-dotenv httpx pytest   # or: pip install -r requirements.txt
-cp .env.example .env             # optional: add your API key
-python src/api.py --host 127.0.0.1 --port 8000
+python -m venv .venv && source .venv/bin/activate     # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+cp .env.example .env                                  # set the passwords and keys (see docs/RUNNING.md)
+docker compose -f docker-compose.db.yml up -d --wait
+PYTHONPATH=src python -m db.migrate                   # then create the cg_app login (docs/RUNNING.md, step 3c)
+python src/create_user.py --email admin@example.org --name "Admin"
+python src/api.py
 ```
-
-API docs: http://127.0.0.1:8000/docs - health: `GET /api/v1/health`.
-
-Without `OPENAI_API_KEY` the explanation layer uses the deterministic mock provider, so everything works offline.
-
-`.env` variables:
-
-| Variable | Purpose |
-|---|---|
-| `OPENAI_API_KEY` | LLM key (optional) |
-| `OPENAI_BASE_URL` | OpenAI-compatible endpoint (e.g. `https://integrate.api.nvidia.com/v1`) |
-| `OPENAI_MODEL` | Model name |
-| `CLAIMGUARD_AUDIT_LOG` | Audit log path (default `outputs/audit_log.jsonl`) |
-| `CLAIMGUARD_CORS_ORIGINS` | Comma-separated allowed origins |
-| `CLAIMGUARD_AUTH_TOKENS` | Optional break-glass Bearer tokens: JSON object of token (16+ characters) to `{actor, role}`. People normally sign in with accounts (see below) |
-| `CLAIMGUARD_AUDIT_CHECKPOINT_KEY` | HMAC key (32+ characters) for the audit checkpoint; required for the default audit log. See [docs/AUDIT_LOG.md](docs/AUDIT_LOG.md) |
-| `RULE_DRAFTER_MODEL`, `RULE_ORACLE_MODEL` | Models for rule drafting and the independent reading (default `OPENAI_MODEL`; use two different models) |
-| `RULE_REQUIRE_AUTHOR_CONFIRMATION` | `true` (default): a checked rule waits for the author to confirm its readback |
-| `RULE_DRAFTS_PER_HOUR` | Rate limit on rule drafts (default 20) |
-| `EVIDENCE_EMBEDDINGS` | `true` re-ranks evidence passages with embeddings (needs `OPENAI_API_KEY`); default off, lexical retrieval only |
-| `EVIDENCE_EMBEDDING_MODEL` | Embedding model when `EVIDENCE_EMBEDDINGS=true` (default `text-embedding-3-small`) |
-
-### Frontend
 
 ```bash
 cd frontend
-npm install
-echo "VITE_API_BASE_URL=http://127.0.0.1:8000" > .env.local
-npm run dev
+npm ci
+npm run dev                                           # http://localhost:8443
 ```
 
-Open http://localhost:5173.
+Without `OPENAI_API_KEY` the explanation layer uses the deterministic mock provider, so everything works offline.
+
+<details>
+<summary><code>backend/.env</code> variables</summary>
+
+| Variable | Purpose |
+|---|---|
+| `DATABASE_URL` | PostgreSQL URL of the application login (`cg_app`). Required |
+| `MIGRATION_DATABASE_URL` | PostgreSQL URL of the schema owner, used only by `python -m db.migrate` and admin tools |
+| `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_PORT` | Settings for the local database container |
+| `CLAIMGUARD_AUDIT_CHECKPOINT_KEY` | HMAC key (32+ characters) for the audit chain's signed head; required. See [docs/AUDIT_LOG.md](docs/AUDIT_LOG.md) |
+| `CLAIMGUARD_AUDIT_CHECKPOINT_INITIALIZE` | `true` only for the very first start on an empty audit chain |
+| `INVITATION_OUTBOX_KEY` | Encrypts invitation links until they are emailed (Fernet key) |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM`, `SMTP_USERNAME`, `SMTP_PASSWORD` | Email delivery for invitations |
+| `FRONTEND_BASE_URL` | Where invitation links point (default `http://localhost:8443`) |
+| `CLAIMGUARD_CACHE_REFRESH_SECONDS` | How often the outage read cache is refreshed (default 60) |
+| `OPENAI_API_KEY`, `OPENAI_BASE_URL`, `OPENAI_MODEL` | LLM provider (optional) |
+| `CLAIMGUARD_CORS_ORIGINS` | Comma-separated allowed origins |
+| `CLAIMGUARD_AUTH_TOKENS` | Optional break-glass Bearer tokens: JSON object of token (16+ characters) to `{actor, role}` |
+| `RULE_DRAFTER_MODEL`, `RULE_ORACLE_MODEL` | Models for rule drafting and the independent reading (default `OPENAI_MODEL`) |
+| `RULE_REQUIRE_AUTHOR_CONFIRMATION` | `true` (default): a checked rule waits for the author to confirm its readback |
+| `RULE_DRAFTS_PER_HOUR` | Rate limit on rule drafts (default 20) |
+| `EVIDENCE_EMBEDDINGS`, `EVIDENCE_EMBEDDING_MODEL` | Optional embedding re-ranking of evidence passages |
+
+</details>
+
+Optional OCR for scanned PDFs: `pip install pytesseract pdf2image` (or `pymupdf`) plus the Tesseract binary. Without it, scanned pages get an `ocr_unavailable` warning.
+
+#### Frontend
+
+| Page | Purpose |
+|---|---|
+| Dashboard / Analytics | Workload, workflow states, live detection metrics per split |
+| Ingest | Upload FHIR / CSV / JSONL, see accepted and rejected records |
+| Review Queue | Claims needing review, ordered by priority |
+| Claim Review | Findings, AI explanation, evidence passages, documents, decisions and overrides |
+| Rules | Rule catalogue and plain-English rule authoring (admin) |
+| Audit Trail | Event list and chain verification |
+| Admin | Users, roles and reference data |
 
 ### Command-line tools
 
+Run from `backend/` with the virtual environment active.
+
 ```bash
-cd backend
 python src/run_baseline.py --input data/development/claims.jsonl --output outputs/predictions.jsonl
 python src/evaluate.py --help
-python src/AI_agent/explain_rule_results.py --input outputs/predictions.jsonl --output outputs/explanations.jsonl
-python src/audit/audit.py --log outputs/audit_log.jsonl      # verify audit chain
 python src/run_rule_benchmark.py --set all                    # rule-authoring reliability (uses model calls)
 python src/load_demo_documents.py                             # load the six evidence-retrieval demo PDFs
-python src/load_demo_documents.py --verify                    # check the six demo scenarios end to end (isolated)
+python src/load_demo_documents.py --verify                    # check the six demo scenarios in a scratch database
+PYTHONPATH=src python -m db.migrate                           # apply database migrations
+PYTHONPATH=src python -m db.import_sqlite                     # move data from an older SQLite install (dry run; add --apply)
+PYTHONPATH=src python -m audit.recover_checkpoint --help      # operator recovery for the audit chain's signed head
 ```
+
+Backups (PowerShell): `scripts/backup.ps1` and `scripts/restore_drill.ps1` (restores into a scratch database and verifies the audit chain).
 
 ### Tests
 
 ```bash
-cd backend
-python -m pytest tests          # or: python -m unittest discover -s tests -t .
+docker compose --profile test run --rm tests
 ```
 
-The tests never call a real model (they use scripted ones) and never modify `backend/rules/`.
+Or against any throwaway PostgreSQL whose database name ends in `_test`:
 
-## Quick check
+```bash
+cd backend
+TEST_DATABASE_URL=postgresql://postgres:testpw@127.0.0.1:55432/claimguard_test python -m pytest -q
+```
+
+Each app built by a test gets its own database, dropped at the end of the run. The tests never call a real model (they use scripted ones) and never modify `backend/rules/`. Without `TEST_DATABASE_URL`, the tests that need PostgreSQL are skipped.
+
+### Quick check
 
 ```bash
 curl http://127.0.0.1:8000/api/v1/health
-curl http://127.0.0.1:8000/api/v1/audit/verify
+curl -H "Authorization: Bearer <token>" http://127.0.0.1:8000/api/v1/audit/verify
 ```
-Then use the **Ingest** page of the UI (all endpoints are in [docs/API_REFERENCE.md](docs/API_REFERENCE.md)).
 
-## Evidence retrieval (RAG)
+All endpoints: [docs/API_REFERENCE.md](docs/API_REFERENCE.md).
 
-**Rules decide, AI explains, retrieval helps humans find evidence.** When a reviewer opens a FAIL or
-UNABLE_TO_ASSESS finding, the inspector searches that claim's own attached PDFs (and the claim's inline
-attachment text) and shows the most relevant passages with deterministic consistency signals: patient match,
-service-date relation, identifiers found, a status hint (approved / denied / final...) and an injection flag.
-It never changes a rule status, severity, `requires_human_review` or any score, and it works offline:
-lexical BM25 with identifier and date boosts is the baseline, embeddings are an optional re-ranker.
-
-- Attach PDFs on the claim page (**Documents** panel) or via `POST /api/v1/claims/{claim_id}/documents`.
-- Search runs on demand: `POST /api/v1/claims/evidence` with `{claim, rule_id}`; the finding is recomputed server-side.
-- Install: `pypdf` (in `requirements.txt`). Optional OCR for scanned PDFs: `pip install pytesseract pdf2image`
-  (or `pymupdf`) plus the Tesseract binary; without it, scanned pages get an `ocr_unavailable` warning.
-  Dev-only, to regenerate the demo PDFs: `pip install reportlab`, then `python src/load_demo_documents.py --generate`.
-- Demo: `python src/load_demo_documents.py`, then open the claims listed in `backend/data/demo_documents/manifest.json`.
-
-Details, privacy model and the demo script: [docs/EVIDENCE_RAG.md](docs/EVIDENCE_RAG.md).
+---
 
 ## Project structure
 
 ```
+docker-compose.yml         # the whole app for testers: database, API, web app (+ test profile)
 backend/
   src/
     api.py                 # uvicorn launcher
-    api_app/               # FastAPI app, routes, schemas, services
+    api_app/               # FastAPI app, routes, schemas, services, accounts, invitations, read cache, security
+    db/                    # PostgreSQL connection, migration runner, SQLite import
     normalisation/         # fhir_adapter, csv_to_jsonl, schema_subset
-    rule_engine/           # rule language, checks, interpreter, spec store, engine_core
+    rule_engine/           # rule language, interpreter, spec store, track record, engine_core
     rule_authoring/        # drafter agent, edge cases, oracle, checks, workflow
     rule_benchmark/        # authoring reliability benchmark (+ run_rule_benchmark.py)
-    AI_agent/              # llm_adapter, confidence, explain_rule_results
-    audit/                 # hash-chained audit log
-    evidence_rag/          # supporting-evidence retrieval: PDF extract, chunk, store, query, rank, signals
-    run_baseline.py, evaluate.py, make_review.py
-  rules/  schemas/  data/  # rule catalogue + reference_specs.json, claim schema, datasets, demo_documents/
-  outputs/                 # runtime state: rules.sqlite3 (rule specs, drafts), audit log, ingestion, evidence.sqlite3
+    AI_agent/              # llm_adapter (guards), confidence / escalation, explain_rule_results
+    audit/                 # hash-chained audit log (PostgreSQL) + signed head
+    evidence_rag/          # PDF extract, OCR, chunk, sanitise, store, query, rank, signals
+    review/                # review thresholds
+    run_baseline.py, evaluate.py, create_user.py, load_demo_documents.py, ...
+  db/migrations/           # SQL schema
+  docker/                  # container start-up (migrate, logins, first admin)
+  scripts/                 # backup and restore drill
+  rules/  schemas/  data/  # rule catalogue, claim schema, datasets (development / validation / stress), demo PDFs
   tests/
 frontend/
-  src/{api,components,hooks,pages}
-docs/
+  src/{api,components,hooks,pages,styles}
+docs/                      # documentation; docs/assets holds the design brief
+design/                    # dashboard design mockups (HTML)
+samples/test-pdfs/         # sample PDFs for evidence retrieval
 ```
 
-## Known limitations (Phase 1)
+---
 
-- Rules are deterministic only; AI explains but does not detect.
-- Confidence scores are heuristic, not calibrated.
-- Everyone signs in with an account an administrator creates (Admin > Users; the first one with `python src/create_user.py --email ... --name ...`). Three roles: auditor (read only), reviewer, administrator. The identity in the audit log always comes from the sign-in, never from a client header. There is no SSO, and the API is meant to run behind HTTPS before any use outside localhost.
-- Physician messaging, delivery, physician authentication, and reviewer notifications are not configured. A request is persisted with `delivery_status=recorded_not_sent` and moves the workflow to `WAITING_FOR_INFORMATION`; the UI clearly tells the reviewer it was not sent. A reviewer can record a response that actually arrived through an external channel. That record moves the claim to `INFORMATION_RECEIVED`, displays it in the review screen, and requires an explicit deterministic re-evaluation before the claim returns to `PENDING_REVIEW`. The sender reference is reviewer supplied and is not externally verified. Attachment upload is not supported.
-- Workflow categories are persisted independently from rule results: `PENDING_REVIEW` (Needs review), `READY_TO_SUBMIT`, `REJECTED`, `WAITING_FOR_INFORMATION`, and `INFORMATION_RECEIVED`. Legacy `REVALIDATION_REQUIRED` records are displayed as `PENDING_REVIEW`.
-- Audit chain is tamper-evident, not tamper-proof.
-- Evidence retrieval is lexical by default: it finds exact identifiers and dates well and paraphrases poorly. Status hints
-  are keyword hints near an identifier, not verdicts. OCR is optional and only as good as the scan. Retrieved text is
-  unverified and never feeds rule results or confidence.
+## Documentation index
+
+| Topic | Document |
+|---|---|
+| Architecture, data flow | [ARCHITECTURE.md](docs/ARCHITECTURE.md), [DATA_FLOW.md](docs/DATA_FLOW.md) |
+| Ingestion | [INGESTION.md](docs/INGESTION.md) |
+| Rules | [RULES_CATALOGUE.md](docs/RULES_CATALOGUE.md), [RULE_ENGINE.md](docs/RULE_ENGINE.md), [RULE_PIPELINE.md](docs/RULE_PIPELINE.md) |
+| Findings and AI | [FINDINGS_SCHEMA.md](docs/FINDINGS_SCHEMA.md), [AI_GUARDS.md](docs/AI_GUARDS.md) |
+| Evidence retrieval | [EVIDENCE_RAG.md](docs/EVIDENCE_RAG.md) |
+| Audit and security | [AUDIT_LOG.md](docs/AUDIT_LOG.md), [CHANGELOG.md](docs/CHANGELOG.md) |
+| API | [API_REFERENCE.md](docs/API_REFERENCE.md) |
+| Running the project | [RUNNING.md](docs/RUNNING.md) |
+| PostgreSQL, outages, backups | [POSTGRES_SETUP.md](docs/POSTGRES_SETUP.md) |
+
+---
+
+## Known limitations
+
+- The perfect scores are on the challenge's synthetic splits, whose rules are fully specified; real payer data would be messier.
+- Rules are deterministic; AI explains but does not detect.
+- Confidence is a rule's measured track record (Wilson lower bound), not a calibrated probability for a single claim.
+- Accounts are admin-created; there is no SSO. The API must run behind HTTPS before any use outside localhost.
+- Physician messaging is not connected: information requests are stored as `recorded_not_sent`, and the UI says so. A reviewer records a response that arrived through another channel.
+- The audit chain is tamper-evident, not tamper-proof: someone with superuser access to the database *and* the HMAC key could rebuild it.
+- Evidence retrieval is lexical by default: strong on identifiers and dates, weak on paraphrases. OCR is optional and only as good as the scan. Retrieved text never feeds rule results or confidence.
+- No streaming API yet; overrides are not yet fed back into rule confidence automatically.
+- During a PostgreSQL outage the app is read-only: claims and evidence come from a local cache, and sign-in and every change wait for the database ([docs/POSTGRES_SETUP.md](docs/POSTGRES_SETUP.md#when-postgresql-is-down)).
+- The Docker setup's built-in passwords and keys are for local testing; a real deployment must set its own and run behind HTTPS.
+
+---
 
 ## Team
 
--Marwen Agrebi
--Aya Gaha
--Ines Mtibaa
--Kmar Ben Ayed
+- Marwen Agrebi
+- Aya Gaha
+- Ines Mtibaa
+- Kmar Ben Ayed

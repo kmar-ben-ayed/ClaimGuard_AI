@@ -178,7 +178,7 @@ After this first successful start, open `backend\.env` again and delete the line
 - Ingest Data: upload `backend\data\development\claims.jsonl`; the claims appear under Claims.
 - Open a claim and make a review decision.
 - Audit Trail shows **Verified**.
-- Admin > Users > Invite: creates an invitation (sending the email needs SMTP settings in `.env`, see `docs\POSTGRES_SETUP.md`).
+- Admin > Users > Invite: creates an invitation (sending the email needs SMTP settings in `.env`, see [POSTGRES_SETUP.md](POSTGRES_SETUP.md)).
 - Outage mode: run `docker stop claimguard-db`. Claim pages still open; changes and sign-in say the database is unavailable. Run `docker start claimguard-db` and everything works again without restarting.
 
 ## 6. Run the automated tests
@@ -217,4 +217,4 @@ npm run build
 | Tests: `connection refused` | The test database was still starting; wait 5 seconds and run again |
 | Port 5432 or 8000 already in use | Stop the other PostgreSQL / program using it |
 
-More detail: `docs\POSTGRES_SETUP.md`.
+More detail: [POSTGRES_SETUP.md](POSTGRES_SETUP.md).

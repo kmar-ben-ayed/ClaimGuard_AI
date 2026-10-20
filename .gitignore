@@ -7,19 +7,14 @@ __pycache__/
 venv/
 ENV/
 
-# Environment files
+# Environment files (secrets): only the example is committed
 .env
 .env.*
 !.env.example
 
+# Runtime state and backups
 outputs/
 backups/
-.venv/
-__pycache__/
-.env
-*.pyc
-.env
-
 
 # Test and coverage
 .pytest_cache/
@@ -27,17 +22,12 @@ __pycache__/
 .coverage.*
 htmlcov/
 
-# Generated outputs
-outputs/*.jsonl
-outputs/*.json
-outputs/*.html
-!outputs/.gitkeep
-
 # OS/editor junk
 .DS_Store
 Thumbs.db
 .vscode/
 .idea/
+.claude/
 
 # Distribution/build
 build/

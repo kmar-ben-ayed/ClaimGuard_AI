@@ -1,0 +1,11 @@
+.venv/
+.venv-broken*/
+venv/
+outputs/
+backups/
+.env
+.env.*
+!.env.example
+**/__pycache__/
+*.pyc
+.pytest_cache/

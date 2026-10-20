@@ -1,5 +1,44 @@
 # Running ClaimGuard on a new PC
 
+## Quick start with Docker (recommended for testers)
+
+Only **Git** and **Docker Desktop** (started) are needed.
+
+```powershell
+git clone --branch db_integration_hitl_rag https://github.com/kmar-ben-ayed/CSTAM_HealthTech.git
+```
+```powershell
+cd CSTAM_HealthTech
+```
+```powershell
+docker compose up --build
+```
+
+The first build takes a few minutes. When the log shows `Uvicorn running`, open
+http://localhost:8443 and sign in:
+
+- Email: `admin@example.org`
+- Password: `ChangeMe-Admin-2026`
+
+Run the backend test suite (about 5 minutes, expect `517 passed`):
+
+```powershell
+docker compose --profile test run --rm tests
+```
+
+Stop: press `Ctrl+C` in the first window. Start again later with `docker compose up`.
+Delete everything (all data) and start fresh:
+
+```powershell
+docker compose down -v
+```
+
+The built-in passwords and keys are for local testing only. Ports used: 8443 (app) and 8000 (API).
+
+---
+
+## Manual setup (without Docker for the app)
+
 Commands are for **Windows PowerShell**. Run them one at a time (PowerShell 5.1 does not accept `&&`).
 
 ## 1. Install once

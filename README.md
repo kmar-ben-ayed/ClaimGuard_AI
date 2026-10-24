@@ -23,7 +23,7 @@ docker compose up --build
 Open **http://localhost:8443** and sign in with `admin@example.org` / `ChangeMe-Admin-2026`.
 Run the test suite with `docker compose --profile test run --rm tests`.
 
-**AI features (optional).** The app runs fully without an LLM, using deterministic fallback explanations. To turn on model explanations and rule drafting, create a `.env` file next to `docker-compose.yml` (Git ignores it) with:
+**AI features (optional).** The app runs fully without an LLM, using deterministic fallback explanations. To turn on model explanations and rule drafting, add these lines to `backend/.env` (create it if needed; Git ignores it, and Docker Compose reads it):
 
 ```
 OPENAI_API_KEY=<your key>

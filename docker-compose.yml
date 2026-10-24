@@ -8,7 +8,7 @@
 #
 # LOCAL TESTING ONLY. The passwords and keys below are public defaults so a tester needs no
 # setup. Never use them on a shared or public server: override them with environment
-# variables (or a .env file next to this one) instead.
+# variables (or a .env file next to this one) instead. AI keys go in backend/.env (see the backend service).
 
 name: claimguard
 
@@ -32,6 +32,12 @@ services:
     depends_on:
       db:
         condition: service_healthy
+    # Optional: AI explanations and rule drafting (the app works without them). The defaults are in
+    # backend/compose.env; your key and any changes go in backend/.env, which overrides them.
+    env_file:
+      - path: ./backend/compose.env
+      - path: ./backend/.env
+        required: false
     environment:
       MIGRATION_DATABASE_URL: postgresql://cg_owner:${CG_OWNER_PASSWORD:-local-owner-password}@db:5432/claimguard
       DATABASE_URL: postgresql://cg_app:${CG_APP_PASSWORD:-local-app-password}@db:5432/claimguard
@@ -42,13 +48,6 @@ services:
       ADMIN_NAME: Admin
       FRONTEND_BASE_URL: http://localhost:${CG_WEB_PORT:-8443}
       CLAIMGUARD_CORS_ORIGINS: http://localhost:${CG_WEB_PORT:-8443},http://127.0.0.1:${CG_WEB_PORT:-8443}
-      # Optional: AI explanations and rule drafting (the app works without them).
-      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
-      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://integrate.api.nvidia.com/v1}
-      OPENAI_MODEL: ${OPENAI_MODEL:-meta/llama-3.2-11b-vision-instruct}
-      # Rule drafting, with the tested settings (backend/.env.example). The default drafter is on NVIDIA's endpoint.
-      RULE_DRAFTER_MODEL: ${RULE_DRAFTER_MODEL:-nvidia/nemotron-3-super-120b-a12b}
-      RULE_FULL_LANGUAGE_FALLBACK: ${RULE_FULL_LANGUAGE_FALLBACK:-false}
     ports:
       - "127.0.0.1:${CG_API_PORT:-8000}:8000"
 

@@ -39,6 +39,8 @@ from db.sql import Sql
 
 
 BACKEND_ROOT = Path(__file__).resolve().parents[2]
+# How long one explanation request to the language model may take before the engine's text is used.
+EXPLANATION_TIMEOUT_SECONDS = 40.0
 DATASET_SPLITS = {
     "development": ("Development Suite", BACKEND_ROOT / "data" / "development" / "claims.jsonl"),
     "validation": ("Validation Suite", BACKEND_ROOT / "data" / "validation" / "claims.jsonl"),
@@ -914,8 +916,13 @@ class ExplanationService:
         elif os.environ.get("OPENAI_API_KEY"):
             model_name = os.environ.get("OPENAI_MODEL", "gpt-4o-mini")
             base_url = os.environ.get("OPENAI_BASE_URL") or None
+            # One attempt, no retries. Hosted models can queue a request for half a minute before
+            # answering (measured 3 s to over 60 s), so the attempt gets 40 s before the engine's
+            # text is used instead; the page shows the engine's text meanwhile once it is slow.
             provider = OpenAIExplanationProvider(
-                OpenAI(base_url=base_url), model_name=model_name
+                OpenAI(base_url=base_url, timeout=EXPLANATION_TIMEOUT_SECONDS, max_retries=0),
+                model_name=model_name,
+                timeout_seconds=EXPLANATION_TIMEOUT_SECONDS,
             )
             provider_label = model_name
             source = "llm" if needs_review else "skipped"

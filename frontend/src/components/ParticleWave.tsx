@@ -63,7 +63,7 @@ export default function ParticleWave({ active, className = '' }: { active: boole
     const colors = new Float32Array(count * 3);
     const base = new Float32Array(count * 2);
     const teal = new Color('#67E8F9');
-    const indigo = new Color('#818CF8');
+    const green = new Color('#34D399');
     const amber = new Color('#FBBF24');
     const mix = new Color();
     for (let row = 0, i = 0; row < ROWS; row++) {
@@ -75,7 +75,7 @@ export default function ParticleWave({ active, className = '' }: { active: boole
         positions[i * 3] = x;
         positions[i * 3 + 2] = z;
         const t = col / (COLS - 1);
-        mix.copy(teal).lerp(t < 0.5 ? indigo : amber, Math.abs(t - 0.5) * 1.3);
+        mix.copy(teal).lerp(t < 0.5 ? green : amber, Math.abs(t - 0.5) * 1.3);
         const fade = 0.4 + 0.6 * (1 - Math.abs(row / (ROWS - 1) - 0.5) * 2);
         colors[i * 3] = mix.r * fade;
         colors[i * 3 + 1] = mix.g * fade;

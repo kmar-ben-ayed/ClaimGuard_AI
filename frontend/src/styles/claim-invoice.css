@@ -570,7 +570,7 @@ input:focus-visible + .iv-drop { outline: 2px solid var(--accent); outline-offse
   inset: 0;
   border-radius: 12px;
   padding: 1px;
-  background: linear-gradient(110deg, rgba(103, 232, 249, 0) 0%, rgba(103, 232, 249, 0.75) 28%, rgba(129, 140, 248, 0.55) 48%, rgba(251, 191, 36, 0.45) 66%, rgba(103, 232, 249, 0) 86%);
+  background: linear-gradient(110deg, rgba(103, 232, 249, 0) 0%, rgba(103, 232, 249, 0.75) 28%, rgba(52, 211, 153, 0.55) 48%, rgba(251, 191, 36, 0.45) 66%, rgba(103, 232, 249, 0) 86%);
   background-size: 260% 100%;
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
   -webkit-mask-composite: xor;
@@ -683,6 +683,10 @@ input:focus-visible + .iv-drop { outline: 2px solid var(--accent); outline-offse
 /* Beside the side dock, centre over the content column (the shell's 153px offset), not the window. */
 @media (min-width: 761px) {
   .iv-decide { left: 153px; }
+}
+/* Below this width the bar would wrap "Sign" onto its own line; the key hints go first. */
+@media (max-width: 1100px) {
+  .iv-decide .iv-dbtn kbd { display: none; }
 }
 .iv-decide-in {
   pointer-events: auto;
@@ -1216,7 +1220,7 @@ textarea.iv-input { resize: vertical; }
 }
 .iv-paper::after {
   height: 5px;
-  background: linear-gradient(90deg, #0e7490 0%, #22d3ee 30%, #818cf8 65%, #fbbf24 100%);
+  background: linear-gradient(90deg, #0e7490 0%, #22d3ee 30%, #34d399 65%, #fbbf24 100%);
 }
 
 /* The shield glows in the claim's colour */
@@ -1254,7 +1258,7 @@ textarea.iv-input { resize: vertical; }
   border-color: transparent;
   background:
     linear-gradient(var(--surface), var(--surface)) padding-box,
-    linear-gradient(140deg, var(--accent), #818cf8 55%, #fbbf24) border-box;
+    linear-gradient(140deg, var(--accent), #34d399 55%, #fbbf24) border-box;
   box-shadow: 0 0 0 4px var(--accent-soft), 0 22px 44px -22px rgba(14, 116, 144, 0.5);
 }
 .iv-nb.is-fail { background: linear-gradient(140deg, #f87171, #dc2626); }
@@ -1263,7 +1267,7 @@ textarea.iv-input { resize: vertical; }
 .iv-nb.is-pass { background: linear-gradient(140deg, #34d399, #059669); }
 .iv-note.is-done .iv-nb { background: linear-gradient(140deg, #22d3ee, #0e7490); color: #ffffff; }
 .iv-fix {
-  background: linear-gradient(135deg, var(--accent-soft), color-mix(in srgb, #818cf8 9%, transparent));
+  background: linear-gradient(135deg, var(--accent-soft), color-mix(in srgb, #34d399 9%, transparent));
 }
 .iv-fn.is-fail { background: linear-gradient(140deg, #f87171, #dc2626); }
 .iv-fn.is-unable { background: linear-gradient(140deg, #fcd34d, #f59e0b); }
@@ -1274,8 +1278,8 @@ textarea.iv-input { resize: vertical; }
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), var(--iv-shadow-lg);
 }
 [data-theme='dark'] .iv-decide-in { background: linear-gradient(120deg, rgba(2, 6, 16, 0.94), rgba(18, 26, 58, 0.94)); }
-.iv-dbtn.is-primary:not([disabled]) { background: linear-gradient(120deg, #22d3ee, #67e8f9 55%, #a5b4fc); }
-.iv-btn.is-primary:not([disabled]) { background: linear-gradient(120deg, var(--accent), color-mix(in srgb, var(--accent) 70%, #818cf8)); }
+.iv-dbtn.is-primary:not([disabled]) { background: linear-gradient(120deg, #22d3ee, #67e8f9 55%, #6ee7b7); }
+.iv-btn.is-primary:not([disabled]) { background: linear-gradient(120deg, var(--accent), color-mix(in srgb, var(--accent) 70%, #34d399)); }
 
 @media (prefers-reduced-motion: reduce) {
 }

@@ -1,6 +1,7 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import type { CardRuleResult, ClaimCardData, ClaimStatus } from '../api/claimCards';
+import type { WorkflowState } from '../api/workflow';
 import '../styles/claim-card.css';
 
 // ── ClaimCard ──────────────────────────────────────────────────────────────
@@ -13,6 +14,14 @@ const STATUS_CLASS: Record<ClaimStatus, string> = {
   'Unable to assess': 'is-unable',
   'Needs review': 'is-review',
   Passed: 'is-passed',
+};
+
+// Once a reviewer has acted, the strip shows where the claim stands, not the rule result.
+const DECISION: Partial<Record<WorkflowState, { word: string; className: string }>> = {
+  READY_TO_SUBMIT: { word: 'Approved', className: 'is-passed is-decided' },
+  REJECTED: { word: 'Rejected', className: 'is-failed is-decided' },
+  WAITING_FOR_INFORMATION: { word: 'Waiting for info', className: 'is-unable is-decided' },
+  INFORMATION_RECEIVED: { word: 'Info received', className: 'is-review is-decided' },
 };
 
 const RESULT_WORD: Record<CardRuleResult, string> = {
@@ -35,31 +44,37 @@ function Leader({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-export default function ClaimCard({ claim, to }: { claim: ClaimCardData; to: string }) {
+export default function ClaimCard({ claim, to, workflowState }: { claim: ClaimCardData; to: string; workflowState?: WorkflowState }) {
   const shown = claim.findings.slice(0, MAX_FINDINGS);
   const hidden = claim.findings.length - shown.length;
+  const decision = workflowState ? DECISION[workflowState] : undefined;
 
   return (
-    <article className={`cg-card ${STATUS_CLASS[claim.status]}`} data-cg-card>
+    <article className={`cg-card ${decision?.className ?? STATUS_CLASS[claim.status]}`} data-cg-card>
       {/* Pointer light. An empty layer, so updating it every frame re-styles nothing else. */}
       <div className="cg-card-light" aria-hidden="true" />
       <div className="cg-card-strip" aria-hidden="true">
-        <span>{claim.status}</span>
+        <span>{decision?.word ?? claim.status}</span>
       </div>
 
       <div className="cg-card-body">
         <header>
-          <h2 className="cg-card-provider">{claim.providerName}</h2>
+          {/* The claim is the title; the provider is who sent it. */}
+          <h2 className="cg-card-provider cg-card-claim">{claim.claimId}</h2>
           <p className="cg-card-service">
-            {claim.service}, <span className="mono">{claim.serviceCode}</span>
+            <b className="cg-card-from">{claim.providerName}</b>
+            {' · '}{claim.service}, <span className="mono">{claim.serviceCode}</span>
           </p>
         </header>
 
         <dl className="cg-card-details">
-          <Leader label="Claim ID"><span className="mono">{claim.claimId}</span></Leader>
+          <Leader label="Provider ID"><span className="mono">{claim.providerId}</span></Leader>
           <Leader label="Patient ID"><span className="mono">{claim.patientId}</span></Leader>
           <Leader label="Service date"><span className="mono">{claim.serviceDate}</span></Leader>
           <Leader label="Reviewer">{claim.reviewer ?? 'Unassigned'}</Leader>
+          <Leader label="Rule result">
+            <span className={`cg-card-result is-${claim.status === 'Failed' ? 'fail' : claim.status === 'Unable to assess' ? 'unable' : claim.status === 'Passed' ? 'pass' : 'review'}`}>{claim.status}</span>
+          </Leader>
         </dl>
 
         <section className="cg-card-findings" aria-label="Findings">
@@ -100,7 +115,7 @@ export default function ClaimCard({ claim, to }: { claim: ClaimCardData; to: str
       <Link
         to={to}
         className="cg-card-link"
-        aria-label={`Open claim file ${claim.claimId}, ${claim.providerName}. ${claim.status}, ${claim.failedCount} rule${claim.failedCount === 1 ? '' : 's'} failed.`}
+        aria-label={`Open claim file ${claim.claimId}, ${claim.providerName}. ${decision ? `${decision.word}; rule result ${claim.status}` : claim.status}, ${claim.failedCount} rule${claim.failedCount === 1 ? '' : 's'} failed.`}
       />
     </article>
   );

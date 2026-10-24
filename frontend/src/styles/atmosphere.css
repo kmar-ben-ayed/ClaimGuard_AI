@@ -1,0 +1,103 @@
+/* ══════════════════════════════════════════════════════════════════════
+   Atmosphere: the app-wide gradient
+   ──────────────────────────────────────────────────────────────────────
+   Soft teal, medical green and amber light drifting behind every workspace page,
+   and the same gradient on the few things that carry the brand: page
+   titles, primary buttons, the selected dock item and filter, and the
+   top bar's edge. Nothing here moves or resizes anything.
+   ══════════════════════════════════════════════════════════════════════ */
+
+:root {
+  --atmo-teal: rgba(34, 211, 238, 0.2);
+  --atmo-green: rgba(52, 211, 153, 0.15);
+  --atmo-amber: rgba(251, 191, 36, 0.12);
+  --brand-gradient: linear-gradient(120deg, #0e7490, #22d3ee 45%, #34d399 80%, #fbbf24);
+  --title-gradient: linear-gradient(100deg, var(--ink) 25%, #0e7490 70%, #059669);
+  --button-gradient: linear-gradient(120deg, var(--accent), color-mix(in srgb, var(--accent) 70%, #34d399));
+}
+[data-theme='dark'] {
+  --atmo-teal: rgba(34, 211, 238, 0.13);
+  --atmo-green: rgba(52, 211, 153, 0.14);
+  --atmo-amber: rgba(251, 191, 36, 0.06);
+  --title-gradient: linear-gradient(100deg, var(--ink) 25%, #22d3ee 70%, #6ee7b7);
+  --button-gradient: linear-gradient(120deg, #22d3ee, #67e8f9 55%, #6ee7b7);
+}
+
+/* The light behind every page. The shell keeps its own layering, so the light sits
+   above the shell's canvas and below everything on it (dock, pages, dialogs). */
+.workspace-shell { isolation: isolate; }
+.workspace-shell::before {
+  content: '';
+  position: fixed;
+  inset: -10%;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(40vw 32vw at 86% 8%, var(--atmo-teal), transparent 70%),
+    radial-gradient(34vw 30vw at 10% 40%, var(--atmo-green), transparent 70%),
+    radial-gradient(38vw 28vw at 66% 96%, var(--atmo-amber), transparent 70%);
+  animation: atmo-drift 38s ease-in-out infinite alternate;
+}
+@keyframes atmo-drift {
+  to { transform: translate3d(-2.5%, 2%, 0) scale(1.06); }
+}
+
+/* The top bar's lower edge */
+.app-topbar::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, #22d3ee 25%, #34d399 60%, #fbbf24 85%, transparent);
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+/* Page titles */
+.workspace-content main h1 {
+  /* As wide as the words, so short titles get the whole gradient too. */
+  width: fit-content;
+  max-width: 100%;
+  background: var(--title-gradient);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+/* The claim's provider name on the invoice stays ink: it is the document, not the page. */
+.workspace-content main .iv-paper h1 {
+  background: none;
+  -webkit-text-fill-color: currentColor;
+}
+
+/* Primary buttons */
+.workspace-shell :is(.claims-page-primary, .rq-primary, .rn-primary, .btn-primary, .button-primary, .ad-btn.is-primary):not(:disabled) {
+  background: var(--button-gradient);
+  border-color: transparent;
+}
+
+/* The selected filter and the current page in the dock */
+.workspace-shell .claims-page-filters button[aria-pressed='true'] {
+  background: linear-gradient(120deg, var(--ink), color-mix(in srgb, var(--ink) 72%, #0e7490));
+}
+.workspace-shell .rq-tab[aria-pressed='true'] {
+  background: linear-gradient(120deg, var(--accent-soft), color-mix(in srgb, #34d399 10%, transparent));
+}
+.workspace-shell .dock-item.is-active {
+  background: linear-gradient(140deg, rgba(34, 211, 238, 0.2), rgba(52, 211, 153, 0.16));
+}
+/* Keep dock.css's hover rule: the selected tile steps aside while hovered. This gradient
+   would otherwise win over it, being as specific and loaded later. */
+@media (hover: hover) and (pointer: fine) {
+  .workspace-shell .dock-item.is-active:hover {
+    background: transparent;
+  }
+}
+.workspace-shell .dock-item.is-active::before {
+  background: linear-gradient(180deg, #22d3ee, #34d399);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .workspace-shell::before { animation: none; }
+}

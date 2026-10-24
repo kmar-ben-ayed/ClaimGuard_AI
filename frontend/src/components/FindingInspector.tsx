@@ -33,7 +33,7 @@ export const RESULT_LABEL: Record<CardRuleResult, string> = {
   NA: 'Not applicable',
 };
 
-function QualityIndicator({
+export function QualityIndicator({
   label,
   help,
   value,
@@ -83,7 +83,7 @@ function QualityIndicator({
 // writes its audit entry either way (React runs effects twice in development).
 const explanationRequests = new Map<string, Promise<ExplanationResponse>>();
 
-function requestExplanation(key: string, claim: BackendClaim, ruleId: string): Promise<ExplanationResponse> {
+export function requestExplanation(key: string, claim: BackendClaim, ruleId: string): Promise<ExplanationResponse> {
   let request = explanationRequests.get(key);
   if (!request) {
     request = getExplanation(claim, ruleId, 'openai');
@@ -93,7 +93,17 @@ function requestExplanation(key: string, claim: BackendClaim, ruleId: string): P
   return request;
 }
 
-function formatValue(value: unknown): string {
+/** The cache key of a finding's explanation: drafted again after the claim or the rule changes. */
+export function explanationKey(claim: BackendClaim, finding: Pick<Finding, 'ruleId' | 'ruleRevision'>): string {
+  return `${claim.claim_id}:${finding.ruleId}@${finding.ruleRevision ?? '?'}:${JSON.stringify(claim)}`;
+}
+
+/** Drop a finished explanation so the next request drafts a new one. */
+export function forgetExplanation(key: string): void {
+  explanationRequests.delete(key);
+}
+
+export function formatValue(value: unknown): string {
   if (value === undefined) return 'missing';
   try {
     return JSON.stringify(value);
@@ -118,7 +128,7 @@ const RESULT_WORD: Record<string, string> = {
 };
 
 /** Why a finding's confidence is what it is, in plain sentences. */
-function confidenceReason(finding: Finding): string[] {
+export function confidenceReason(finding: Finding): string[] {
   const record = finding.confidenceRecord;
   if (finding.confidenceUnavailable) {
     return ['The rules service did not answer, so the figure could not be loaded. Reload the page to try again.'];

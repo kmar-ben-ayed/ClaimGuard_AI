@@ -11,14 +11,15 @@ import {
 import '../styles/evidence.css';
 
 // ── Documents ──────────────────────────────────────────────────────────────
-// PDFs attached to this claim for evidence retrieval. They are searched only
-// when a reviewer opens a finding, and never change a rule result.
+// PDFs attached to this claim for evidence retrieval, shown as file cards on
+// the invoice. They are searched only when a reviewer opens a finding, and
+// never change a rule result.
 
 const UNLINKED = 'UNLINKED';
 
 const METHOD_LABEL: Record<EvidenceDocument['method'], string> = {
-  text: 'text layer',
-  ocr: 'OCR',
+  text: 'text read automatically',
+  ocr: 'read with OCR',
   mixed: 'text + OCR',
   none: 'no readable text',
 };
@@ -34,14 +35,27 @@ function size(bytes: number): string {
   return bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
+function PdfIcon({ small = false }: { small?: boolean }) {
+  return (
+    <span className={`iv-pdf${small ? ' is-small' : ''}`} aria-hidden="true">
+      <svg width={small ? 14 : 18} height={small ? 14 : 18} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" /><path d="M14 3v5h5" />
+      </svg>
+      <b>PDF</b>
+    </span>
+  );
+}
+
 export default function DocumentsPanel({ claim, onChanged }: { claim: BackendClaim; onChanged: () => void }) {
   const ids = attachmentIds(claim);
   const [documents, setDocuments] = useState<EvidenceDocument[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [linkTo, setLinkTo] = useState(ids[0] ?? UNLINKED);
   const [busy, setBusy] = useState(false);
+  const [over, setOver] = useState(false);
   const [message, setMessage] = useState<{ tone: 'error' | 'ok'; text: string } | null>(null);
   const input = useRef<HTMLInputElement>(null);
+  const inputId = `upload-${claim.claim_id}`;
 
   const refresh = (signal?: AbortSignal) =>
     listDocuments(claim.claim_id, signal)
@@ -111,60 +125,82 @@ export default function DocumentsPanel({ claim, onChanged }: { claim: BackendCla
   };
 
   return (
-    <section className="documents-panel" aria-labelledby="documents-heading">
-      <div className="documents-heading">
-        <h2 id="documents-heading">Documents</h2>
-        <span>{documents ? `${documents.length} attached` : ''}</span>
+    <section className="iv-att" aria-labelledby="documents-heading" data-path="/attachments">
+      <div className="iv-att-h">
+        <h2 id="documents-heading" className="iv-label">Attachments</h2>
+        <span className="iv-small">
+          {documents ? `${documents.length} document${documents.length === 1 ? '' : 's'}` : ''}
+        </span>
       </div>
 
       {failed ? (
-        <p className="inspector-muted">Attached documents could not be listed.</p>
+        <p className="iv-small">Attached documents could not be listed.</p>
       ) : documents === null ? (
-        <p className="inspector-muted" role="status">Loading documents…</p>
-      ) : documents.length === 0 ? (
-        <p className="inspector-muted">No PDFs attached. Attached PDFs are searched when you open a finding.</p>
-      ) : (
-        <ul className="documents-list">
+        <p className="iv-small" role="status">Loading documents…</p>
+      ) : documents.length > 0 && (
+        <ul className="iv-docs">
           {documents.map((document) => (
-            <li key={document.document_id}>
-              <span className="documents-name">{document.filename}</span>
-              <span className="documents-meta">
-                <span className="mono">{document.attachment_id}</span> · {document.page_count} page{document.page_count === 1 ? '' : 's'} · {METHOD_LABEL[document.method]}
-                {document.warnings.includes('ocr_unavailable') && ' · OCR unavailable'}
+            <li key={document.document_id} className="iv-doc-chip">
+              <PdfIcon small />
+              <span className="iv-att-name">
+                <b>{document.filename}</b>
+                <small>
+                  <span className="mono">{document.attachment_id}</span> · {document.page_count} page{document.page_count === 1 ? '' : 's'} · {METHOD_LABEL[document.method]}
+                  {document.warnings.includes('ocr_unavailable') && ' · OCR unavailable'}
+                </small>
               </span>
-              <button type="button" className="text-link" disabled={busy} onClick={() => remove(document)}>
-                Remove<span className="visually-hidden"> {document.filename}</span>
+              <button type="button" className="iv-tool is-icon" disabled={busy} aria-label={`Remove ${document.filename}`} onClick={() => remove(document)}>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12" /></svg>
               </button>
             </li>
           ))}
         </ul>
       )}
 
-      <div className="documents-upload">
-        <label>
-          <span>Link to</span>
+      <input
+        ref={input}
+        type="file"
+        accept="application/pdf,.pdf"
+        className="visually-hidden"
+        id={inputId}
+        disabled={busy}
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          if (file) void upload(file);
+        }}
+      />
+      <label
+        htmlFor={inputId}
+        className={`iv-drop${over ? ' is-over' : ''}${busy ? ' is-busy' : ''}`}
+        onDragEnter={(event) => { event.preventDefault(); setOver(true); }}
+        onDragOver={(event) => { event.preventDefault(); setOver(true); }}
+        onDragLeave={() => setOver(false)}
+        onDrop={(event) => {
+          event.preventDefault();
+          setOver(false);
+          const file = event.dataTransfer.files?.[0];
+          if (file && !busy) void upload(file);
+        }}
+      >
+        <span className="iv-drop-ic" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"><path d="M12 16V4M7 9l5-5 5 5" /><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3" /></svg>
+        </span>
+        <span>
+          <b>{busy ? 'Working…' : 'Attach a PDF'}</b>
+          <small>Drop it here, or click to browse · up to 3 MB · searched when you open a note</small>
+        </span>
+      </label>
+      {ids.length > 0 && (
+        <label className="iv-link-to">
+          <span>Link new PDFs to</span>
           <select value={linkTo} onChange={(event) => setLinkTo(event.target.value)} disabled={busy}>
             {ids.map((id) => <option key={id} value={id}>{id}</option>)}
             <option value={UNLINKED}>Not linked to an attachment</option>
           </select>
         </label>
-        <input
-          ref={input}
-          type="file"
-          accept="application/pdf,.pdf"
-          className="visually-hidden"
-          id={`upload-${claim.claim_id}`}
-          onChange={(event) => {
-            const file = event.target.files?.[0];
-            if (file) void upload(file);
-          }}
-        />
-        <button type="button" className="button-secondary" disabled={busy} onClick={() => input.current?.click()}>
-          {busy ? 'Working…' : 'Attach PDF'}
-        </button>
-      </div>
+      )}
       {message && (
-        <p className={message.tone === 'error' ? 'inspector-error' : 'inspector-muted'} role={message.tone === 'error' ? 'alert' : 'status'}>
+        <p className={message.tone === 'error' ? 'iv-err' : 'iv-small'} role={message.tone === 'error' ? 'alert' : 'status'}>
           {message.text}
         </p>
       )}

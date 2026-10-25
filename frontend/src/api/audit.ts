@@ -22,8 +22,10 @@ export interface AuditVerificationResponse {
   first_broken_index: number | null;
 }
 
-export function getAuditEvents(limit = 500, signal?: AbortSignal): Promise<AuditEventsResponse> {
-  return apiFetch<AuditEventsResponse>(`/api/v1/audit/events?limit=${limit}`, { signal });
+/** The newest events, newest first; with `after`, only those with a higher index (the live tail). */
+export function getAuditEvents(limit = 500, signal?: AbortSignal, after?: number): Promise<AuditEventsResponse> {
+  const since = after === undefined ? '' : `&after=${after}`;
+  return apiFetch<AuditEventsResponse>(`/api/v1/audit/events?limit=${limit}${since}`, { signal });
 }
 
 export function verifyAudit(signal?: AbortSignal): Promise<AuditVerificationResponse> {

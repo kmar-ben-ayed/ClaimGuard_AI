@@ -380,3 +380,8 @@
 .rq-explain-btn:active { transform: scale(0.97); }
 .rq-explain-error { font-size: 0.8125rem; color: var(--fail-text); }
 .rq-source { margin-left: 6px; }
+
+/* A row a live update just changed (the queue topic): a brief highlight, then back to normal. */
+.rq-row-live > * { animation: rq-row-live 2.4s ease-out; }
+@keyframes rq-row-live { from { background: var(--accent-subtle); } to { background: transparent; } }
+@media (prefers-reduced-motion: reduce) { .rq-row-live > * { animation: none; } }

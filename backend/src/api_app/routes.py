@@ -599,8 +599,10 @@ def delete_document(
 
 
 @v1_router.get("/audit/events", tags=["audit"])
-def audit_events(request: Request, limit: int = Query(default=100, ge=1, le=500), _reader: str = Depends(require_audit_reader)):
-    return _service(request, "audit_service").recent_events(limit)
+def audit_events(request: Request, limit: int = Query(default=100, ge=1, le=500),
+                 after: int | None = Query(default=None, ge=-1), _reader: str = Depends(require_audit_reader)):
+    # `after`: only events with a higher index (the Audit Trail page's live tail fetches with it).
+    return _service(request, "audit_service").recent_events(limit, after)
 
 
 @v1_router.get("/audit/verify", tags=["audit"])

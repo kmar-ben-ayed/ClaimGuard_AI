@@ -1,5 +1,23 @@
 # ClaimGuard change log
 
+## 2026-10-25 · branch `realtime`: live review, presence and the audit tail
+
+The review queue, a claim's workflow and the audit log update live ([REALTIME.md](REALTIME.md#queue-and-workflow)).
+
+- **Queue and workflow events:** `claim.ingested`, `claim.evaluated`, `workflow.changed` (claim id,
+  state, review priority and counts only), published in the transaction that stores the change.
+  The Review queue updates in place, keeping its priority order; Claim review follows changes made
+  elsewhere.
+- **Presence (advisory):** `PUT/DELETE/GET /api/v1/claims/{id}/presence` (migration 0013); "<name> is
+  reviewing this claim" for others. It blocks nothing and allows nothing: `409 invalid_transition`
+  and the workflow lock decide as before. Expires on leaving, inactivity (60 s) or disconnect.
+  `presence.changed` carries a count, never a name.
+- **Audit tail:** `audit.appended` / `audit.batch_appended` (index, type, entry hash), fetched with
+  `GET /api/v1/audit/events?after=` through the same projection; `audit.verified` updates the
+  Audit Trail's verification state, never Verified without the trusted checkpoint.
+- **Header:** Live / Reconnecting / Paused (database outage).
+- Auditors may follow `queue`, `claim:<id>` and `audit`.
+
 ## 2026-10-25 · branch `realtime`: background jobs
 
 Uploads and explanations run in the background with live progress ([REALTIME.md](REALTIME.md#jobs)).

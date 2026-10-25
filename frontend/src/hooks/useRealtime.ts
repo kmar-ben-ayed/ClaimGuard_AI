@@ -105,7 +105,9 @@ class RealtimeConnection {
     try {
       ticket = (await apiFetch<{ ticket: string }>('/api/v1/auth/ws-ticket', { method: 'POST' })).ticket;
     } catch (error) {
-      if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+      // csrf_failed: asked before the page restored its session's CSRF token (the header connects
+      // as the app starts): a retry a moment later succeeds.
+      if (error instanceof ApiError && (error.status === 401 || (error.status === 403 && error.code !== 'csrf_failed'))) {
         this.setStatus('offline'); // not signed in with an account: nothing to retry until sign-in
         return;
       }

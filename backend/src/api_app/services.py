@@ -85,9 +85,13 @@ class IngestionStore:
     """Imported claims, one row each (app.claims), plus the latest upload's batch id, recent
     rejections and warning (app.ingestion_state): PostgreSQL, or the SQLite read cache."""
 
-    def __init__(self, target: Path | str | None = None):
+    def __init__(self, target: Path | str | None = None,
+                 on_saved: Callable[[Any, dict[str, Any]], None] | None = None):
         self.sql = Sql(target or BACKEND_ROOT / "outputs" / "ingestion.sqlite3")
         self.sql.create_sqlite_tables(INGESTION_SQLITE_SCHEMA)
+        # Called with (db, stored upload) in the upload's own transaction, on PostgreSQL: the
+        # queue's live events (api_app/realtime/queue.py) commit with the claims or not at all.
+        self.on_saved = on_saved
 
     def delete_claim(self, claim_id: str) -> bool:
         with self.sql.transaction() as db:
@@ -193,6 +197,8 @@ class IngestionStore:
                     "INSERT INTO ingestion_fingerprints (fingerprint, response) VALUES (?, ?)",
                     (fingerprint, encoded),
                 )
+                if self.on_saved is not None:
+                    self.on_saved(db, stored)
             else:
                 db.execute(
                     "INSERT INTO ingestion_fingerprints (fingerprint, seq, response) VALUES "
@@ -456,10 +462,14 @@ class ReviewWorkflowStore:
     STATES = {"PENDING_REVIEW", "WAITING_FOR_INFORMATION", "INFORMATION_RECEIVED", "READY_TO_SUBMIT", "REJECTED"}
     LEGACY_STATES = {"REVALIDATION_REQUIRED": "PENDING_REVIEW"}
 
-    def __init__(self, target: Path | str):
+    def __init__(self, target: Path | str,
+                 on_saved: Callable[[Any, str, str | None, str, dict[str, Any]], None] | None = None):
         self.sql = Sql(target)
         self.sql.create_sqlite_tables(WORKFLOW_SQLITE_SCHEMA)
         self.lock = WorkflowLock(self.sql)
+        # Called with (db, claim_id, previous state, state, record) in the save's own transaction,
+        # on PostgreSQL: the workflow's live events (api_app/realtime/queue.py).
+        self.on_saved = on_saved
 
     def get(self, claim_id: str) -> dict[str, Any]:
         row = self.sql.query_one("SELECT state, record FROM claim_workflow WHERE claim_id = ?", (claim_id,))
@@ -476,11 +486,16 @@ class ReviewWorkflowStore:
 
     def save(self, claim_id: str, state: str, record: dict[str, Any]) -> None:
         with self.sql.transaction() as db:
+            publishing = self.on_saved is not None and self.sql.postgres
+            before = db.one("SELECT state FROM claim_workflow WHERE claim_id = ?", (claim_id,)) if publishing else None
             db.execute(
                 "INSERT INTO claim_workflow (claim_id, state, record) VALUES (?, ?, ?) "
                 "ON CONFLICT (claim_id) DO UPDATE SET state = excluded.state, record = excluded.record",
                 (claim_id, state, seal_json(record, f"workflow/{claim_id}")),
             )
+            if publishing:
+                previous = self.LEGACY_STATES.get(before[0], before[0]) if before else "PENDING_REVIEW"
+                self.on_saved(db, claim_id, previous, state, record)
 
 
 def _serialize_workflow_update(method):
@@ -1202,6 +1217,53 @@ class ExplanationService:
                 "finding": explained}
 
 
+# What GET /api/v1/audit/events shows of each event's payload: ids, statuses, counts and hashes, never
+# a reason, note, message or document text (those are stored as keyed hashes). The live audit tail
+# (api_app/realtime/audit_tail.py) announces events by index and the page fetches them here.
+AUDIT_PUBLIC_FIELDS = {
+    "rule_execution": ("evaluation_id", "rule_id", "rule_version", "status", "severity", "requires_human_review", "confidence", "confidence_kind", "method"),
+    "ai_decision": ("rule_id", "provider", "fallback_used", "explanation_recorded", "finding_hash", "assessment"),
+    "human_decision": ("rule_id", "action", "original_status", "decision_timestamp"),
+    "claim_decision": ("decision", "decision_timestamp"),
+    "reviewer_approval": ("decision", "reason_hash", "notes_hash", "previous_state", "new_state"),
+    "claim_rejection": ("decision", "reason_hash", "notes_hash", "previous_state", "new_state"),
+    "information_request_created": ("request_id", "recipient_reference_hash", "message_hash", "delivery_status", "previous_state", "new_state"),
+    "physician_response_recorded": ("request_id", "sender_reference_hash", "response_hash", "previous_state", "new_state"),
+    "claim_override": ("changed_fields", "justification_hash", "before_after_hash", "finding_count", "previous_state", "new_state"),
+    "claim_revalidated": ("finding_count", "results_hash", "previous_state", "new_state"),
+    # Rule authoring (claim_id is "rule:<RULE_ID>" for these events)
+    "rule_draft_submitted": ("draft_id", "kind", "logic_sha256"),
+    "rule_draft_question": ("draft_id", "question_id", "question_kind"),
+    "rule_draft_answered": ("draft_id", "question_id", "question_kind", "answer_sha256"),
+    "rule_draft_checked": ("draft_id", "passed", "spec_sha256", "report_sha256", "disagreements"),
+    "rule_draft_rejected": ("draft_id",),
+    "rule_draft_cancelled": ("draft_id",),
+    "rule_activated": ("draft_id", "spec_sha256", "logic_sha256", "version", "drafter_model", "oracle_model"),
+    "rule_deactivated": (),
+    # Supporting-evidence retrieval: ids and hashes only, never document text
+    "evidence_document_added": ("document_id", "attachment_id", "document_sha256", "page_count", "method"),
+    "evidence_document_removed": ("document_id", "attachment_id", "document_sha256", "page_count", "method"),
+    "evidence_retrieval": ("rule_id", "query_sha256", "retriever", "result_count", "passage_ids", "document_ids", "advisory"),
+}
+
+
+def project_audit_entry(entry) -> dict[str, Any]:
+    """One audit event as GET /api/v1/audit/events returns it: no prev_hash, an allowlisted payload."""
+    fields = AUDIT_PUBLIC_FIELDS.get(entry.event_type, ())
+    payload = {key: entry.payload[key] for key in fields if key in entry.payload}
+    if entry.event_type in ("human_decision", "claim_decision"):
+        payload["reason_recorded"] = bool(entry.payload.get("reason_hash"))
+    return {
+        "index": entry.index,
+        "timestamp": entry.timestamp,
+        "event_type": entry.event_type,
+        "claim_id": entry.claim_id,
+        "actor": entry.actor,
+        "payload": payload,
+        "entry_hash": entry.entry_hash,
+    }
+
+
 class AuditService:
     def __init__(self, audit_path: Path | None, audit_logger: AuditLogger | None = None):
         # Reads go to the logger's own store (PostgreSQL in the app); a path is only for a
@@ -1209,8 +1271,19 @@ class AuditService:
         self.logger = audit_logger or AuditLogger(AuditStore(audit_path))
         self.store = self.logger.store
         self.stamps_check = None  # set by the app when it signs epoch stamps (audit.epochs)
+        # Called with each verify() result (the live audit tail announces it); never fails a check.
+        self.verified_listeners: list[Callable[[dict[str, Any]], None]] = []
 
     def verify(self) -> dict[str, Any]:
+        result = self._verify()
+        for listener in self.verified_listeners:
+            try:
+                listener(result)
+            except Exception:  # a listener never changes what the check found
+                pass
+        return result
+
+    def _verify(self) -> dict[str, Any]:
         # The logger's full check runs under the write lock, so an event written meanwhile is never
         # mistaken for tampering; a real failure there also refuses every later write.
         try:
@@ -1244,51 +1317,15 @@ class AuditService:
             raise ApiProblem(503, "audit_unavailable", "Could not safely record the claim decision") from error
         return {"audit_index": entry.index, "entry_hash": entry.entry_hash}
 
-    def recent_events(self, limit: int) -> dict[str, Any]:
+    def recent_events(self, limit: int, after: int | None = None) -> dict[str, Any]:
+        """The newest `limit` events, newest first, as project_audit_entry shows them; with `after`,
+        only those with a higher index (the live audit tail fetches what an event announced)."""
         try:
             entries = self.store.last_entries(limit)
             # Indexes run 0, 1, 2... (checked when the log is opened): the newest index gives the total.
             total = entries[-1].index + 1 if entries else 0
         except (OSError, ValueError, TypeError, KeyError) as error:
             raise ApiProblem(503, "audit_integrity_error", "Audit history could not be read") from error
-        allowed_fields = {
-            "rule_execution": ("evaluation_id", "rule_id", "rule_version", "status", "severity", "requires_human_review", "confidence", "confidence_kind", "method"),
-            "ai_decision": ("rule_id", "provider", "fallback_used", "explanation_recorded", "finding_hash", "assessment"),
-            "human_decision": ("rule_id", "action", "original_status", "decision_timestamp"),
-            "claim_decision": ("decision", "decision_timestamp"),
-            "reviewer_approval": ("decision", "reason_hash", "notes_hash", "previous_state", "new_state"),
-            "claim_rejection": ("decision", "reason_hash", "notes_hash", "previous_state", "new_state"),
-            "information_request_created": ("request_id", "recipient_reference_hash", "message_hash", "delivery_status", "previous_state", "new_state"),
-            "physician_response_recorded": ("request_id", "sender_reference_hash", "response_hash", "previous_state", "new_state"),
-            "claim_override": ("changed_fields", "justification_hash", "before_after_hash", "finding_count", "previous_state", "new_state"),
-            "claim_revalidated": ("finding_count", "results_hash", "previous_state", "new_state"),
-            # Rule authoring (claim_id is "rule:<RULE_ID>" for these events)
-            "rule_draft_submitted": ("draft_id", "kind", "logic_sha256"),
-            "rule_draft_question": ("draft_id", "question_id", "question_kind"),
-            "rule_draft_answered": ("draft_id", "question_id", "question_kind", "answer_sha256"),
-            "rule_draft_checked": ("draft_id", "passed", "spec_sha256", "report_sha256", "disagreements"),
-            "rule_draft_rejected": ("draft_id",),
-            "rule_draft_cancelled": ("draft_id",),
-            "rule_activated": ("draft_id", "spec_sha256", "logic_sha256", "version", "drafter_model", "oracle_model"),
-            "rule_deactivated": (),
-            # Supporting-evidence retrieval: ids and hashes only, never document text
-            "evidence_document_added": ("document_id", "attachment_id", "document_sha256", "page_count", "method"),
-            "evidence_document_removed": ("document_id", "attachment_id", "document_sha256", "page_count", "method"),
-            "evidence_retrieval": ("rule_id", "query_sha256", "retriever", "result_count", "passage_ids", "document_ids", "advisory"),
-        }
-        recent = []
-        for entry in reversed(entries):
-            fields = allowed_fields.get(entry.event_type, ())
-            payload = {key: entry.payload[key] for key in fields if key in entry.payload}
-            if entry.event_type in ("human_decision", "claim_decision"):
-                payload["reason_recorded"] = bool(entry.payload.get("reason_hash"))
-            recent.append({
-                "index": entry.index,
-                "timestamp": entry.timestamp,
-                "event_type": entry.event_type,
-                "claim_id": entry.claim_id,
-                "actor": entry.actor,
-                "payload": payload,
-                "entry_hash": entry.entry_hash,  
-            })
+        recent = [project_audit_entry(entry) for entry in reversed(entries)
+                  if after is None or entry.index > after]
         return {"total_count": total, "events": recent}

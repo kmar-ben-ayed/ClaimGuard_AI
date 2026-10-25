@@ -17,8 +17,12 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from api_app.job_routes import router as job_router
 from api_app.jobs import JobService
+from api_app.presence_routes import router as presence_router
+from api_app.realtime.audit_tail import AuditTail
 from api_app.realtime.drafting import DraftEvents, draft_saved
 from api_app.realtime.hub import RealtimeHub
+from api_app.realtime.presence import PresenceService
+from api_app.realtime.queue import claims_ingested, workflow_saved
 from api_app.realtime.routes import router as realtime_router
 from api_app.routes import legacy_router, v1_router
 from api_app.rule_routes import router as rule_router
@@ -238,8 +242,9 @@ def create_app(
         app.state.dataset_service = DatasetService(claim_service, backend_root)
 
         cache_path = local_folder / "read_cache.sqlite3"
-        ingestion_store = CachedIngestionStore(IngestionStore(url), IngestionStore(cache_path))
-        workflow_store = CachedWorkflowStore(ReviewWorkflowStore(url), ReviewWorkflowStore(cache_path))
+        # The queue's live events commit with the claims and workflow they announce (realtime/queue.py).
+        ingestion_store = CachedIngestionStore(IngestionStore(url, on_saved=claims_ingested), IngestionStore(cache_path))
+        workflow_store = CachedWorkflowStore(ReviewWorkflowStore(url, on_saved=workflow_saved), ReviewWorkflowStore(cache_path))
         evidence_store = CachedEvidenceStore(EvidenceStore(url), EvidenceStore(cache_path))
         cache_refresher = CacheRefresher([ingestion_store, workflow_store, evidence_store])
         cache_refresher.refresh_now()
@@ -285,6 +290,14 @@ def create_app(
         app.state.user_store.on_sessions_ended = realtime_hub.announce_session_ended
         await realtime_hub.start()
         app.state.realtime = realtime_hub
+        # Who has a claim open (advisory), and the audit log's live tail (docs/REALTIME.md).
+        app.state.presence = realtime_hub.presence = PresenceService(realtime_hub.sql)
+        audit_tail = AuditTail(realtime_hub.sql)
+        audit_logger.append_listeners.append(audit_tail.appended)
+        audit_logger.failure_listeners.append(audit_tail.integrity_failed)
+        app.state.audit_service.verified_listeners.append(audit_tail.verified)
+        audit_tail.start()
+        app.state.audit_tail = audit_tail
         # Background jobs (docs/REALTIME.md, "Jobs"): uploads and explanations, worked by threads
         # of this process that take queued jobs from PostgreSQL.
         app.state.job_service = JobService(url, app.state.ingestion_service, app.state.explanation_service,
@@ -327,6 +340,7 @@ def create_app(
             yield
         finally:
             app.state.job_service.stop()
+            audit_tail.stop()
             await realtime_hub.stop()
             if outbox is not None:
                 outbox.stop()
@@ -581,6 +595,7 @@ def create_app(
     app.state.cors_origins = cors_origins  # the WebSocket checks Origin against the same list
     app.include_router(realtime_router)
     app.include_router(job_router)
+    app.include_router(presence_router)
     app.include_router(auth_router)
     app.include_router(users_router)
     app.include_router(rule_router)

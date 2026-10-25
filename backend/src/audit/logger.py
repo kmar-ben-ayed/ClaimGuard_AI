@@ -53,6 +53,9 @@ class AuditLogger:
         # history is found invalid (api_app.alerts); a listener's failure never fails a write.
         self.listeners: list = []
         self.failure_listeners: list = []
+        # Called with the list of entries each write appended, after it committed (the live audit
+        # tail, api_app/realtime/audit_tail.py); a listener's failure never fails a write.
+        self.append_listeners: list = []
         try:
             self._verify_on_open()
         except DatabaseUnavailable:
@@ -215,6 +218,7 @@ class AuditLogger:
             self._last_entry = new_entries[-1]
         for entry in new_entries:
             self._notify(self.listeners, entry.event_type, entry.payload)
+        self._notify(self.append_listeners, list(new_entries))
         return new_entries
 
     def log_human_decision(self, decision: dict[str, Any]) -> AuditEntry:

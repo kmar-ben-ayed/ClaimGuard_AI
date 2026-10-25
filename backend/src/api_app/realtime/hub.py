@@ -127,6 +127,11 @@ class RealtimeHub:
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._next_housekeeping = 0.0
+        # Presence (realtime/presence.py), when the app keeps it: swept every PRESENCE_SWEEP_SECONDS
+        # by the listener thread, and cleared for a session when its last socket here closes.
+        self.presence = None
+        self.presence_sweep_seconds = 15.0
+        self._next_presence_sweep = 0.0
 
     # ---------------------------------------------------------------- lifecycle
 
@@ -186,6 +191,16 @@ class RealtimeHub:
 
     def unregister(self, subscriber: Subscriber) -> None:
         self.subscribers.pop(subscriber.id, None)
+        if self.presence is not None and subscriber.kind == "ws" and self._loop is not None and not any(
+                other.session_hash == subscriber.session_hash for other in self.subscribers.values()):
+            # Its last socket here: whatever it had open is no longer being looked at.
+            self._loop.run_in_executor(None, self._clear_presence, subscriber.session_hash)
+
+    def _clear_presence(self, session_hash: str) -> None:
+        try:
+            self.presence.clear_session(session_hash)
+        except Exception:  # PostgreSQL down: the row expires on its own (CLAIMGUARD_PRESENCE_TTL_SECONDS)
+            log.warning("Could not clear a closed socket's presence; it expires on its own")
 
     def announce_session_ended(self, *, user_id: str | None = None, token_hash: str | None = None) -> None:
         """Tell every hub (this one included, through the outbox) that sessions ended."""
@@ -245,6 +260,7 @@ class RealtimeHub:
                             pass
                         self._catch_up(connection)
                         self._housekeeping()
+                        self._sweep_presence()
             except (psycopg.Error, OSError) as error:
                 if self._stop.is_set():
                     break
@@ -276,6 +292,15 @@ class RealtimeHub:
             tickets.prune(self.sql)
         except Exception:
             log.exception("Realtime housekeeping failed; it runs again later")
+
+    def _sweep_presence(self) -> None:
+        if self.presence is None or time.monotonic() < self._next_presence_sweep:
+            return
+        self._next_presence_sweep = time.monotonic() + self.presence_sweep_seconds
+        try:
+            self.presence.sweep()
+        except Exception:
+            log.exception("Presence sweep failed; it runs again shortly")
 
     def prune(self) -> int:
         """Retention: events older than CLAIMGUARD_REALTIME_RETENTION_HOURS, and beyond the newest

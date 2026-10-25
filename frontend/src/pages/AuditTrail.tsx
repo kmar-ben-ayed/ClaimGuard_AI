@@ -1,6 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { describeAuditEvent, getAuditEvents, verifyAudit, type BackendAuditEvent } from '../api/audit';
 import ShieldLoader from '../components/ShieldLoader';
+import { useRealtime, type RealtimeEvent } from '../hooks/useRealtime';
+import '../styles/audit-trail.css';
 
 const EVENT_CONFIG: Record<string, { color: string; bg: string }> = {
   CLAIM_RECEIVED: { color: 'var(--accent)', bg: 'var(--accent-subtle)' },
@@ -15,6 +17,7 @@ const EVENT_CONFIG: Record<string, { color: string; bg: string }> = {
 
 type AuditEvent = {
   id: string;
+  index: number;
   time: string;
   date: string;
   event: string;
@@ -57,6 +60,7 @@ function toAuditEvent(event: BackendAuditEvent): AuditEvent {
 
   return {
     id: `AUD-${event.index}`,
+    index: event.index,
     time: Number.isNaN(timestamp.getTime()) ? '—' : timestamp.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
     date: Number.isNaN(timestamp.getTime()) ? '—' : timestamp.toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' }),
     event: eventName,
@@ -73,6 +77,8 @@ function toAuditEvent(event: BackendAuditEvent): AuditEvent {
   };
 }
 
+const AUDIT_TOPIC = ['audit'];
+
 export default function AuditTrail() {
   const [events, setEvents] = useState<AuditEvent[]>([]);
   const [loading, setLoading] = useState(true);
@@ -84,6 +90,48 @@ export default function AuditTrail() {
   const [verifying, setVerifying] = useState(false);
   const [verification, setVerification] = useState<'loading' | 'verified' | 'invalid' | 'unavailable'>('loading');
   const [brokenIndex, setBrokenIndex] = useState<number | null>(null);
+  // Live tail (the `audit` topic): an event names the new entries by index; they are fetched with
+  // the same projection as the list (GET /audit/events?after=) and slide in at the top. A check of
+  // the chain run anywhere updates the verification state; "verified" is only ever the server's
+  // own answer against its trusted checkpoint, exactly as the Verify button gets it.
+  const [fresh, setFresh] = useState<Set<string>>(new Set());
+  const highest = useRef<number | null>(null);
+  const tailing = useRef({ inFlight: false, again: false });
+  // The newest index shown (-1 for an empty log once loaded; null while the first load runs).
+  highest.current = events.length ? Math.max(highest.current ?? -1, ...events.slice(0, 50).map(e => e.index))
+    : loading ? highest.current : highest.current ?? -1;
+  const fetchNewer = () => {
+    const state = tailing.current;
+    if (highest.current === null) return; // the first load is still on its way: it brings them
+    if (state.inFlight) { state.again = true; return; }
+    state.inFlight = true;
+    getAuditEvents(500, undefined, highest.current)
+      .then(({ events: newer }) => {
+        if (!newer.length) return;
+        const added = newer.map(toAuditEvent);
+        setEvents(current => {
+          const known = new Set(current.map(e => e.id));
+          return [...added.filter(e => !known.has(e.id)), ...current].slice(0, 1000);
+        });
+        setFresh(new Set(added.map(e => e.id)));
+        window.setTimeout(() => setFresh(new Set()), 1800);
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        state.inFlight = false;
+        if (state.again) { state.again = false; fetchNewer(); }
+      });
+  };
+  const onLive = (event: RealtimeEvent) => {
+    if (event.type === 'audit.appended' || event.type === 'audit.batch_appended') fetchNewer();
+    else if (event.type === 'audit.verified') {
+      const status = event.data.status;
+      if (status !== 'verified' && status !== 'invalid' && status !== 'unavailable') return;
+      setVerification(status);
+      setBrokenIndex(typeof event.data.first_broken_index === 'number' ? event.data.first_broken_index : null);
+    }
+  };
+  useRealtime(AUDIT_TOPIC, onLive, fetchNewer);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -302,7 +350,7 @@ export default function AuditTrail() {
           const isExpanded = expandedEvent === event.id;
 
           return (
-            <div key={event.id} className="audit-event" style={{ display: 'flex', gap: 16, position: 'relative' }}>
+            <div key={event.id} className={`audit-event${fresh.has(event.id) ? ' audit-event-new' : ''}`} style={{ display: 'flex', gap: 16, position: 'relative' }}>
               {/* Timeline line */}
               {i < filtered.length - 1 && (
                 <div style={{

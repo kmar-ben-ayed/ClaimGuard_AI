@@ -8,6 +8,7 @@ import FindingNote, { noteKind } from '../components/FindingNote';
 import type { ReasonTarget } from '../components/SupportingPassages';
 import { explanationKey, forgetStoredExplanations, requestExplanation, RESULT_LABEL, type Finding } from '../components/FindingInspector';
 import { useRealtime } from '../hooks/useRealtime';
+import { usePresence } from '../hooks/usePresence';
 import { ApiError } from '../api/client';
 import { getAuditEvents, type BackendAuditEvent } from '../api/audit';
 import { listRules, type TrackRecord } from '../api/rules';
@@ -482,12 +483,29 @@ export default function ClaimReview({ claimId }: ClaimReviewProps) {
   // Live updates (claim:<id>): when a background job upgrades a finding's explanation to one the
   // model wrote and the guards passed, that note fetches it again (the event carries no text).
   const [explanationVersions, setExplanationVersions] = useState<Record<string, number>>({});
+  // A workflow change made elsewhere (another reviewer, another tab) updates the state shown here;
+  // one this page made itself is already shown, so its event changes nothing.
+  const shownState = useRef<WorkflowState | null>(null);
   useRealtime(claimId ? [`claim:${claimId}`] : [], event => {
+    if (event.type === 'workflow.changed') {
+      const state = String(event.data.state).toUpperCase() as WorkflowState;
+      if (state === shownState.current) return;
+      getWorkflow(claimId).then(workflow => {
+        // By now this page's own action (if it was one) has been applied: nothing to say then.
+        if (workflow.workflow_state === shownState.current) return;
+        setLoaded(current => (current && current.claim.claim_id === claimId ? { ...current, workflow } : current));
+        setReviewFeedback(`This claim was moved to ${WORKFLOW_LABEL[workflow.workflow_state]} elsewhere.`);
+      }).catch(() => undefined);
+      return;
+    }
     if (event.type !== 'explanation.stage' || event.data.source !== 'llm') return;
     const ruleId = String(event.data.rule_id);
     forgetStoredExplanations(claimId);
     setExplanationVersions(current => ({ ...current, [ruleId]: (current[ruleId] ?? 0) + 1 }));
   });
+  // Who else has this claim open (advisory: nothing is locked; the server's checks decide).
+  const viewers = usePresence(claimId, can('review'));
+  const others = viewers.filter(viewer => !viewer.you);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -722,6 +740,7 @@ export default function ClaimReview({ claimId }: ClaimReviewProps) {
   const approvalCheck = loaded.workflow.approval;
   const showingPreviousClaim = claim.claim_id !== claimId;
   const workflowState = loaded.workflow.workflow_state;
+  shownState.current = workflowState;
   const claimDecided = workflowState === 'READY_TO_SUBMIT' || workflowState === 'REJECTED';
   // Which decisions a passage can be cited in now: the same ones the review actions allow.
   const reasonTargets: ReasonTarget[] = !mayReview || showingPreviousClaim || reviewBusy || workflowState === 'INFORMATION_RECEIVED'
@@ -1182,6 +1201,14 @@ export default function ClaimReview({ claimId }: ClaimReviewProps) {
             <button type="button" className="iv-btn" disabled={!previousId} onClick={() => previousId && openClaim(previousId, 'previous')}>Previous <kbd>K</kbd></button>
             <button type="button" className="iv-btn" disabled={!nextId} onClick={() => nextId && openClaim(nextId, 'next')}>Next claim <kbd>J</kbd></button>
           </>
+        )}
+        {others.length > 0 && (
+          <span className="iv-presence" role="status" title="Advisory only: both of you can still act; the server refuses a decision that no longer applies.">
+            <span className="iv-presence-dot" aria-hidden="true" />
+            {others.length === 1
+              ? `${others[0].display_name} is reviewing this claim`
+              : `${others[0].display_name} and ${others.length - 1} other${others.length > 2 ? 's' : ''} are reviewing this claim`}
+          </span>
         )}
         <span className="iv-spacer" />
         {rerunError && <span className="iv-err" role="alert">{rerunError}</span>}

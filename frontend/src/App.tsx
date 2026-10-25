@@ -10,6 +10,7 @@ import SearchModal from './components/SearchModal';
 import Dock, { DockIcons, type DockItem } from './components/Dock';
 import ClaimGuardCursor from './components/ClaimGuardCursor';
 import NotificationsMenu from './components/NotificationsMenu';
+import LiveStatus from './components/LiveStatus';
 import ShieldLoader from './components/ShieldLoader';
 import { useTheme, type ThemeMode } from './hooks/useTheme';
 import { getIngestedClaims } from './api/claims';
@@ -191,6 +192,7 @@ function TopBar({
 
       {/* Right actions */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <LiveStatus />
         <NotificationsMenu onOpenAudit={() => onNavigate('audit')} />
 
         {/* Help */}

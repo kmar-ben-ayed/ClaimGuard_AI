@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { can } from '../api/permissions';
 import { createExplainJob, getExplanationSummary, type ExplanationCounts, type Job } from '../api/jobs';
 import ExplanationSource from '../components/ExplanationSource';
@@ -12,6 +12,7 @@ import { onlyActive } from '../api/reviewQueue';
 import { listRules } from '../api/rules';
 import '../styles/review-queue.css';
 import { getWorkflowOverview, type WorkflowState } from '../api/workflow';
+import { useRealtime, type RealtimeEvent } from '../hooks/useRealtime';
 
 // ── Review queue ───────────────────────────────────────────────────────────
 // Claims that need a reviewer, with rule findings kept separate from each
@@ -134,6 +135,12 @@ function lastActionText(event: BackendAuditEvent | null): string {
   return `${who} ${ACTION_VERB[String(event.payload.action)] ?? 'reviewed'} ${String(event.payload.rule_id ?? '')}`.trim();
 }
 
+const ruleResultOf = (fail: number, unable: number): QueueItem['ruleResult'] =>
+  fail > 0 ? 'FAILED' : unable > 0 ? 'UNABLE_TO_ASSESS' : 'PASSED';
+const priorityOf = (fail: number): Priority => (fail >= 3 ? 'High' : fail > 0 ? 'Medium' : 'Low');
+const LIVE_TYPES = new Set(['workflow.changed', 'claim.ingested', 'claim.evaluated']);
+const QUEUE_TOPIC = ['queue'];
+
 const formatDate = (date: string) =>
   date ? new Date(`${date}T00:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
 
@@ -158,6 +165,47 @@ export default function ReviewQueue({ onNavigate }: ReviewQueueProps) {
     if (items) refreshExplained(items.map((item) => item.claimId));
   }, [items]);
 
+  // Live updates (the `queue` topic): a claim's new state and counts are applied in place, so the
+  // list keeps its order and nothing reloads in front of the reviewer; the details (last action,
+  // top finding, a new claim) follow from a quiet reload a moment later.
+  const reload = useRef<() => void>(() => undefined);
+  const itemsRef = useRef(items);
+  itemsRef.current = items;
+  const reloadTimer = useRef(0);
+  const [changed, setChanged] = useState<Set<string>>(new Set());
+  const reloadSoon = (delay = 1500) => {
+    window.clearTimeout(reloadTimer.current);
+    reloadTimer.current = window.setTimeout(() => reload.current(), delay);
+  };
+  const applyLive = (event: RealtimeEvent) => {
+    if (event.type === 'queue.bulk_changed') { reloadSoon(300); return; }
+    if (!LIVE_TYPES.has(event.type) || !event.claim_id) return;
+    const claimId = event.claim_id;
+    const stage = String(event.data.state ?? '').toUpperCase() as Stage;
+    const counts = typeof event.data.failed === 'number' && typeof event.data.unable === 'number'
+      ? { fail: event.data.failed, unable: event.data.unable } : null;
+    // Read from the list as shown, not inside an updater (React may run those later).
+    const previous = itemsRef.current?.find(item => item.claimId === claimId)?.stage ?? null;
+    const known = previous !== null;
+    setItems(current => current && current.map(item => {
+      if (item.claimId !== claimId) return item;
+      const next = { ...item, stage: STAGE_LABEL[stage] ? stage : item.stage };
+      if (counts) Object.assign(next, { ...counts, priority: priorityOf(counts.fail), ruleResult: ruleResultOf(counts.fail, counts.unable) });
+      return next;
+    }));
+    setPersistedCounts(current => {
+      if (!current || !previous || previous === stage || !STAGE_LABEL[stage]) return current;
+      return { ...current, [previous]: Math.max(0, current[previous] - 1), [stage]: current[stage] + 1 };
+    });
+    setChanged(current => new Set(current).add(claimId));
+    window.setTimeout(() => setChanged(current => { const next = new Set(current); next.delete(claimId); return next; }), 2400);
+    reloadSoon(known ? 1500 : 300);
+  };
+  const live = useRealtime(QUEUE_TOPIC, applyLive, () => reload.current());
+  const liveRef = useRef(live);
+  liveRef.current = live;
+  useEffect(() => () => window.clearTimeout(reloadTimer.current), []);
+
   useEffect(() => {
     let controller: AbortController | null = null;
     const refresh = () => {
@@ -170,11 +218,13 @@ export default function ReviewQueue({ onNavigate }: ReviewQueueProps) {
           setError('The review queue could not be loaded.');
         });
     };
+    reload.current = refresh;
     const refreshWhenVisible = () => { if (!document.hidden) refresh(); };
     refresh();
     window.addEventListener('focus', refreshWhenVisible);
     document.addEventListener('visibilitychange', refreshWhenVisible);
-    const timer = window.setInterval(refreshWhenVisible, 30_000);
+    // Polling only while live updates are not connected.
+    const timer = window.setInterval(() => { if (liveRef.current !== 'live') refreshWhenVisible(); }, 30_000);
     return () => {
       controller?.abort();
       window.clearInterval(timer);
@@ -345,7 +395,7 @@ export default function ReviewQueue({ onNavigate }: ReviewQueueProps) {
               </thead>
               <tbody>
                 {rows.map((item) => (
-                  <tr key={item.claimId} onClick={() => open(item.claimId)}>
+                  <tr key={item.claimId} className={changed.has(item.claimId) ? 'rq-row-live' : undefined} onClick={() => open(item.claimId)}>
                     <th scope="row">
                       {/* The row is clickable for the mouse; this button is the keyboard and screen-reader target. */}
                       <button type="button" className="rq-claim" onClick={(event) => { event.stopPropagation(); open(item.claimId); }}>

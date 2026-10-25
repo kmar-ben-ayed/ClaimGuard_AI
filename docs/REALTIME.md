@@ -6,9 +6,9 @@ carries every topic; a Server-Sent Events stream offers the same events to clien
 open a WebSocket.
 
 **Status:** the hub is in place (sign-in, topics, replay, limits, multi-process fan-out, outage
-handling, the `system` topic), and so is the first producer: **rule drafting**, shown live on the
-Rules page. Jobs, the review queue and the audit tail arrive in later phases; each adds its
-events to the catalogue below.
+handling, the `system` topic) with its producers: **rule drafting** (the Rules page), **jobs**
+(Ingest, the queue's explanations), the **review queue and workflow**, **presence** on a claim, and
+the **audit tail**. The header shows whether the page is Live, Reconnecting or Paused.
 
 Try it from a terminal: `python src/ws_demo.py --email reviewer@example.org --topics queue`
 signs in, gets a ticket, subscribes and prints every event as a JSON line (`--sse` for the
@@ -129,9 +129,14 @@ A refused subscription answers `forbidden`, `two_step_required`, `unknown_topic`
 | `job.state` | `jobs` (the owner only) | see [Jobs](#jobs) | yes |
 | `job.progress` | `jobs` (the owner only) | see below | yes |
 | `explanation.stage` | `claim:<id>` | see below | yes |
-
-Later phases add `workflow.changed`, `queue.counts`, `claim.updated`, `evaluation.updated`,
-`documents.changed`, `presence.changed`, `audit.appended` and `audit.verified`.
+| `claim.ingested` | `queue` and `claim:<id>` | see [Queue and workflow](#queue-and-workflow) | yes |
+| `claim.evaluated` | `queue` and `claim:<id>` | see below | yes |
+| `workflow.changed` | `queue` and `claim:<id>` | see below | yes |
+| `queue.bulk_changed` | `queue` | see below | yes |
+| `presence.changed` | `claim:<id>` | see [Presence](#presence) | yes |
+| `audit.appended` | `audit` | see [Audit tail](#audit-tail) | yes |
+| `audit.batch_appended` | `audit` | see below | yes |
+| `audit.verified` | `audit` | see below | yes |
 
 ## Rule drafting
 
@@ -255,6 +260,78 @@ For every FAIL and UNABLE_TO_ASSESS finding of each claim:
   source badge per claim that has stored explanations.
 
 All of them poll while the live connection is down, through one loader, so nothing renders twice.
+
+## Queue and workflow
+
+Code: `api_app/realtime/queue.py`. Published **in the transaction that stores the change** (the
+outbox): an upload's claims and their events commit together, and so does a workflow save. A
+refused transition (409) stores nothing, so it publishes nothing.
+
+| Type | When | `data` (and the envelope's `claim_id`) |
+|---|---|---|
+| `claim.ingested` | an upload stored the claim (new, or replaced) | `state`, `review_priority`, `failed`, `unable`, `replaced` |
+| `claim.evaluated` | a reviewer's edit or rerun (or undoing an edit) gave it new rule results | `state`, `review_priority`, `failed`, `unable` |
+| `workflow.changed` | every workflow save: decision, undo, information request, physician response, edit, rerun, an approval found stale, an upload sending a claim back to review | `state`, `previous`, `review_priority?`, `failed?`, `unable?` |
+| `queue.bulk_changed` | one upload stored more than 100 claims: one event instead of one per claim | `count` |
+
+States are the workflow's own, lowercased (`pending_review`, `waiting_for_information`,
+`information_received`, `ready_to_submit`, `rejected`). `review_priority` is the queue's own
+ordering, `failed * 100 + unable` (absent for a development-set claim that was never uploaded).
+
+The **Review queue** applies these in place: a claim's stage, counts and tab totals change where it
+stands, the list keeps its priority order, and the row is briefly highlighted; a quiet reload a
+moment later fills in the details (last action, a new claim). **Claim review** updates its state
+when another reviewer moves the claim, and says so. Both poll only while not Live.
+
+## Presence
+
+Code: `api_app/realtime/presence.py`, `api_app/presence_routes.py`, migration 0013. **Advisory
+only (soft locks):** having a claim open never blocks anything, and never allows anything either.
+The workflow's own checks (the workflow lock, `409 invalid_transition`) decide, exactly as before.
+
+| Method | Path | Who | What |
+|---|---|---|---|
+| PUT | `/api/v1/claims/{claim_id}/presence` | reviewer, administrator | "I have this claim open"; repeated every `refresh_seconds` (20) while the reviewer is active |
+| DELETE | `/api/v1/claims/{claim_id}/presence` | reviewer, administrator | "I closed it" (sent with `keepalive` when the tab closes) |
+| GET | `/api/v1/claims/{claim_id}/presence` | everyone | `{viewers: [{display_name, role, since, you}], refresh_seconds, ttl_seconds}` |
+
+Who is announced comes from the signed-in account's session, never the request; the display name
+is the account's. Auditors read presence but never announce it. `presence.changed` on
+`claim:<id>` carries **`{viewers}` (a count) only**: no name, no user id. The page fetches the names
+over REST and shows "<name> is reviewing this claim".
+
+Presence expires when the page leaves (DELETE); when it stops refreshing for
+`CLAIMGUARD_PRESENCE_TTL_SECONDS` (60), because the tab is hidden or the reviewer has done nothing
+for five minutes; and when the session's last socket on that API process disconnects. Each hub
+sweeps expired rows every 15 s and announces the new counts.
+
+## Audit tail
+
+Code: `api_app/realtime/audit_tail.py`. Every write to the audit log is announced on `audit`:
+
+| Type | `data` (and the envelope's `claim_id`) |
+|---|---|
+| `audit.appended` | `index`, `event_type`, `entry_hash` (one per entry, for a write of up to 20) |
+| `audit.batch_appended` | `first_index`, `last_index`, `count` (one write of more: an upload's rule runs) |
+| `audit.verified` | `status` (`verified`, `invalid`, `unavailable`), `first_broken_index?`: after `GET /audit/verify`, and `invalid` at once when any check finds the history altered |
+
+An event carries only fields that `GET /api/v1/audit/events` shows for the same entry, with the
+same values, and only its ids and hashes: never the actor (an email) or the payload. The **Audit
+Trail** page fetches the new entries with `GET /api/v1/audit/events?after=<index>`, through the
+same allowlisted projection (no `prev_hash`, no full payloads), and slides them in at the top.
+`audit.verified` updates the page's verification state; its status is `AuditService.verify`'s own,
+which says `verified` only against the trusted checkpoint, so the page never shows Verified
+without it, as before.
+
+The tail publishes after the audit write committed, from a thread of its own: a slow publish never
+holds the chain lock and never fails a write. One lost in a crash is caught up when the page
+refetches (on every subscribe and resync).
+
+## Header status
+
+The top bar shows **Live** (events arriving), **Reconnecting**, **Paused · database outage**
+(`system.database_unavailable`, or a heartbeat with `live: false`) or **Offline**. Pages poll
+whenever it is not Live, so nothing is missed either way.
 
 ## Fan-out, replay and retention
 

@@ -34,6 +34,9 @@ Errors always have the shape `{"error": "...", "code": "..."}`. While PostgreSQL
 | GET | `/jobs` | Jobs (`active`, `kind`, `mine` filters); reviewers see their own |
 | GET | `/claims/{claim_id}/explanations` | Stored explanations with their source (`fallback` or `llm`) |
 | GET | `/explanations/summary?claim_ids=` | Stored explanation sources per claim |
+| PUT | `/claims/{claim_id}/presence` | I have this claim open (advisory; reviewers, administrators). See [REALTIME.md](REALTIME.md#presence) |
+| DELETE | `/claims/{claim_id}/presence` | I closed it |
+| GET | `/claims/{claim_id}/presence` | Who has it open: display names and roles |
 | POST | `/claims/{claim_id}/documents` | Attach a PDF `{attachment_id, filename, content_base64}` (raw PDF up to 3 MB, 30 pages; 201, idempotent) |
 | GET | `/claims/{claim_id}/documents` | Attached documents, metadata only |
 | DELETE | `/claims/{claim_id}/documents/{document_id}` | Remove a document (audited) |

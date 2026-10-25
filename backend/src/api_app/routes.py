@@ -458,7 +458,12 @@ def record_review(payload: ReviewDecisionRequest, request: Request):
     decision = payload.model_dump(mode="json")
     decision["actor"] = _review_actor(request)
     decision["created_at"] = datetime.now(timezone.utc)
-    return _service(request, "audit_service").record_review(decision)
+    recorded = _service(request, "audit_service").record_review(decision)
+    # Counted for learning only once the audit log holds it (docs/LEARNING.md); never fails the review.
+    learning = getattr(request.app.state, "learning", None)
+    if learning is not None:
+        learning.record_review(decision, recorded["audit_index"])
+    return recorded
 
 
 @v1_router.post("/claims/{claim_id}/decision", status_code=201, tags=["reviews"])

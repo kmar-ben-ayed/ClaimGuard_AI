@@ -460,6 +460,8 @@ class WorkflowLock:
 class ReviewWorkflowStore:
     """Durable claim workflow state and request/response records."""
     STATES = {"PENDING_REVIEW", "WAITING_FOR_INFORMATION", "INFORMATION_RECEIVED", "READY_TO_SUBMIT", "REJECTED"}
+    # Claims a reviewer can act on now: not decided, not waiting for the clinic.
+    REVIEWABLE_STATES = frozenset({"PENDING_REVIEW", "INFORMATION_RECEIVED"})
     LEGACY_STATES = {"REVALIDATION_REQUIRED": "PENDING_REVIEW"}
 
     def __init__(self, target: Path | str,
@@ -515,6 +517,8 @@ class ReviewWorkflowService:
         self.get_claim = get_claim
         self.evaluate_claim = evaluate_claim
         self.current_rules_version = current_rules_version
+        # Counts edits that made a finding pass, and approvals of them (learning.service); set by the app.
+        self.learning = None
 
     @staticmethod
     def claim_sha256(claim: dict[str, Any]) -> str:
@@ -625,8 +629,10 @@ class ReviewWorkflowService:
 
     def _commit(self, claim_id: str, state: str, actor: str, event: str, payload: dict[str, Any], record: dict[str, Any]) -> dict[str, Any]:
         before = record.get("workflow_state", "PENDING_REVIEW")
+        withdrawn_fixes = []
         if state != "READY_TO_SUBMIT":
             record.pop("approval", None)
+            withdrawn_fixes = record.pop("approval_fixes", None) or []
         audit_payload = dict(payload)
         if audit_payload.get("reason"):
             audit_payload["reason_hash"] = keyed_hash("reason", str(audit_payload.pop("reason")))
@@ -638,6 +644,8 @@ class ReviewWorkflowService:
         record["workflow_state"] = state
         record.setdefault("history", []).append({"event_type": event, "actor": actor, "timestamp": timestamp_entry.timestamp, "previous_state": before, "new_state": state, **payload})
         self.store.save(claim_id, state, record)
+        if withdrawn_fixes and self.learning is not None:  # the approval that confirmed these fixes is gone
+            self.learning.count_fixes(withdrawn_fixes, approved=-1)
         return {**record, "claim_id": claim_id, "workflow_state": state, "audit_index": timestamp_entry.index, "entry_hash": timestamp_entry.entry_hash}
 
     @_serialize_workflow_update
@@ -679,8 +687,16 @@ class ReviewWorkflowService:
         else:
             record.pop("rejection", None)
             record["approval"] = approval
-            return self._commit(claim_id, state, actor, event,
-                                {"decision": decision, "reason": reason, "notes": notes, **approval}, record)
+            # Edits still in force that made a finding pass: this approval confirms them as fixes.
+            fixes = [fix for override in record.get("overrides", []) if not override.get("undone")
+                     for fix in override.get("fixes", [])]
+            if fixes:
+                record["approval_fixes"] = fixes
+            outcome = self._commit(claim_id, state, actor, event,
+                                   {"decision": decision, "reason": reason, "notes": notes, **approval}, record)
+            if fixes and self.learning is not None:
+                self.learning.count_fixes(fixes, approved=1)
+            return outcome
         return self._commit(claim_id, state, actor, event, {"decision": decision, "reason": reason, "notes": notes}, record)
 
     @_serialize_workflow_update
@@ -744,6 +760,8 @@ class ReviewWorkflowService:
             record["evaluation_history"] = record.get("evaluation_history", [])[:override.get("previous_evaluation_history_count", 0)]
             override["undone"] = True
         outcome = self._commit(claim_id, previous_state, actor, "workflow_action_undone", {"undone_event": event, "undone_timestamp": action.get("timestamp")}, record)
+        if event == "claim_override" and self.learning is not None:
+            self.learning.count_fixes(override.get("fixes", []), fixed=-1)
         if event == "claim_override":
             outcome["modified_claim"] = record.get("modified_claim", claim_pack.get("claim"))
             outcome["latest_evaluation"] = record.get("latest_evaluation", claim_pack.get("evaluation", []))
@@ -781,7 +799,8 @@ class ReviewWorkflowService:
 
     @_serialize_workflow_update
     def override(self, claim_id: str, actor: str, modified_claim: dict[str, Any], justification: str) -> dict[str, Any]:
-        source = self.get_claim(claim_id)["claim"]
+        claim_pack = self.get_claim(claim_id)
+        source = claim_pack["claim"]
         if modified_claim.get("claim_id") != claim_id:
             raise ApiProblem(422, "claim_id_immutable", "An override cannot change the claim ID.")
         record = self.store.get(claim_id)
@@ -800,6 +819,10 @@ class ReviewWorkflowService:
         if self.evaluate_claim is None:
             raise ApiProblem(503, "revalidation_unavailable", "Rule revalidation is not configured.")
         results = self.evaluate_claim(modified_claim)
+        # Which findings this edit made pass, with the field paths it changed (paths only, no values).
+        fixes = self.learning.fixes_from_edit(
+            before_claim, modified_claim, record.get("latest_evaluation", claim_pack.get("evaluation", [])), results,
+        ) if self.learning is not None else []
         record["overrides"] = [*record.get("overrides", []), {
             "before_after": changes,
             "justification": justification,
@@ -810,12 +833,15 @@ class ReviewWorkflowService:
             "had_latest_evaluation": "latest_evaluation" in record,
             "previous_latest_evaluation": deepcopy(record.get("latest_evaluation")),
             "previous_evaluation_history_count": len(record.get("evaluation_history", [])),
+            "fixes": fixes,
         }]
         record["modified_claim"] = modified_claim
         record["latest_evaluation"] = results
         record.pop("rejection", None)
         record.setdefault("evaluation_history", []).append({"created_at": datetime.now(timezone.utc).isoformat(), "actor": actor, "source": "override", "results": results})
         outcome = self._commit(claim_id, "PENDING_REVIEW", actor, "claim_override", {"changed_fields": sorted(changes), "justification": justification, "before_after_hash": keyed_hash("override", json.dumps(changes, sort_keys=True, default=str)), "finding_count": len(results)}, record)
+        if fixes:
+            self.learning.count_fixes(fixes, fixed=1)
         outcome["modified_claim"] = modified_claim
         outcome["evaluation"] = results
         return outcome
@@ -1223,7 +1249,7 @@ class ExplanationService:
 AUDIT_PUBLIC_FIELDS = {
     "rule_execution": ("evaluation_id", "rule_id", "rule_version", "status", "severity", "requires_human_review", "confidence", "confidence_kind", "method"),
     "ai_decision": ("rule_id", "provider", "fallback_used", "explanation_recorded", "finding_hash", "assessment"),
-    "human_decision": ("rule_id", "action", "original_status", "decision_timestamp"),
+    "human_decision": ("rule_id", "action", "original_status", "decision_timestamp", "expected_status", "reason_category"),
     "claim_decision": ("decision", "decision_timestamp"),
     "reviewer_approval": ("decision", "reason_hash", "notes_hash", "previous_state", "new_state"),
     "claim_rejection": ("decision", "reason_hash", "notes_hash", "previous_state", "new_state"),
@@ -1240,6 +1266,13 @@ AUDIT_PUBLIC_FIELDS = {
     "rule_draft_cancelled": ("draft_id",),
     "rule_activated": ("draft_id", "spec_sha256", "logic_sha256", "version", "drafter_model", "oracle_model"),
     "rule_deactivated": (),
+    # Learning from reviewer overrides (docs/LEARNING.md): ids, categories and counts
+    "learning_proposal_created": ("proposal_id", "rule_version", "kind", "reason_category", "status_given",
+                                  "expected_status", "support", "reviewers", "lower_bound"),
+    "learning_proposal_drafting": ("proposal_id", "draft_id", "examples"),
+    "learning_proposal_accepted": ("proposal_id", "draft_id"),
+    "learning_proposal_rejected": ("proposal_id", "draft_id"),
+    "learning_proposal_superseded": ("proposal_id", "draft_id"),
     # Supporting-evidence retrieval: ids and hashes only, never document text
     "evidence_document_added": ("document_id", "attachment_id", "document_sha256", "page_count", "method"),
     "evidence_document_removed": ("document_id", "attachment_id", "document_sha256", "page_count", "method"),

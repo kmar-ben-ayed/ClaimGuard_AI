@@ -141,6 +141,7 @@ listed words: a schema test refuses any event type that could hold text.
 | `rules.drafts` | `draft.check_result` | `draft_id`, `rule_id`, `round`, `check`, `passed` | administrator | yes |
 | `rules.drafts` | `draft.question_waiting` | `draft_id`, `question_id` | administrator | yes |
 | `rules.drafts` | `draft.choice_waiting` | `draft_id`, `question_id` | administrator | yes |
+| `rules.drafts` | `learning.proposal` | `proposal_id`, `rule_id`, `state` | administrator | yes |
 
 The words each field may take are listed in its section: [Rule drafting](#rule-drafting),
 [Jobs](#jobs), [Queue and workflow](#queue-and-workflow), [Presence](#presence),
@@ -161,6 +162,7 @@ Topic `rules.drafts`: **administrators only** (with two-step sign-in when
 | `draft.check_result` | each plain-code check, after the checker runs | `draft_id`, `rule_id`, `round`, `check`, `passed` |
 | `draft.question_waiting` | a new question for the admin | `draft_id`, `question_id` |
 | `draft.choice_waiting` | drafting stopped: the admin chooses what next | `draft_id`, `question_id` |
+| `learning.proposal` | a revision proposed from reviewers' dismissals changed state ([LEARNING.md](LEARNING.md)) | `proposal_id`, `rule_id`, `state` |
 
 Values:
 

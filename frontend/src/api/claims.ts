@@ -212,6 +212,8 @@ export async function postReview(
   reason: string,
   originalStatus: Exclude<EvaluationStatus, 'NOT_IMPLEMENTED'>,
   signal?: AbortSignal,
+  // A dismissal's verdict: what the rule should have said and why (docs/LEARNING.md).
+  verdict?: { expected_status: string; reason_category: string },
 ): Promise<ReviewResponse> {
   return apiFetch<ReviewResponse>('/api/v1/reviews', {
     method: 'POST',
@@ -222,6 +224,7 @@ export async function postReview(
       reason,
       created_at: new Date().toISOString(),
       original_status: originalStatus,
+      ...(verdict ?? {}),
     }),
     signal,
   });

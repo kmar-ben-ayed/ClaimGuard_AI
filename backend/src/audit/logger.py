@@ -235,6 +235,10 @@ class AuditLogger:
             ),
             "reason_hash": reason_hash,
         }
+        # A dismissal's verdict, when given: categories only, never text (docs/LEARNING.md).
+        for key in ("expected_status", "reason_category"):
+            if decision.get(key):
+                payload[key] = decision[key]
         return self.log("human_decision", decision["claim_id"], decision["actor"], payload)
 
     def log_claim_decision(self, claim_id: str, decision: dict[str, Any]) -> AuditEntry:

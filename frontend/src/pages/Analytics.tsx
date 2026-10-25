@@ -6,6 +6,7 @@ import { getDataset, getIngestedClaims, type BackendClaim, type DatasetResponse,
 import { claimStatus, displayName, loadCardContext, timeAgo, type ClaimStatus } from '../api/claimCards';
 import { getQuality, type QualityMetrics, type QualityReport } from '../api/quality';
 import { onlyActive } from '../api/reviewQueue';
+import { CATEGORY_LABEL, describePath, getLearningStats, OPEN_RULE_KEY, type AgreementCounts, type LearningStats, type ReasonCategory } from '../api/learning';
 import { listRules } from '../api/rules';
 import '../styles/analytics.css';
 
@@ -673,7 +674,158 @@ export default function Analytics({ onNavigate }: AnalyticsProps) {
           </>
         )}
       </Card>
+
+      <RuleLearning onNavigate={onNavigate} />
     </div>
+  );
+}
+
+const PROPOSAL_STEPS: Array<[string, string]> = [
+  ['open', 'Waiting'], ['drafting', 'Drafting'], ['ready', 'Ready to confirm'],
+  ['accepted', 'Confirmed'], ['rejected', 'Rejected'], ['superseded', 'Superseded'],
+];
+
+/** Learning from reviewer overrides (docs/LEARNING.md): agreement per rule, why findings were
+ * dismissed, the revisions proposed from it, and the edits that usually fixed a finding. */
+function RuleLearning({ onNavigate }: { onNavigate: (page: string) => void }) {
+  const [stats, setStats] = useState<LearningStats | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    getLearningStats(controller.signal).then(setStats).catch(() => setFailed(true));
+    return () => controller.abort();
+  }, []);
+  const reviewed = (stats?.rules ?? []).filter((rule) => rule.reviewed > 0);
+  const maxReviewed = Math.max(1, ...reviewed.map((rule) => rule.reviewed));
+  const enough = stats?.settings.min_support ?? 5;
+  const agreement = (counts: AgreementCounts) => counts.reviewed < enough ? 'not enough yet' : `≥ ${percent(counts.agreement_lower_bound)}`;
+  const openRule = (ruleId: string) => {
+    try { sessionStorage.setItem(OPEN_RULE_KEY, ruleId); } catch { /* storage blocked: the rule list opens unselected */ }
+    onNavigate('admin');  // the rule editor (and its suggestions) is in System admin
+  };
+  return (
+    <Card
+      title="Rule learning"
+      className="an-learning"
+      note="What reviewers' Confirm and Dismiss calls say about each rule's running version. Dismissals that blame the rule can propose a revision; an administrator always confirms it."
+      action={<button type="button" className="an-button" onClick={() => onNavigate('admin')}>Suggestions</button>}
+    >
+      <div id="rule-learning" />
+      {failed ? (
+        <Empty>Rule learning is unavailable right now.</Empty>
+      ) : !stats ? (
+        <ShieldLoader label="Counting reviewer calls…" />
+      ) : reviewed.length === 0 ? (
+        <Empty>No reviewer calls on the running rules yet. Confirm or dismiss findings on a claim to start.</Empty>
+      ) : (
+        <>
+          <table className="an-table is-compact">
+            <thead>
+              <tr>
+                <th scope="col">Rule</th>
+                <th scope="col" className="an-col-bar">Reviewed</th>
+                <th scope="col" className="an-right">Confirmed</th>
+                <th scope="col" className="an-right">Dismissed</th>
+                <th scope="col" className="an-right">Agreement</th>
+                <th scope="col" className="an-right">Last {stats.recent_days} days</th>
+                <th scope="col">Why dismissed</th>
+              </tr>
+            </thead>
+            <tbody>
+              {reviewed.map((rule) => {
+                const categories = Object.entries(rule.dismiss_categories) as Array<[ReasonCategory | 'unspecified', number]>;
+                return (
+                  <tr key={rule.rule_id} className="an-row-link">
+                    <th scope="row">
+                      <button type="button" className="an-row-button" onClick={() => openRule(rule.rule_id)} title="Open this rule">
+                        <span className="an-rule-id">{rule.rule_id}</span> {rule.title}
+                      </button>
+                      {rule.versions.length > 1 && (
+                        <span className="an-versions">
+                          {rule.versions.map((version, index) => (
+                            <span key={version.rule_version} className={version.current ? 'is-current' : undefined}
+                              title={`Revision ${index + 1}${version.current ? ' (running)' : ''}: ${version.reviewed} reviewed`}>
+                              {index > 0 && ' → '}v{index + 1} {agreement(version)}
+                            </span>
+                          ))}
+                        </span>
+                      )}
+                    </th>
+                    <td className="an-col-bar"><Meter value={rule.reviewed} max={maxReviewed} className="is-pass" /></td>
+                    <td className="an-right an-num">{count(rule.confirmed)}</td>
+                    <td className={`an-right an-num${rule.dismissed ? ' is-fail' : ''}`}>{count(rule.dismissed)}</td>
+                    <td className="an-right an-num">
+                      {rule.reviewed < enough ? <span className="an-muted">Not enough yet</span> : `≥ ${percent(rule.agreement_lower_bound)}`}
+                    </td>
+                    <td className="an-right an-num">
+                      <span className="an-recent" title={`Confirmed ${rule.recent.confirmed}, dismissed ${rule.recent.dismissed}`}>
+                        {rule.recent.confirmed}✓ {rule.recent.dismissed}✕
+                      </span>
+                    </td>
+                    <td className="an-learning-why">
+                      {categories.length === 0 ? '—' : categories.map(([key, n]) => (
+                        <span key={key} className={`an-why${key !== 'unspecified' && stats.categories[key] ? ' is-rule' : ''}`}>
+                          {key === 'unspecified' ? 'No reason given' : CATEGORY_LABEL[key]} <b>{n}</b>
+                        </span>
+                      ))}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          {stats.improvements.length > 0 && (
+            <div className="an-improvements">
+              <h3 className="an-subhead">What confirmed revisions changed</h3>
+              <ul>
+                {stats.improvements.map((item) => (
+                  <li key={item.proposal_id}>
+                    <button type="button" className="an-row-button" onClick={() => openRule(item.rule_id)}>
+                      <span className="an-rule-id">{item.rule_id}</span>
+                    </button>{' '}
+                    agreement {agreement(item.before)} on the disputed revision ({item.before.dismissed} of {item.before.reviewed} dismissed)
+                    {' → '}{agreement(item.after)} on the running one ({item.after.dismissed} of {item.after.reviewed} dismissed)
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          <p className="an-footnote">
+            Agreement is the 95% lower bound of the share of findings reviewers confirmed, shown from {enough} reviews.
+            A rule with several revisions shows each one (v1 → v2…), so a confirmed revision's effect is visible.
+            Reasons marked as the rule's problem can propose a revision; data and reference problems never change a rule.
+          </p>
+        </>
+      )}
+      {stats && (
+        <div className="an-grid-2 an-learning-grid">
+          <div>
+            <h3 className="an-subhead">Revisions proposed</h3>
+            <ul className="an-steps">
+              {PROPOSAL_STEPS.map(([key, label]) => (
+                <li key={key}><span>{label}</span><b>{count(stats.proposal_states[key as keyof LearningStats['proposal_states']] ?? 0)}</b></li>
+              ))}
+            </ul>
+          </div>
+          <div>
+            <h3 className="an-subhead">Often fixed by</h3>
+            {stats.top_fixes.length === 0 ? (
+              <Empty>No edit has resolved a finding often enough yet ({stats.settings.fix_min_sample} needed).</Empty>
+            ) : (
+              <ul className="an-fixes">
+                {stats.top_fixes.slice(0, 5).map((fix) => (
+                  <li key={`${fix.rule_id}-${fix.paths.join()}`}>
+                    <span className="an-rule-id">{fix.rule_id}</span> {fix.paths.map(describePath).join(', ')}
+                    <span className="an-muted"> · fixed {fix.fixed}, approved {fix.approved}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <p className="an-footnote">Field names only: no claim values are kept.</p>
+          </div>
+        </div>
+      )}
+    </Card>
   );
 }
 

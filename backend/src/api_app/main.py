@@ -26,6 +26,7 @@ from api_app.realtime.queue import claims_ingested, workflow_saved
 from api_app.realtime.routes import router as realtime_router
 from api_app.realtime.validate import router as validate_router
 from api_app.routes import legacy_router, v1_router
+from api_app.learning_routes import router as learning_router
 from api_app.rule_routes import router as rule_router
 from api_app.user_routes import auth_router, users_router
 from api_app.accounts import UnknownAccountFailures, UserStore
@@ -39,6 +40,7 @@ from api_app.security import configured_auth_tokens, csrf_ok, Principal, princip
 from rule_authoring.drafts import DraftStore
 from rule_authoring.llm import AuthoringModels, models_from_environment
 from rule_authoring.service import AuthoringError, AuthoringSettings, RuleAuthoringService
+from learning.service import LearningError, LearningService, LearningSettings, LearningStore
 from api_app.services import (
     BACKEND_ROOT,
     ApiProblem,
@@ -156,6 +158,8 @@ def create_app(
     compatibility_mode: bool = False,
     database_url: str | None = None,
     key_provider: "KeyProvider | None" = None,
+    learning_settings: LearningSettings | None = None,
+    learning_run_inline: bool = False,
 ) -> FastAPI:
     """Build the API. Tests pass their own models and load_models_from_environment=False,
     so they never reach a real model endpoint.
@@ -333,6 +337,51 @@ def create_app(
             app.state.rule_authoring = start_rule_authoring()
         except DatabaseUnavailable:
             app.state.rule_authoring = None  # started on first use once PostgreSQL is back
+
+        def current_rule_authoring():
+            if app.state.rule_authoring is None:
+                app.state.rule_authoring = start_rule_authoring()
+            return app.state.rule_authoring
+
+        def learning_claim(claim_id: str):
+            # The claim as the reviewer saw it: edited, when it was edited.
+            pack = lookup_workflow_claim(claim_id)
+            modified = app.state.review_workflow_service.store.get(claim_id).get("modified_claim")
+            return {**pack, "modified_claim": modified} if modified else pack
+
+        # Learning from reviewer overrides (docs/LEARNING.md): counts reviews and edits, proposes
+        # rule revisions through rule authoring; never changes a rule or a status itself.
+        app.state.learning = LearningService(
+            LearningStore(url), audit_logger,
+            lambda: app.state.claim_service.rules_config,
+            authoring=current_rule_authoring,
+            get_claim=learning_claim,
+            settings=learning_settings,
+            run_inline=learning_run_inline,
+        )
+        app.state.review_workflow_service.learning = app.state.learning
+        app.state.learning.on_proposal_changed = DraftEvents(realtime_hub.sql).proposal
+
+        def learning_claim_results():
+            # What "review these first" ranks: each claim a reviewer can act on now, with its current results.
+            try:
+                dataset = app.state.ingestion_service.store.latest()
+            except ApiProblem as error:
+                if error.status_code != 404:
+                    raise
+                return []
+            rows = []
+            for claim in dataset.get("claims", []):
+                claim_id = claim.get("claim_id")
+                if not claim_id:
+                    continue
+                record = app.state.review_workflow_service.store.get(claim_id)
+                if record["workflow_state"] not in ReviewWorkflowStore.REVIEWABLE_STATES:
+                    continue
+                rows.append((claim_id, record["workflow_state"],
+                             record.get("latest_evaluation", dataset.get("evaluations", {}).get(claim_id, []))))
+            return rows
+        app.state.learning.claim_results = learning_claim_results
 
         outbox = InvitationOutboxWorker(url) if send_invitation_emails(audit_log_path) else None
         if outbox is not None:
@@ -548,6 +597,10 @@ def create_app(
             headers={"Retry-After": str(int(RETRY_AFTER_SECONDS))},
         )
 
+    @app.exception_handler(LearningError)
+    async def handle_learning_error(request: Request, error: LearningError):
+        return JSONResponse({"error": error.message, "code": error.code}, status_code=error.status_code)
+
     @app.exception_handler(AuthoringError)
     async def handle_authoring_error(request: Request, error: AuthoringError):
         return JSONResponse(
@@ -601,6 +654,7 @@ def create_app(
     app.include_router(auth_router)
     app.include_router(users_router)
     app.include_router(rule_router)
+    app.include_router(learning_router)
     app.include_router(v1_router)
     app.include_router(legacy_router)
     return app

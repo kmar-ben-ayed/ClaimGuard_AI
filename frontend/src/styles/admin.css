@@ -647,3 +647,14 @@
 .ad-timeline li.is-fail { border-left-color: var(--fail-text); }
 .ad-timeline li.is-review { border-left-color: var(--unable-text); }
 .ad-timeline time { color: var(--muted); font-variant-numeric: tabular-nums; margin-right: 6px; }
+
+/* Suggestions from reviewers (docs/LEARNING.md) */
+.ad-suggestions { margin: 0 0 8px; }
+.ad-proposals { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+.ad-proposal { display: flex; flex-direction: column; gap: 6px; padding: 14px 16px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface); }
+.ad-proposal.is-ready { border-color: color-mix(in srgb, var(--review-text) 40%, var(--border)); }
+.ad-proposal-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.ad-proposal-why { margin: 0; font-size: 0.875rem; }
+.ad-proposal-text { display: flex; flex-direction: column; gap: 8px; }
+.ad-proposal-text label { display: flex; flex-direction: column; gap: 4px; font-size: 0.8125rem; font-weight: 600; }
+.ad-proposal-text textarea { font: inherit; font-weight: 400; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); color: var(--ink); }

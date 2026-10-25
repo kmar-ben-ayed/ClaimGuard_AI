@@ -30,13 +30,16 @@ import {
   type RuleSummary,
   type RuleText,
 } from '../api/rules';
+import { can } from '../api/permissions';
+import { CATEGORY_LABEL, draftProposal, getProposals, OPEN_RULE_KEY, rejectProposal, type Proposal } from '../api/learning';
 
 type Selection =
   | { kind: 'none' }
   | { kind: 'rule'; ruleId: string }
   | { kind: 'new' }
   | { kind: 'revise'; ruleId: string; initial: RuleText }
-  | { kind: 'draft'; draftId: string };
+  | { kind: 'draft'; draftId: string }
+  | { kind: 'proposals' };
 
 const POLL_MS = 2000; // only while live updates are not connected (useRealtime)
 const TIMELINE_MAX = 60;
@@ -79,20 +82,39 @@ const STATE_TEXT: Record<DraftState, string> = {
 
 export default function RuleManager() {
   const [rules, setRules] = useState<RuleSummary[] | null>(null);
-  const [selection, setSelection] = useState<Selection>({ kind: 'none' });
+  // Analytics' "open this rule" lands here with that rule selected.
+  const [selection, setSelection] = useState<Selection>(() => {
+    try {
+      const ruleId = sessionStorage.getItem(OPEN_RULE_KEY);
+      sessionStorage.removeItem(OPEN_RULE_KEY);
+      return ruleId ? { kind: 'rule', ruleId } : { kind: 'none' };
+    } catch {
+      return { kind: 'none' };
+    }
+  });
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const editorRef = useRef<HTMLDivElement>(null);
 
+  // Revisions proposed from reviewers' disagreement (docs/LEARNING.md): administrators only.
+  const administers = can('administer');
+  const [proposals, setProposals] = useState<Proposal[] | null>(null);
   const refresh = useCallback(() => {
     listRules().then(setRules).catch(e => setError(e.message));
-  }, []);
+    if (administers) getProposals().then(setProposals).catch(() => setProposals(null));
+  }, [administers]);
   useEffect(refresh, [refresh]);
+  const liveProposals = (proposals ?? []).filter(item => ['open', 'drafting', 'ready'].includes(item.state));
+  const readyProposals = liveProposals.filter(item => item.state === 'ready');
 
   // Live updates (rules.drafts): a draft waiting for the admin is announced wherever they are on
   // this page, and the list follows drafts that start or finish.
   const [waiting, setWaiting] = useState<{ draftId: string; kind: 'question' | 'choice' } | null>(null);
   useRealtime(DRAFTS_TOPIC, event => {
+    if (event.type === 'learning.proposal') {  // a suggestion opened, drafted or was decided
+      refresh();
+      return;
+    }
     const draftId = typeof event.data.draft_id === 'string' ? event.data.draft_id : null;
     if (!draftId) return;
     if (event.type === 'draft.question_waiting' || event.type === 'draft.choice_waiting') {
@@ -121,6 +143,20 @@ export default function RuleManager() {
           <span>Rules {rules ? `(${rules.length})` : ''}</span>
           <button type="button" className="ad-btn is-primary is-small" onClick={() => select({ kind: 'new' })}>New rule</button>
         </div>
+        {administers && (
+          <button
+            type="button"
+            className="ad-item ad-suggestions"
+            aria-current={selection.kind === 'proposals' || undefined}
+            onClick={() => select({ kind: 'proposals' })}
+          >
+            <span className="ad-item-top">
+              <span>Suggestions from reviewers</span>
+              {liveProposals.length > 0 && <span className="ad-state is-review">{liveProposals.length}</span>}
+            </span>
+            <span className="ad-item-sub">Rule revisions proposed when reviewers keep dismissing the same finding</span>
+          </button>
+        )}
         <label className="ad-search">
           <span className="visually-hidden">Find a rule</span>
           <input type="search" placeholder="Find by ID or title" value={query} onChange={event => setQuery(event.target.value)} />
@@ -158,6 +194,21 @@ export default function RuleManager() {
             <button type="button" className="ad-btn is-small" onClick={() => setWaiting(null)}>Dismiss</button>
           </div>
         )}
+        {readyProposals.length > 0 && selection.kind !== 'proposals' && (
+          <div className="ad-callout is-review ad-notice" role="status">
+            <span>{readyProposals.length === 1
+              ? `A revision of ${readyProposals[0].rule_id} drafted from reviewers' dismissals is ready for you.`
+              : `${readyProposals.length} revisions drafted from reviewers' dismissals are ready for you.`}</span>
+            <button type="button" className="ad-btn is-small" onClick={() => select({ kind: 'proposals' })}>Review them</button>
+          </div>
+        )}
+        {selection.kind === 'proposals' && (
+          <ProposalsView
+            proposals={proposals}
+            onOpenDraft={draftId => select({ kind: 'draft', draftId })}
+            onChanged={refresh}
+          />
+        )}
         {selection.kind === 'none' && (
           <div className="ad-blank">
             <p>Select a rule to see what it does, or write a new one in plain English.</p>
@@ -185,6 +236,132 @@ export default function RuleManager() {
         {selection.kind === 'draft' && <DraftView key={selection.draftId} draftId={selection.draftId} onChanged={refresh} />}
       </div>
     </div>
+  );
+}
+
+// ------------------------------------------------------- reviewer suggestions
+
+const PROPOSAL_STATE_TEXT: Record<Proposal['state'], string> = {
+  open: 'Waiting for you',
+  drafting: 'Drafting a revision',
+  ready: 'Revision ready to check',
+  accepted: 'Revision confirmed',
+  rejected: 'Rejected',
+  superseded: 'Superseded by a rule change',
+};
+
+function ProposalsView({ proposals, onOpenDraft, onChanged }: {
+  proposals: Proposal[] | null;
+  onOpenDraft: (draftId: string) => void;
+  onChanged: () => void;
+}) {
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [texts, setTexts] = useState<Record<string, string>>({});
+
+  const act = async (proposalId: string, work: () => Promise<unknown>) => {
+    setBusy(proposalId);
+    setError(null);
+    try {
+      await work();
+      onChanged();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'That did not work; try again.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <>
+      <header className="ad-editor-head">
+        <div>
+          <h2>Suggestions from reviewers</h2>
+          <p className="ad-meta">
+            When several reviewers dismiss the same rule&apos;s finding for the same reason, a revision is proposed. The rule
+            never changes on its own: each revision is drafted, checked against the known outcomes, and goes live only
+            when you confirm it.
+          </p>
+        </div>
+      </header>
+      {error && <p className="ad-error" role="alert">{error}</p>}
+      {!proposals ? (
+        <ShieldLoader label="Loading suggestions…" inline />
+      ) : proposals.length === 0 ? (
+        <p className="ad-muted">No suggestions yet. They appear once reviewers dismiss the same finding often enough.</p>
+      ) : (
+        <ul className="ad-proposals">
+          {proposals.map(proposal => {
+            const summary = proposal.draft_summary;
+            const live = ['open', 'drafting', 'ready'].includes(proposal.state);
+            const text = texts[proposal.proposal_id] ?? '';
+            return (
+              <li key={proposal.proposal_id} className={`ad-proposal is-${proposal.state}`}>
+                <div className="ad-proposal-top">
+                  <span className="ad-mono">{proposal.rule_id}</span>
+                  <span className={`ad-state is-${proposal.state === 'ready' ? 'review' : proposal.state === 'accepted' ? 'pass' : 'na'}`}>
+                    {proposal.state === 'drafting' && summary?.draft_state === 'awaiting_author'
+                      ? 'The drafter has a question for you'
+                      : PROPOSAL_STATE_TEXT[proposal.state]}
+                  </span>
+                </div>
+                <p className="ad-proposal-why">
+                  <b>{proposal.support} claims</b> dismissed by <b>{proposal.reviewers} reviewers</b>: the rule gave{' '}
+                  {proposal.status_given.replaceAll('_', ' ')}, they say it should be {proposal.expected_status.replaceAll('_', ' ')}.
+                </p>
+                <p className="ad-meta">
+                  Reason: {CATEGORY_LABEL[proposal.reason_category]} · at least {Math.round(proposal.lower_bound * 100)}% of the
+                  reviewed results (95% lower bound) · {proposal.kind === 'implementation' ? 'same rule text, new implementation' : 'needs new rule text'}
+                  {proposal.official ? ' · official rule: measured against the rulebook outcomes before you confirm' : ''}
+                </p>
+                {summary && summary.examples_right !== null && (
+                  <p className="ad-meta">
+                    The draft gets {summary.examples_right} of {summary.examples} reviewer cases right
+                    {summary.current_rule ? `, decides ${summary.current_rule.different} of ${summary.current_rule.claims} development claims differently from today's rule` : ''}
+                    {summary.expected_results ? `, and agrees with ${summary.expected_results.agree} of ${summary.expected_results.claims} known outcomes` : ''}.
+                  </p>
+                )}
+                {live && (
+                  <div className="ad-actions">
+                    {proposal.draft_id && (
+                      <button type="button" className="ad-btn is-primary is-small" onClick={() => onOpenDraft(proposal.draft_id!)}>
+                        {proposal.state === 'ready' ? 'Check and confirm the draft'
+                          : summary?.draft_state === 'awaiting_author' ? 'Answer the drafter' : 'Open the draft'}
+                      </button>
+                    )}
+                    {proposal.state === 'open' && proposal.kind === 'implementation' && (
+                      <button type="button" className="ad-btn is-small" disabled={busy === proposal.proposal_id}
+                        onClick={() => act(proposal.proposal_id, () => draftProposal(proposal.proposal_id))}>
+                        Draft the revision
+                      </button>
+                    )}
+                    <button type="button" className="ad-btn is-danger is-small" disabled={busy === proposal.proposal_id}
+                      onClick={() => act(proposal.proposal_id, () => rejectProposal(proposal.proposal_id))}>
+                      Reject
+                    </button>
+                  </div>
+                )}
+                {proposal.state === 'open' && proposal.kind === 'policy' && (
+                  <form className="ad-proposal-text" onSubmit={event => {
+                    event.preventDefault();
+                    if (text.trim().length >= 10) void act(proposal.proposal_id, () => draftProposal(proposal.proposal_id, text.trim()));
+                  }}>
+                    <label>
+                      <span>New rule text, with the exception or relaxation reviewers describe</span>
+                      <textarea rows={3} maxLength={2000} value={text}
+                        onChange={event => setTexts(current => ({ ...current, [proposal.proposal_id]: event.target.value }))} />
+                    </label>
+                    <button type="submit" className="ad-btn is-small" disabled={busy === proposal.proposal_id || text.trim().length < 10}>
+                      Draft with this text
+                    </button>
+                  </form>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </>
   );
 }
 

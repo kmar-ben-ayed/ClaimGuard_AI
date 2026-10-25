@@ -14,11 +14,14 @@ import { ApiError } from '../api/client';
 import { getAuditEvents, type BackendAuditEvent } from '../api/audit';
 import { listRules, type TrackRecord } from '../api/rules';
 import { invalidateReviewQueue, loadReviewQueue, onlyActive } from '../api/reviewQueue';
+import { announceCopilotContext } from '../api/learning';
 import {
   exportFhirPayload,
   getDataset,
   getIngestedClaim,
+  postReview,
   type BackendClaim,
+  type EvaluationStatus,
   type FhirPayload,
   type RuleResult,
 } from '../api/claims';
@@ -605,6 +608,14 @@ export default function ClaimReview({ claimId }: ClaimReviewProps) {
     return NOTE_ORDER.flatMap((result) => actionable.filter((finding) => finding.result === result).sort((a, b) => place(a) - place(b)));
   }, [actionable, anchors, shownPaths]);
 
+  // Blobby's suggestions follow the rules of this claim's findings, passed ones included (ids only),
+  // and stop when it closes.
+  const noteRuleIds = findings.map((finding) => finding.ruleId).join(',');
+  useEffect(() => {
+    announceCopilotContext(noteRuleIds ? noteRuleIds.split(',') : []);
+    return () => announceCopilotContext([]);
+  }, [noteRuleIds]);
+
   // Once the scan ends, the first note still to review opens.
   useEffect(() => {
     if (scanning || !loaded || openId !== null) return;
@@ -899,6 +910,21 @@ export default function ClaimReview({ claimId }: ClaimReviewProps) {
   };
 
   // A blank filled in on the invoice is a claim edit like any other: before and after, a reason, a re-run.
+  // An "often fixed by" field (lists as *): edit it in place when it is a blank field the inline
+  // editor knows, else open the full claim editor; without edit rights, just show where it is.
+  const openFixPath = (pattern: string) => {
+    let path = pattern;
+    if (pattern.includes('/*/')) {
+      const count = Array.isArray(claim.lines) ? claim.lines.length : 0;
+      const blank = Array.from({ length: count }, (_, index) => pattern.replace('/*/', `/${index}/`))
+        .find((candidate) => isBlank(valueAt(claim, candidate)));
+      path = blank ?? pattern.replace('/*/', '/0/');
+    }
+    cite(path, 'go');
+    if (!canEdit) return;
+    if (blankField(path) && isBlank(valueAt(claim, path))) startInlineEdit(path);
+    else startOverride();
+  };
   const startInlineEdit = (path: string) => {
     if (!canEdit) {
       setReviewFeedback(!mayReview ? 'Your role reads claims; reviewers and administrators edit them.' : workflowState === 'WAITING_FOR_INFORMATION' || workflowState === 'INFORMATION_RECEIVED'
@@ -1178,6 +1204,14 @@ export default function ClaimReview({ claimId }: ClaimReviewProps) {
         documentsVersion={documentsVersion}
         reasonTargets={reasonTargets}
         onUseEvidence={useEvidence}
+        onFixPath={reference ? null : openFixPath}
+        onVerdict={reference || !mayReview || showingPreviousClaim ? null : async (action, reason, verdict) => {
+          // Audited first on the server; a dismissal's verdict also feeds learning (docs/LEARNING.md).
+          await postReview(claim.claim_id, finding.ruleId, action, reason,
+            finding.status as Exclude<EvaluationStatus, 'NOT_IMPLEMENTED'>, undefined, verdict);
+          const label = ACTIONS.find((item) => item.api === action)?.recorded ?? 'Recorded';
+          setLoaded((current) => current ? { ...current, recorded: new Map(current.recorded).set(finding.ruleId, label) } : current);
+        }}
       />
     );
   };

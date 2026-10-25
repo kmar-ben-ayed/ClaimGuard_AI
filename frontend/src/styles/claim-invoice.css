@@ -1246,3 +1246,15 @@ textarea.iv-input { resize: vertical; }
 .iv-provider { font-weight: 600; color: var(--iv-paper-ink); }
 
 .iv-saw { display: flex; flex-direction: column; gap: 6px; }
+
+/* Learning from reviewer overrides (docs/LEARNING.md): the reviewer's call and fix hints. */
+.iv-often { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border-radius: 12px; border: 1px dashed var(--iv-accent-line); }
+.iv-often p { margin: 0; font-size: 13px; }
+.iv-often small { color: var(--faint); font-size: 12px; }
+.iv-verdict { display: flex; flex-direction: column; gap: 8px; padding-top: 12px; border-top: 1px solid var(--iv-line); }
+.iv-verdict-h { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.iv-verdict-form { display: flex; flex-direction: column; gap: 10px; }
+.iv-verdict-form label { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; font-weight: 600; }
+.iv-verdict-form small { font-weight: 400; color: var(--faint); font-size: 12px; }
+.iv-verdict-form :is(select, textarea) { font: inherit; font-weight: 400; padding: 7px 9px; border-radius: 8px; border: 1px solid var(--iv-line-2); background: var(--surface); color: var(--ink); }
+.iv-verdict-form :is(select, textarea):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }

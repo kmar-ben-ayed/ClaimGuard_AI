@@ -535,7 +535,7 @@ function WorkspaceLayout({
   return (
     <>
       <SearchModal open={searchOpen} onClose={() => setSearchOpen(false)} onNavigate={onNavigate} />
-      <BlobBuddy page={currentPage} onSearch={() => setSearchOpen(true)} onNavigate={(page) => onNavigate(page)} />
+      <BlobBuddy page={currentPage} onSearch={() => setSearchOpen(true)} onNavigate={(page, claimId) => onNavigate(page, claimId)} />
       <div
         className={currentPage === 'claim-review' ? 'workspace-shell claim-review-workspace' : 'workspace-shell'}
         style={{ height: '100vh', overflow: 'hidden', fontFamily: 'var(--font-sans)', background: 'var(--canvas-atmosphere)' }}

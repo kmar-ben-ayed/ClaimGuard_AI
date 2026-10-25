@@ -4,6 +4,8 @@ import type { BackendClaim, ExplanationResponse } from '../api/claims';
 import { confidenceReason, explanationKey, forgetExplanation, formatValue, QualityIndicator, requestExplanation, RESULT_LABEL, type Finding } from './FindingInspector';
 import ExplanationSource from './ExplanationSource';
 import SupportingPassages, { type ReasonTarget } from './SupportingPassages';
+import { describePath, getFixPatterns, REASON_CATEGORIES, type FixPattern, type ReasonCategory, type Verdict } from '../api/learning';
+import { OUTCOMES, type Outcome } from '../api/rules';
 
 // ── Margin note ────────────────────────────────────────────────────────────
 // One rule finding, written in the margin of the invoice. Collapsed it is a
@@ -49,6 +51,132 @@ interface FindingNoteProps {
   reference?: boolean;
   /** Bumped when a live event says this finding's explanation was upgraded: fetch it again. */
   explanationVersion?: number;
+  /** Open the edit for a field an "often fixed by" pattern names (a JSON pointer, lists as *). */
+  onFixPath?: ((path: string) => void) | null;
+  /** Record the reviewer's call on this finding (null when their role cannot). */
+  onVerdict?: ((action: 'confirm_issue' | 'dismiss_with_reason', reason: string, verdict?: Verdict) => Promise<void>) | null;
+}
+
+const OUTCOME_LABEL: Record<Outcome, string> = {
+  PASS: 'Pass', FAIL: 'Fail', UNABLE_TO_ASSESS: 'Unable to assess', NOT_APPLICABLE: 'Not applicable',
+};
+
+/** Fix patterns: the edits that usually made this rule's finding pass (paths only, counted). */
+function OftenFixedBy({ ruleId, onCite, onFix }: {
+  ruleId: string;
+  onCite: (path: string, mode: 'on' | 'off' | 'go') => void;
+  onFix?: ((path: string) => void) | null;
+}) {
+  const [patterns, setPatterns] = useState<FixPattern[] | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    getFixPatterns(ruleId, controller.signal).then((response) => setPatterns(response.patterns)).catch(() => setPatterns(null));
+    return () => controller.abort();
+  }, [ruleId]);
+  const top = patterns?.[0];
+  if (!top) return null;
+  return (
+    <div className="iv-often" role="note">
+      <span className="iv-label">Often fixed by</span>
+      <p>
+        In {top.approved || top.fixed} of {top.fixed} edits that resolved this finding, reviewers changed{' '}
+        {top.paths.map((path, index) => (
+          <span key={path}>
+            {index > 0 && (index === top.paths.length - 1 ? ' and ' : ', ')}
+            <button
+              type="button"
+              className="iv-cite"
+              title={onFix ? 'Edit this field' : 'Show this field on the claim'}
+              onClick={() => (onFix ? onFix(path) : onCite(path.replace('/*/', '/0/'), 'go'))}
+            >
+              {describePath(path)}
+            </button>
+          </span>
+        ))}.
+      </p>
+      <small>Counted from past edits: field names only, no values. The rule's own advice above comes first.</small>
+    </div>
+  );
+}
+
+/** Confirm the finding in one click, or dismiss it saying what the rule should have given and why. */
+function VerdictForm({ status, recorded, onVerdict }: {
+  status: string;
+  recorded?: string;
+  onVerdict: NonNullable<FindingNoteProps['onVerdict']>;
+}) {
+  const [dismissing, setDismissing] = useState(false);
+  const [expected, setExpected] = useState<Outcome | ''>('');
+  const [category, setCategory] = useState<ReasonCategory | ''>('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const choices = OUTCOMES.filter((outcome) => outcome !== status);
+
+  // No comment to write: the recorded reason is said from the choices themselves.
+  const record = async (work: () => Promise<void>) => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await work();
+      setDismissing(false);
+      setExpected('');
+      setCategory('');
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Your call could not be recorded.');
+    } finally {
+      setBusy(false);
+    }
+  };
+  const confirm = () => record(() => onVerdict('confirm_issue', 'Finding confirmed in Claim review.'));
+  const dismiss = () => {
+    if (!expected || !category) return;
+    const why = REASON_CATEGORIES.find((item) => item.key === category)?.label ?? category;
+    void record(() => onVerdict('dismiss_with_reason', `Dismissed in Claim review: should be ${OUTCOME_LABEL[expected]}. ${why}.`,
+      { expected_status: expected, reason_category: category }));
+  };
+
+  return (
+    <div className="iv-verdict">
+      <div className="iv-verdict-h">
+        <span className="iv-label">Your call</span>
+        {recorded && <span className="iv-small">Last recorded: {recorded}</span>}
+      </div>
+      {!dismissing ? (
+        <div className="iv-fix-btns">
+          <button type="button" className="iv-btn" disabled={busy} onClick={() => void confirm()}>
+            {busy ? 'Saving…' : 'Confirm finding'}
+          </button>
+          <button type="button" className="iv-btn" disabled={busy} onClick={() => setDismissing(true)}>Dismiss…</button>
+        </div>
+      ) : (
+        <form className="iv-verdict-form" onSubmit={(event) => { event.preventDefault(); dismiss(); }}>
+          <label>
+            <span>The rule should have said</span>
+            <select value={expected} required onChange={(event) => setExpected(event.target.value as Outcome)}>
+              <option value="" disabled>Choose…</option>
+              {choices.map((outcome) => <option key={outcome} value={outcome}>{OUTCOME_LABEL[outcome]}</option>)}
+            </select>
+          </label>
+          <label>
+            <span>Why</span>
+            <select value={category} required onChange={(event) => setCategory(event.target.value as ReasonCategory)}>
+              <option value="" disabled>Choose…</option>
+              {REASON_CATEGORIES.map((item) => <option key={item.key} value={item.key}>{item.label}</option>)}
+            </select>
+            {category && <small>{REASON_CATEGORIES.find((item) => item.key === category)?.hint}</small>}
+          </label>
+          <div className="iv-fix-btns">
+            <button type="submit" className="iv-btn is-primary" disabled={!expected || !category || busy}>
+              {busy ? 'Saving…' : 'Dismiss finding'}
+            </button>
+            <button type="button" className="iv-btn" disabled={busy} onClick={() => { setDismissing(false); setError(null); }}>Cancel</button>
+          </div>
+        </form>
+      )}
+      {error && <p className="iv-err" role="alert">{error}</p>}
+    </div>
+  );
 }
 
 function Chevron() {
@@ -308,6 +436,7 @@ export default function FindingNote(props: FindingNoteProps) {
               </div>
             )}
           </div>}
+          {!reference && <OftenFixedBy ruleId={finding.ruleId} onCite={onCite} onFix={props.onFixPath} />}
 
           <div className={`iv-ai${writing ? ' is-on' : ''}`}>
             <div className="iv-ai-h">
@@ -366,6 +495,10 @@ export default function FindingNote(props: FindingNoteProps) {
               The rules changed since this claim was checked: this explanation is about today&apos;s result
               ({explanation!.finding!.status}). Re-run the rules to update the claim.
             </p>
+          )}
+
+          {!reference && props.onVerdict && (
+            <VerdictForm status={finding.status} recorded={recorded} onVerdict={props.onVerdict} />
           )}
 
           <section className="iv-saw" aria-label="What the rule saw">

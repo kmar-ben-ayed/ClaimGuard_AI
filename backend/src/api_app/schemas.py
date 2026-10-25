@@ -98,6 +98,17 @@ class ReviewDecisionRequest(StrictModel):
     original_status: Literal[
         "PASS", "FAIL", "UNABLE_TO_ASSESS", "NOT_APPLICABLE", "NOT_IMPLEMENTED"
     ]
+    # A dismissal can say what the rule should have given and why (docs/LEARNING.md). Optional,
+    # so older clients still work; only dismissals that give both are counted as disagreement.
+    expected_status: Literal["PASS", "FAIL", "UNABLE_TO_ASSESS", "NOT_APPLICABLE"] | None = None
+    reason_category: Literal[
+        "implementation_mismatch",
+        "rule_too_strict",
+        "missing_exception",
+        "data_entry_error",
+        "wrong_reference_data",
+        "other",
+    ] | None = None
 
     @field_validator("reason")
     @classmethod
@@ -106,6 +117,14 @@ class ReviewDecisionRequest(StrictModel):
         if not value:
             raise ValueError("must not be blank")
         return value
+
+    @model_validator(mode="after")
+    def disagreement_only_on_dismissal(self):
+        if self.action != "dismiss_with_reason" and (self.expected_status or self.reason_category):
+            raise ValueError("expected_status and reason_category belong to a dismissal")
+        if self.expected_status is not None and self.expected_status == self.original_status:
+            raise ValueError("expected_status must differ from the status the rule gave")
+        return self
 
 
 class ClaimDecisionRequest(StrictModel):
@@ -289,3 +308,19 @@ class InvitationAcceptRequest(StrictModel):
     token: str = Field(min_length=32, max_length=256)
     display_name: str = Field(default="", max_length=120)
     password: str = Field(min_length=1, max_length=256)
+
+
+class LearningDraftRequest(StrictModel):
+    """Start a proposal's revision draft; a policy proposal needs the rule's new text."""
+
+    logic: str | None = Field(default=None, min_length=10, max_length=2000)
+
+    @field_validator("logic")
+    @classmethod
+    def nonblank_logic(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = value.strip()
+        if len(value) < 10:
+            raise ValueError("must be at least 10 characters")
+        return value

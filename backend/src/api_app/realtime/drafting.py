@@ -9,6 +9,7 @@ example claims, question text, answers, corrections or anything the model wrote.
     draft.check_result     each plain-code check: its name and pass/fail
     draft.question_waiting a new question for the admin (ids only)
     draft.choice_waiting   drafting stopped: the admin chooses what next (ids only)
+    learning.proposal      a revision proposed from reviewers' dismissals changed state (docs/LEARNING.md)
 
 A failure to publish is logged and never stops drafting; the panel's fallback poll covers it.
 """
@@ -69,6 +70,15 @@ register(EventType("draft.question_waiting", DraftWaiting, (TOPIC,)))
 register(EventType("draft.choice_waiting", DraftWaiting, (TOPIC,)))
 
 
+class ProposalChanged(EventData):
+    proposal_id: Id
+    rule_id: Id
+    state: Literal["open", "drafting", "ready", "accepted", "rejected", "superseded"]
+
+
+register(EventType("learning.proposal", ProposalChanged, (TOPIC,)))
+
+
 def _open_ids(questions: list[Any]) -> dict[str, str]:
     """question id -> kind, for the questions still waiting for an answer."""
     opened = {}
@@ -110,6 +120,10 @@ class DraftEvents:
 
     def step(self, draft, turn: dict[str, Any]) -> None:
         self._publish("draft.step", {"draft_id": draft.draft_id, "rule_id": draft.rule_id, "round": draft.rounds, **turn})
+
+    def proposal(self, proposal_id: str, rule_id: str, state: str) -> None:
+        """LearningService.on_proposal_changed: published after the change is saved (own transaction)."""
+        self._publish("learning.proposal", {"proposal_id": proposal_id, "rule_id": rule_id, "state": state})
 
     def checked(self, draft, report) -> None:
         for check in report.checks:

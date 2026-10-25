@@ -103,6 +103,7 @@ flowchart LR
 | Rules | `rule_engine/engine_core.py` | Transport validation, running the active rule specs, evidence pointers; `track_record.py` measures each rule for its findings' confidence |
 | Rules | `rule_engine/language.py`, `validation.py`, `interpreter.py`, `spec_store.py` | The rule language, its static checks, its evaluator and versioned spec storage |
 | Rule authoring | `rule_authoring/*` | Drafter agent, edge cases, oracle, checks and workflow for new rules ([RULE_ENGINE.md](RULE_ENGINE.md)) |
+| Learning | `learning/*`, `api_app/learning_routes.py` | Learning from reviewer overrides: counts Confirm/Dismiss verdicts per rule revision, proposes revisions drafted through rule authoring (an administrator confirms), counts the field paths that fixed a finding, and the copilot's hints ([LEARNING.md](LEARNING.md)) |
 | AI | `AI_agent/llm_adapter.py` | Grounded explanation providers, output validation, deterministic fallback |
 | AI | `AI_agent/confidence.py` | Evidence completeness, citation grounding, escalation reasons, review priority |
 | Audit | `audit/*` | SHA-256 hash chain, thread-safe logger, fsync'd append-only JSONL store |

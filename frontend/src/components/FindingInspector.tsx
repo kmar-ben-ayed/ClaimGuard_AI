@@ -1,6 +1,7 @@
 import { forwardRef, useEffect, useState } from 'react';
 import { ApiError } from '../api/client';
 import { getExplanation, type BackendClaim, type ExplanationResponse } from '../api/claims';
+import { getClaimExplanations, type StoredExplanation } from '../api/jobs';
 import type { CardRuleResult } from '../api/claimCards';
 import type { TrackRecord } from '../api/rules';
 import SupportingPassages, { type ReasonTarget } from './SupportingPassages';
@@ -82,11 +83,32 @@ export function QualityIndicator({
 // Aborting would not help, because the server has already started the model call and
 // writes its audit entry either way (React runs effects twice in development).
 const explanationRequests = new Map<string, Promise<ExplanationResponse>>();
+// The explanations a background job stored for a claim (docs/REALTIME.md, "Jobs"), fetched once.
+const storedExplanations = new Map<string, Promise<StoredExplanation[]>>();
+
+/** Forget a claim's stored explanations, e.g. after a live event says one was upgraded. */
+export function forgetStoredExplanations(claimId: string): void {
+  storedExplanations.delete(claimId);
+}
+
+function storedFor(claimId: string): Promise<StoredExplanation[]> {
+  let stored = storedExplanations.get(claimId);
+  if (!stored) {
+    stored = getClaimExplanations(claimId).catch(() => []); // a claim not stored yet has none
+    storedExplanations.set(claimId, stored);
+  }
+  return stored;
+}
 
 export function requestExplanation(key: string, claim: BackendClaim, ruleId: string): Promise<ExplanationResponse> {
   let request = explanationRequests.get(key);
   if (!request) {
-    request = getExplanation(claim, ruleId, 'openai');
+    // An AI-validated explanation a job already stored for this exact claim and rules is used as
+    // is; otherwise the model is asked now (and falls back to the engine's text by itself).
+    request = storedFor(claim.claim_id).then(stored => {
+      const ready = stored.find(item => item.rule_id === ruleId && item.current && item.source === 'llm');
+      return ready ? ready.explanation : getExplanation(claim, ruleId, 'openai');
+    });
     explanationRequests.set(key, request);
     request.catch(() => explanationRequests.delete(key)); // a failed request can be tried again
   }

@@ -126,10 +126,12 @@ A refused subscription answers `forbidden`, `two_step_required`, `unknown_topic`
 | `draft.check_result` | `rules.drafts` | see below | yes |
 | `draft.question_waiting` | `rules.drafts` | see below | yes |
 | `draft.choice_waiting` | `rules.drafts` | see below | yes |
+| `job.state` | `jobs` (the owner only) | see [Jobs](#jobs) | yes |
+| `job.progress` | `jobs` (the owner only) | see below | yes |
+| `explanation.stage` | `claim:<id>` | see below | yes |
 
-Later phases add `job.*`, `explanation.stage`, `workflow.changed`, `queue.counts`,
-`claim.updated`, `evaluation.updated`, `documents.changed`, `presence.changed`,
-`audit.appended` and `audit.verified`.
+Later phases add `workflow.changed`, `queue.counts`, `claim.updated`, `evaluation.updated`,
+`documents.changed`, `presence.changed`, `audit.appended` and `audit.verified`.
 
 ## Rule drafting
 
@@ -179,6 +181,80 @@ socket, and stops on 4401/4403 or sign-out. It reports `live`, `connecting`, `pa
   both render.
 - A **notice** appears anywhere on the Rules page when a question or a choice is waiting, with a
   button to open that draft; the rule list refreshes when a draft starts or ends.
+
+## Jobs
+
+Uploads and explanations can run in the background (`api_app/jobs.py`, migration 0012). A job is
+a row in `app.jobs`, so it survives a page reload; worker threads in every API process take
+queued jobs from PostgreSQL (`FOR UPDATE SKIP LOCKED`: never twice) and work **as the job's
+creator**, so row-level security and the audit log see who asked.
+
+| Method | Path | Who | Answer |
+|---|---|---|---|
+| POST | `/api/v1/ingest/jobs` | reviewer, administrator | `{format: "jsonl" \| "csv" \| "fhir", text \| files, sidecar_split?}`, the same content as the synchronous `/ingest/{format}` (unchanged) → **202**, `Location: /api/v1/jobs/{job_id}`, the job |
+| POST | `/api/v1/explanations/jobs` | reviewer, administrator | `{claim_ids: [...]}` (1–200 stored claims) → **202**, `Location`, the job |
+| GET | `/api/v1/jobs/{job_id}[?result=true]` | the owner, administrators, auditors | state, counts (`total`, `processed`, `accepted`, `rejected`, `explained_llm`, `explained_fallback`), `rejected_reasons` (code → count), `failure` and `failure_message`; with `result=true`, a finished upload's full result (the synchronous endpoint's answer) |
+| GET | `/api/v1/jobs?active=true&kind=ingest&mine=true` | everyone (reviewers see their own) | jobs, newest first: the page reattaches with this |
+| GET | `/api/v1/claims/{claim_id}/explanations` | everyone | stored explanations: `rule_id`, `source` (`fallback` \| `llm`), `current` (same claim and rules), the explanation as `POST /explanations` answers it |
+| GET | `/api/v1/explanations/summary?claim_ids=a,b` | everyone | `{claim_id: {llm, fallback}}`, for the queue's badges |
+
+Auditors cannot create jobs (403), as for every change; another reviewer's job is a 404.
+
+- **Idempotent.** The same upload from the same account under the same rules returns its
+  existing job (`reused: true`, no new job, no audit event). The ingestion cache answers identical
+  content without evaluating or auditing it again, synchronous endpoint or job alike. The same
+  claims to explain, unchanged and under the same rules, return the earlier job too.
+- **Audit.** `job_created` is written before the job exists (audit-before-apply: 503 otherwise),
+  `job_finished` when it ends, both as the signed-in creator. Each explanation is audited as
+  `ai_decision` before it is stored.
+- **Restarts.** A queued job keeps its request (encrypted) and runs after a restart. A job whose
+  process stopped mid-run is marked `failed` with `failure: "interrupted"` once its heartbeat is
+  60 s old, and the page says so: never left running, never silently lost.
+- **Limits.** `CLAIMGUARD_JOBS_PER_ACCOUNT` (2) queued or running per account, `CLAIMGUARD_JOBS_MAX`
+  (10) overall: past either, **429 `too_many_jobs`**. Uploads also use the upload budget, and each
+  model explanation the account's explanation budget (past it, the fallback stays).
+
+### Events
+
+| Type | `data` fields |
+|---|---|
+| `job.state` | `job_id`, `kind` (`ingest`, `explain`), `state` (`queued`, `running`, `succeeded`, `failed`), `total`, `processed`, `accepted`, `rejected`, `explained_llm`, `explained_fallback`, `failure?` |
+| `job.progress` | `job_id`, `index`, `claim_id?`, `outcome` (`accepted`, `rejected`, `explained`), `failed`, `unable`, `passed` (status counts), `reason?` (a reject code: `invalid_record`, `envelope_invalid`, `duplicate_claim_id`, `parse_error`, `fhir_invalid`, `fhir_malformed`, `claim_not_found`, `other`) |
+| `explanation.stage` | `claim_id`, `rule_id`, `source` (`fallback`, `llm`), `job_id` |
+
+Job events go to the owner's account only. An upload reports every record as it is decided (claims
+are evaluated 25 at a time; each claim on its own, so results are the same as the synchronous
+path), then the terminal `job.state`. The rejected reasons' wording comes over REST.
+
+### Explaining findings: fallback first, then the upgrade
+
+For every FAIL and UNABLE_TO_ASSESS finding of each claim:
+
+1. The rule engine's own text is stored (audited first) and `explanation.stage` with
+   `source: "fallback"` is published: the claim page can show something at once.
+2. The configured model is asked once, with a **20 s timeout** for jobs
+   (`CLAIMGUARD_JOB_EXPLANATION_TIMEOUT_SECONDS`; the interactive `POST /explanations` keeps its own
+   40 s), through the same guards as ever (`validate_explanation`, the endpoint allowlist, the
+   hourly AI call cap). Only when its explanation passes are they audited, stored, and
+   `source: "llm"` published.
+3. If the model is unavailable, times out or fails the guards, the fallback stays: the job still
+   succeeds, and `explained_fallback` says how many.
+
+**No explanation text is ever in an event**; the page fetches it from
+`/api/v1/claims/{claim_id}/explanations`.
+
+### On the pages
+
+- **Ingest** runs every upload as a job: a live progress bar, accepted and rejected counters and
+  the rejected records by reason, then the usual results screen. Reloading the page reattaches to
+  an upload still running.
+- **Claim review** shows an explanation's source (AI-validated or Fallback), uses a current
+  AI-validated stored explanation instead of asking the model again, and refetches a note when
+  `explanation.stage` says it was upgraded.
+- **Review queue** has "Explain open findings" (reviewers, administrators) with live progress, and a
+  source badge per claim that has stored explanations.
+
+All of them poll while the live connection is down, through one loader, so nothing renders twice.
 
 ## Fan-out, replay and retention
 

@@ -1,0 +1,15 @@
+/* Where an explanation came from (components/ExplanationSource.tsx): AI-validated or fallback. */
+.explanation-source {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  border: 1px solid currentColor;
+}
+.explanation-source.is-llm { color: var(--pass-text, #1a6a4f); }
+.explanation-source.is-fallback { color: var(--unable-text, #8a5a00); }

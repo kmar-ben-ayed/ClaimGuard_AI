@@ -1,5 +1,23 @@
 # ClaimGuard change log
 
+## 2026-10-25 · branch `realtime`: background jobs
+
+Uploads and explanations run in the background with live progress ([REALTIME.md](REALTIME.md#jobs)).
+
+- **`POST /api/v1/ingest/jobs`** (same content as the synchronous uploads, which stay as they were)
+  and **`POST /api/v1/explanations/jobs`**: 202 with `Location`; `GET /api/v1/jobs/{id}` for state and
+  counts. Jobs live in PostgreSQL (migration 0012): they survive a reload, run after a restart if
+  queued, and are marked `failed: interrupted` if their process stopped mid-run.
+- **Live events:** `job.state`, `job.progress` per record (claim id and status counts), and
+  `explanation.stage` per finding: `fallback` first, then `llm` once a model explanation passed the
+  guards. Never explanation text.
+- **Idempotent** like the ingestion cache; audited at creation and end as the signed-in creator;
+  reviewers and administrators create, auditors read; 429 `too_many_jobs` past the per-account and
+  overall caps; a 20 s model timeout for job explanations.
+- **Pages:** Ingest shows live progress (bar, accepted / rejected, rejected reasons) and reattaches
+  after a reload; Claim review and the queue show each explanation's source (AI-validated or
+  Fallback); the queue can explain all open findings.
+
 ## 2026-10-25 · branch `realtime`: live rule drafting
 
 The Rules page follows a draft live instead of polling every 2 seconds ([REALTIME.md](REALTIME.md#rule-drafting)).

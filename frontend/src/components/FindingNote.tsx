@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } 
 import { ApiError } from '../api/client';
 import type { BackendClaim, ExplanationResponse } from '../api/claims';
 import { confidenceReason, explanationKey, forgetExplanation, formatValue, QualityIndicator, requestExplanation, RESULT_LABEL, type Finding } from './FindingInspector';
+import ExplanationSource from './ExplanationSource';
 import SupportingPassages, { type ReasonTarget } from './SupportingPassages';
 
 // ── Margin note ────────────────────────────────────────────────────────────
@@ -49,6 +50,8 @@ interface FindingNoteProps {
   onUseEvidence: (reference: string, target: ReasonTarget) => void;
   /** A finding with nothing to do (pass, not applicable): shown for reference, without actions. */
   reference?: boolean;
+  /** Bumped when a live event says this finding's explanation was upgraded: fetch it again. */
+  explanationVersion?: number;
 }
 
 function Chevron() {
@@ -201,6 +204,15 @@ export default function FindingNote(props: FindingNoteProps) {
       window.clearTimeout(slowTimer);
     };
   }, [expanded, key, claim, finding.ruleId, draft]);
+
+  // A job just stored a model explanation that passed the guards: show it instead.
+  const upgraded = props.explanationVersion ?? 0;
+  useEffect(() => {
+    if (upgraded === 0) return;
+    forgetExplanation(key);
+    draftedFor.current = null;
+    setDraft(current => current + 1);
+  }, [upgraded, key]);
 
   const text = explanation?.explanation ?? '';
   // Each new explanation is typed out a couple of characters at a time; at once when motion is reduced.
@@ -365,6 +377,7 @@ export default function FindingNote(props: FindingNoteProps) {
                   </div>
                 )}
                 <div className="iv-ai-foot">
+                  <ExplanationSource origin={explanation.fallback_used ? 'fallback' : 'llm'} />
                   <p>
                     {explanation.fallback_used
                       ? 'The language model was unavailable, so this is the rule engine\'s own text.'

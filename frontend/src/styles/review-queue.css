@@ -362,3 +362,21 @@
     transition: none;
   }
 }
+
+/* Background explanations (docs/REALTIME.md, "Jobs"): start them here, follow their progress. */
+.rq-explain { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 0 0 16px; }
+.rq-explain-btn {
+  min-height: 34px;
+  padding: 0 14px;
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.rq-explain-btn:active { transform: scale(0.97); }
+.rq-explain-error { font-size: 0.8125rem; color: var(--fail-text); }
+.rq-source { margin-left: 6px; }

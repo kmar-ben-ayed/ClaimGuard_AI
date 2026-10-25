@@ -6,7 +6,8 @@ import StatusShield, { SHIELD_FOR_STATUS, type ShieldState } from '../components
 import DocumentsPanel from '../components/DocumentsPanel';
 import FindingNote, { noteKind } from '../components/FindingNote';
 import type { ReasonTarget } from '../components/SupportingPassages';
-import { explanationKey, requestExplanation, RESULT_LABEL, type Finding } from '../components/FindingInspector';
+import { explanationKey, forgetStoredExplanations, requestExplanation, RESULT_LABEL, type Finding } from '../components/FindingInspector';
+import { useRealtime } from '../hooks/useRealtime';
 import { ApiError } from '../api/client';
 import { getAuditEvents, type BackendAuditEvent } from '../api/audit';
 import { listRules, type TrackRecord } from '../api/rules';
@@ -478,6 +479,15 @@ export default function ClaimReview({ claimId }: ClaimReviewProps) {
   }, [claimId, loaded?.claim.claim_id]);
   // Bumped when the claim's documents change, so open evidence is searched again.
   const [documentsVersion, setDocumentsVersion] = useState(0);
+  // Live updates (claim:<id>): when a background job upgrades a finding's explanation to one the
+  // model wrote and the guards passed, that note fetches it again (the event carries no text).
+  const [explanationVersions, setExplanationVersions] = useState<Record<string, number>>({});
+  useRealtime(claimId ? [`claim:${claimId}`] : [], event => {
+    if (event.type !== 'explanation.stage' || event.data.source !== 'llm') return;
+    const ruleId = String(event.data.rule_id);
+    forgetStoredExplanations(claimId);
+    setExplanationVersions(current => ({ ...current, [ruleId]: (current[ruleId] ?? 0) + 1 }));
+  });
 
   useEffect(() => {
     const controller = new AbortController();
@@ -1128,6 +1138,7 @@ export default function ClaimReview({ claimId }: ClaimReviewProps) {
         number={index + 1}
         total={notes.length}
         reference={reference}
+        explanationVersion={explanationVersions[finding.ruleId] ?? 0}
         expanded={finding.ruleId === openId}
         recorded={reference ? undefined : loaded.recorded.get(finding.ruleId)}
         steps={notes.map((item) => (item.ruleId === openId ? 'on' : loaded.recorded.has(item.ruleId) ? 'done' : ''))}

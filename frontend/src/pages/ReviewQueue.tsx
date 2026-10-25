@@ -1,4 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
+import { can } from '../api/permissions';
+import { createExplainJob, getExplanationSummary, type ExplanationCounts, type Job } from '../api/jobs';
+import ExplanationSource from '../components/ExplanationSource';
+import JobProgress from '../components/JobProgress';
 import ShieldLoader from '../components/ShieldLoader';
 import { ApiError } from '../api/client';
 import { getAuditEvents, type BackendAuditEvent } from '../api/audit';
@@ -142,6 +146,17 @@ export default function ReviewQueue({ onNavigate }: ReviewQueueProps) {
   const [query, setQuery] = useState('');
   const [page, setPage] = useState(0);
   const [ruleFilter, setRuleFilter] = useState<'All' | 'PASSED' | 'FAILED' | 'UNABLE_TO_ASSESS'>('All');
+  // Where each claim's stored explanations came from (a background job wrote them), and the job
+  // explaining the open findings, if one was started here.
+  const [explained, setExplained] = useState<ExplanationCounts>({});
+  const [explainJob, setExplainJob] = useState<string | null>(null);
+  const [explainError, setExplainError] = useState<string | null>(null);
+  const refreshExplained = (ids: string[]) => {
+    getExplanationSummary(ids.slice(0, 500)).then(setExplained).catch(() => undefined);
+  };
+  useEffect(() => {
+    if (items) refreshExplained(items.map((item) => item.claimId));
+  }, [items]);
 
   useEffect(() => {
     let controller: AbortController | null = null;
@@ -241,6 +256,33 @@ export default function ReviewQueue({ onNavigate }: ReviewQueueProps) {
         )}
       </header>
 
+      {can('review') && (
+        <div className="rq-explain">
+          {explainJob ? (
+            <JobProgress jobId={explainJob} onDone={(job: Job) => {
+              setExplainJob(null);
+              if (job.state === 'failed') setExplainError(job.failure_message ?? 'The explanations could not be written.');
+              refreshExplained(items.map((item) => item.claimId));
+            }} />
+          ) : (
+            <button
+              type="button"
+              className="rq-explain-btn"
+              onClick={() => {
+                setExplainError(null);
+                const open = items.filter((item) => item.stage === 'PENDING_REVIEW' && item.fail + item.unable > 0).map((item) => item.claimId).slice(0, 200);
+                if (open.length === 0) { setExplainError('No open claim has a finding to explain.'); return; }
+                createExplainJob(open).then((job) => setExplainJob(job.job_id))
+                  .catch((cause: unknown) => setExplainError(cause instanceof Error ? cause.message : 'The job could not be started.'));
+              }}
+            >
+              Explain open findings
+            </button>
+          )}
+          {explainError && <span className="rq-explain-error" role="alert">{explainError}</span>}
+        </div>
+      )}
+
       <dl className="rq-summary">
         {TABS.map(({ key, label }) => <div key={key}><dt>{label}</dt><dd>{counts[key].toLocaleString('en')}</dd><span>Persisted workflow status</span></div>)}
       </dl>
@@ -310,6 +352,9 @@ export default function ReviewQueue({ onNavigate }: ReviewQueueProps) {
                         {item.claimId}
                       </button>
                       <span className={`rq-priority is-${item.priority.toLowerCase()}`}>{item.priority}</span>
+                      {explained[item.claimId] && (
+                        <ExplanationSource origin={explained[item.claimId].fallback > 0 ? 'fallback' : 'llm'} className="rq-source" />
+                      )}
                     </th>
                     <td className="rq-provider">{item.provider}</td>
                     <td className="rq-findings">

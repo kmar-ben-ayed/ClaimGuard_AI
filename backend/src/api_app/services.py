@@ -1,3 +1,4 @@
+import contextvars
 import hashlib
 import json
 import os
@@ -8,7 +9,7 @@ from functools import wraps
 from copy import deepcopy
 from json import JSONDecoder, JSONDecodeError
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 from uuid import uuid4
 
 from openai import OpenAI
@@ -41,6 +42,11 @@ from keys.hashing import keyed_hash
 
 
 BACKEND_ROOT = Path(__file__).resolve().parents[2]
+# Set by a background job while it runs an upload (api_app/jobs.py): called with ("total", None, n)
+# first, then ("rejected", index, reason) and ("accepted", claim_id, results) as each record is decided, so
+# the job can report progress claim by claim. Unset (the synchronous endpoints), nothing changes.
+ingest_progress: contextvars.ContextVar[Callable[..., None] | None] = contextvars.ContextVar("ingest_progress", default=None)
+PROGRESS_CHUNK = 25
 # How long one explanation request to the language model may take before the engine's text is used.
 EXPLANATION_TIMEOUT_SECONDS = 40.0
 DATASET_SPLITS = {
@@ -900,11 +906,26 @@ class IngestionService:
         # claim a reviewer already acted on, and audits every replacement.
         self.workflow: "ReviewWorkflowService | None" = None
 
+    def cache_key(self, fingerprint: str) -> str:
+        """The ingestion cache's key for an upload: its source, the rules version and its content hash."""
+        source, _, content = fingerprint.partition(":")
+        return f"{source}:{rules_version(self.claims_service.rules_config)}:{content}"
+
+    @staticmethod
+    def upload_fingerprint(kind: str, request: dict[str, Any]) -> str:
+        """The same content hash as the synchronous endpoints use, as "<kind>:<sha256>"."""
+        if kind == "csv":
+            content = json.dumps(request["files"], sort_keys=True)
+        elif kind == "fhir":
+            content = f"{request.get('sidecar_split') or ''}:{request['text']}"
+        else:
+            content = request["text"]
+        return f"{kind}:{hashlib.sha256(content.encode('utf-8')).hexdigest()}"
+
     def _cached_or_store(self, fingerprint: str, build_response, actor: str = "system"):
         # An identical upload is answered from the cache only under the same rules: after a rule
         # or reference-data change it is evaluated again. "source:" stays first (runs() reads it).
-        source, _, content = fingerprint.partition(":")
-        fingerprint = f"{source}:{rules_version(self.claims_service.rules_config)}:{content}"
+        fingerprint = self.cache_key(fingerprint)
         cached = self.store.get_cached(fingerprint)
         if cached is not None:
             return cached
@@ -946,9 +967,31 @@ class IngestionService:
             seen_ids.add(claim["claim_id"])
             accepted.append(claim)
 
-        evaluated = self.claims_service.evaluate_many(accepted) if accepted else []
+        progress = ingest_progress.get()
+        if progress is None:
+            evaluated = self.claims_service.evaluate_many(accepted) if accepted else []
+        else:
+            # A background job reports each record as it is decided: the same evaluation (each claim
+            # is evaluated on its own), audited chunk by chunk instead of in one batch.
+            progress("total", None, len(accepted) + len(rejected))
+            for item in rejected:
+                progress("rejected", item.get("index"), item.get("reason"))
+            evaluated = []
+            for start in range(0, len(accepted), PROGRESS_CHUNK):
+                chunk = self.claims_service.evaluate_many(accepted[start:start + PROGRESS_CHUNK])
+                evaluated.extend(chunk)
+                for row in chunk:
+                    progress("accepted", row["claim_id"], row["results"])
         results = {row["claim_id"]: row["results"] for row in evaluated}
         return accepted, results, rejected
+
+    def ingest(self, kind: str, request: dict[str, Any], actor: str = "system") -> dict[str, Any]:
+        """One upload of any kind, as its synchronous endpoint runs it (used by background jobs)."""
+        if kind == "csv":
+            return self.ingest_csv(request["files"], actor)
+        if kind == "fhir":
+            return self.ingest_fhir(request["text"], request.get("sidecar_split"), actor)
+        return self.ingest_jsonl(request["text"], actor)
 
     def ingest_jsonl(self, text: str, actor: str = "system") -> dict[str, Any]:
         fingerprint = hashlib.sha256(text.encode("utf-8")).hexdigest()
@@ -1070,6 +1113,41 @@ class ExplanationService:
         self.rules = {rule["rule_id"]: rule for rule in rules_config["rules"]}
         self.claims_service = claims_service
         self.audit_logger = audit_logger
+        # Tests put a scripted model here: (timeout_seconds) -> (provider, label). None: the
+        # configured OpenAI-compatible endpoint, when there is one and it is allowed.
+        self.provider_factory: Callable[[float], tuple[Any, str]] | None = None
+
+    def model_provider(self, timeout_seconds: float = EXPLANATION_TIMEOUT_SECONDS) -> tuple[Any, str]:
+        """(provider, label) for the configured model, or (None, "engine") when there is none."""
+        if self.provider_factory is not None:
+            return self.provider_factory(timeout_seconds)
+        if os.environ.get("OPENAI_API_KEY") and _endpoint_allowed(os.environ.get("OPENAI_BASE_URL") or None):
+            model_name = os.environ.get("OPENAI_MODEL", "gpt-4o-mini")
+            provider = OpenAIExplanationProvider(
+                OpenAI(base_url=os.environ.get("OPENAI_BASE_URL") or None, timeout=timeout_seconds, max_retries=0),
+                model_name=model_name,
+                timeout_seconds=timeout_seconds,
+            )
+            return provider, model_name
+        return None, "engine"
+
+    def record(self, claim: dict[str, Any], rule_id: str, finding: dict[str, Any], explanation: dict[str, Any],
+               provider_label: str, source: str, fallback_used: bool) -> dict[str, Any]:
+        """Audit one explanation as explain() does (audit-before-apply: raises 503 when the audit
+        log cannot record it). Returns its quality assessment."""
+        finding_hash = keyed_hash(
+            "finding", json.dumps(finding, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        )
+        deciding = deciding_paths(claim, rule_id, self.claims_service.rules_config)
+        quality = assess({**finding, "decisive_evidence_paths": deciding} if deciding else finding, explanation, source)
+        try:
+            self.audit_logger.log_ai_decision(
+                claim["claim_id"], rule_id, provider_label, finding_hash, fallback_used,
+                explanation=explanation.get("explanation"), assessment=quality
+            )
+        except AuditWriteError as error:
+            raise ApiProblem(503, "audit_unavailable", "Could not safely record the explanation") from error
+        return quality
 
     def explain(self, claim: dict[str, Any], rule_id: str, provider_name: str) -> dict[str, Any]:
         self.claims_service.validate_claim(claim)
@@ -1094,22 +1172,15 @@ class ExplanationService:
             provider = MockExplanationProvider()
             provider_label = "mock"
             source = "mock"
-        elif os.environ.get("OPENAI_API_KEY") and _endpoint_allowed(os.environ.get("OPENAI_BASE_URL") or None):
-            model_name = os.environ.get("OPENAI_MODEL", "gpt-4o-mini")
-            base_url = os.environ.get("OPENAI_BASE_URL") or None
+        else:
             # One attempt, no retries. Hosted models can queue a request for half a minute before
             # answering (measured 3 s to over 60 s), so the attempt gets 40 s before the engine's
             # text is used instead; the page shows the engine's text meanwhile once it is slow.
-            provider = OpenAIExplanationProvider(
-                OpenAI(base_url=base_url, timeout=EXPLANATION_TIMEOUT_SECONDS, max_retries=0),
-                model_name=model_name,
-                timeout_seconds=EXPLANATION_TIMEOUT_SECONDS,
-            )
-            provider_label = model_name
-            source = "llm" if needs_review else "skipped"
-        else:
-            provider_label = "engine"  # no model configured: the engine's own text
-            source = "fallback" if needs_review else "skipped"
+            provider, provider_label = self.model_provider(EXPLANATION_TIMEOUT_SECONDS)
+            if provider is not None:
+                source = "llm" if needs_review else "skipped"
+            else:  # no model configured: the engine's own text
+                source = "fallback" if needs_review else "skipped"
 
         explanation = None
         if provider is not None:
@@ -1122,19 +1193,8 @@ class ExplanationService:
             explanation = deterministic_fallback(finding, rule)
             fallback_used = True
 
-        finding_hash = keyed_hash(
-            "finding", json.dumps(finding, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
-        )
         # Grounding is measured on the values that decided the result, when the engine read any.
-        deciding = deciding_paths(claim, rule_id, self.claims_service.rules_config)
-        quality = assess({**finding, "decisive_evidence_paths": deciding} if deciding else finding, explanation, source)
-        try:
-            self.audit_logger.log_ai_decision(
-                claim["claim_id"], rule_id, provider_label, finding_hash, fallback_used,
-                explanation=explanation.get("explanation"), assessment=quality
-            )
-        except AuditWriteError as error:
-            raise ApiProblem(503, "audit_unavailable", "Could not safely record the explanation") from error
+        quality = self.record(claim, rule_id, finding, explanation, provider_label, source, fallback_used)
         # The result this explanation is about, from the rules running now: a page showing an
         # older stored result can tell that the rules changed since the claim was checked.
         explained = {"status": finding["status"], "evidence": finding["evidence"]}

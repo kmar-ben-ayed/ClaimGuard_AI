@@ -1,7 +1,9 @@
-import { useState, useRef, useCallback } from 'react';
+import { useState, useRef, useCallback, useEffect } from 'react';
 import Sentinel from '../components/Sentinel';
 import { ApiError } from '../api/client';
-import { ingestCsv, ingestFhir, ingestJsonl, type IngestionResponse, type RejectedRecord } from '../api/ingestion';
+import { type IngestionResponse, type RejectedRecord } from '../api/ingestion';
+import { createIngestJob, getJob, listJobs, type Job } from '../api/jobs';
+import JobProgress from '../components/JobProgress';
 import type { BackendClaim } from '../api/claims';
 
 interface IngestProps {
@@ -136,6 +138,22 @@ export default function Ingest({ onNavigate }: IngestProps) {
   const [ingestionResult, setIngestionResult] = useState<IngestionResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [processingStep, setProcessingStep] = useState(0);
+  // The upload runs as a background job (docs/REALTIME.md, "Jobs"): followed live, and found
+  // again after a page reload while it still runs.
+  const [activeJob, setActiveJob] = useState<string | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    listJobs({ active: true, kind: 'ingest', mine: true }, controller.signal)
+      .then(jobs => {
+        if (jobs.length === 0) return;
+        setActiveJob(jobs[0].job_id);
+        setFileName('Upload in progress');
+        setStep('processing');
+      })
+      .catch(() => undefined); // no running upload, or jobs are unavailable: the page starts as usual
+    return () => controller.abort();
+  }, []);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const addMoreInputRef = useRef<HTMLInputElement>(null);
 
@@ -200,22 +218,43 @@ const selectFiles = useCallback((fileList?: FileList | File[] | null) => {
     setStep('processing');
     setProcessingStep(1);
     try {
-
-      const result = isCsvMode
-        ? await ingestCsv(csvFiles)
+      const job = await createIngestJob(isCsvMode
+        ? { format: 'csv', files: csvFiles }
         : isFhirImport
-          ? await ingestFhir(fileContent)
-          : await ingestJsonl(fileContent);
-      setIngestionResult(result);
-      setPreviewRows(result.claims.slice(0, 5).map(toPreviewRow));
-      setValidationIssues(toValidationIssues(result.rejected, result.fhir_findings));
-      setRecordCount(result.claims.length + result.rejected.length);
-      setProcessingStep(4);
-      setStep('validated');
+          ? { format: 'fhir', text: fileContent }
+          : { format: 'jsonl', text: fileContent });
+      setActiveJob(job.job_id);
     } catch (cause: unknown) {
       setStep('selected');
       setError(cause instanceof ApiError ? cause.message : 'The backend could not process this input.');
     }
+  };
+
+  // The job ended: its result is the same answer the synchronous upload gives.
+  const handleJobDone = (job: Job) => {
+    if (job.state === 'failed') {
+      setActiveJob(null);
+      setStep('selected');
+      setError(job.failure_message ?? 'The upload could not be processed.');
+      return;
+    }
+    getJob(job.job_id, true)
+      .then(finished => {
+        const result = finished.result;
+        if (!result) throw new Error('The upload finished, but its result is no longer stored. Upload it again.');
+        setActiveJob(null);
+        setIngestionResult(result);
+        setPreviewRows(result.claims.slice(0, 5).map(toPreviewRow));
+        setValidationIssues(toValidationIssues(result.rejected, result.fhir_findings));
+        setRecordCount(result.claims.length + result.rejected.length);
+        setProcessingStep(4);
+        setStep('validated');
+      })
+      .catch((cause: unknown) => {
+        setActiveJob(null);
+        setStep('selected');
+        setError(cause instanceof Error ? cause.message : 'The result could not be read.');
+      });
   };
 
   const handleProcess = () => {
@@ -236,6 +275,7 @@ const selectFiles = useCallback((fileList?: FileList | File[] | null) => {
     setPreviewRows([]);
     setValidationIssues([]);
     setIngestionResult(null);
+    setActiveJob(null);
     setError(null);
   };
 
@@ -314,8 +354,9 @@ const selectFiles = useCallback((fileList?: FileList | File[] | null) => {
           <Sentinel state="scanning" size={80} />
           <div style={{ textAlign: 'center' }}>
             <div style={{ fontSize: '1rem', fontWeight: 700, color: '#0f172a', letterSpacing: '-0.02em', marginBottom: 4 }}>Processing claims…</div>
-            <div style={{ fontSize: '0.875rem', color: '#94a3b8' }}>{fileName} · {recordCount} records</div>
+            <div style={{ fontSize: '0.875rem', color: '#94a3b8' }}>{fileName}{recordCount ? ` · ${recordCount} records` : ''}</div>
           </div>
+          {activeJob ? <JobProgress jobId={activeJob} onDone={handleJobDone} /> : (
           <div style={{ width: '100%', maxWidth: 480, display: 'flex', flexDirection: 'column', gap: 0 }}>
             {PROCESSING_STEPS.map((s, i) => {
               const isDone = processingStep > i;
@@ -355,6 +396,7 @@ const selectFiles = useCallback((fileList?: FileList | File[] | null) => {
               );
             })}
           </div>
+          )}
         </div>
       )}
 

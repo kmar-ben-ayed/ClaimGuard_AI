@@ -39,6 +39,30 @@ class CsvIngestRequest(StrictModel):
     files: dict[str, str]
 
 
+class IngestJobRequest(StrictModel):
+    """POST /api/v1/ingest/jobs: the same content as /ingest/jsonl, /ingest/csv or /ingest/fhir."""
+    format: Literal["jsonl", "csv", "fhir"]
+    text: str | None = Field(default=None, min_length=1)
+    files: dict[str, str] | None = None
+    sidecar_split: Literal["development", "validation", "stress"] | None = None
+
+    @model_validator(mode="after")
+    def content_matches_format(self):
+        if self.format == "csv":
+            if self.files is None or self.text is not None:
+                raise ValueError("format csv takes files (and no text)")
+        elif self.text is None or self.files is not None:
+            raise ValueError(f"format {self.format} takes text (and no files)")
+        if self.sidecar_split is not None and self.format != "fhir":
+            raise ValueError("sidecar_split is for format fhir only")
+        return self
+
+
+class ExplainJobRequest(StrictModel):
+    """POST /api/v1/explanations/jobs: explain every FAIL / UNABLE_TO_ASSESS finding of these claims."""
+    claim_ids: list[str] = Field(min_length=1, max_length=200)
+
+
 RULE_ID_PATTERN = r"^R\d{3,}$"
 
 

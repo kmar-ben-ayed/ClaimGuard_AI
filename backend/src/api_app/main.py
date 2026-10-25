@@ -15,6 +15,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from api_app.job_routes import router as job_router
+from api_app.jobs import JobService
 from api_app.realtime.drafting import DraftEvents, draft_saved
 from api_app.realtime.hub import RealtimeHub
 from api_app.realtime.routes import router as realtime_router
@@ -283,6 +285,11 @@ def create_app(
         app.state.user_store.on_sessions_ended = realtime_hub.announce_session_ended
         await realtime_hub.start()
         app.state.realtime = realtime_hub
+        # Background jobs (docs/REALTIME.md, "Jobs"): uploads and explanations, worked by threads
+        # of this process that take queued jobs from PostgreSQL.
+        app.state.job_service = JobService(url, app.state.ingestion_service, app.state.explanation_service,
+                                           audit_logger, app.state.rate_limiter)
+        app.state.job_service.start()
         app.state.invitations = InvitationService(url, app.state.user_store, audit_logger)
 
         def reload_rules() -> None:
@@ -319,6 +326,7 @@ def create_app(
         try:
             yield
         finally:
+            app.state.job_service.stop()
             await realtime_hub.stop()
             if outbox is not None:
                 outbox.stop()
@@ -572,6 +580,7 @@ def create_app(
 
     app.state.cors_origins = cors_origins  # the WebSocket checks Origin against the same list
     app.include_router(realtime_router)
+    app.include_router(job_router)
     app.include_router(auth_router)
     app.include_router(users_router)
     app.include_router(rule_router)

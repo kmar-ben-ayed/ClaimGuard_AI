@@ -12,6 +12,7 @@ EXPECTED_TABLES = {
     ("app", "rule_spec_revisions"), ("app", "active_rule_specs"), ("app", "rule_drafts"),
     ("app", "evidence_documents"), ("app", "evidence_passages"),
     ("app", "realtime_events"), ("app", "ws_tickets"),
+    ("app", "jobs"), ("app", "claim_explanations"),
     ("audit", "events"), ("audit", "anchors"), ("audit", "epoch_keys"), ("audit", "stamps"),
 }
 

@@ -40,6 +40,8 @@ class RealtimeConnection {
   private listeners = new Set<Listener>();
   private statusListeners = new Set<(status: RealtimeStatus) => void>();
   private subscribed = new Set<string>();
+  private pending = new Map<string, string[]>(); // subscribe request id -> its topics, until the ack
+  private requests = 0;
   private lastSeq: number | null = null;
   private backoff = 1000;
   private retryTimer: number | undefined;
@@ -87,7 +89,11 @@ class RealtimeConnection {
     const wanted = this.wanted();
     const added = [...wanted].filter(topic => !this.subscribed.has(topic));
     const removed = [...this.subscribed].filter(topic => !wanted.has(topic));
-    if (added.length) this.send({ op: 'subscribe', topics: added });
+    if (added.length) {
+      const id = `sub-${++this.requests}`;
+      this.pending.set(id, added);
+      this.send({ op: 'subscribe', topics: added, id });
+    }
     if (removed.length) this.send({ op: 'unsubscribe', topics: removed });
     this.subscribed = wanted;
   }
@@ -115,6 +121,7 @@ class RealtimeConnection {
       if (this.socket !== socket) return;
       this.socket = null;
       this.subscribed = new Set();
+      this.pending.clear();
       window.clearTimeout(this.silenceTimer);
       if (FINAL_CLOSE_CODES.has(closed.code)) this.setStatus('offline');
       else this.retry();
@@ -159,6 +166,16 @@ class RealtimeConnection {
       this.listeners.forEach(listener => listener.onResync?.());
       return;
     }
+    if (message.op === 'ack' && typeof message.id === 'string' && this.pending.has(message.id)) {
+      // A topic's events flow from this ack on: whatever happened between a component's first
+      // REST read and now was not delivered, so the components on those topics refetch once.
+      const topics = new Set(this.pending.get(message.id));
+      this.pending.delete(message.id);
+      this.listeners.forEach(listener => {
+        if (listener.topics.some(topic => topics.has(topic))) listener.onResync?.();
+      });
+      return;
+    }
     if (typeof message.op === 'string') return; // ack, pong, error
     const event = message as unknown as RealtimeEvent;
     if (event.type === 'system.database_unavailable') this.setStatus('paused');
@@ -178,6 +195,7 @@ class RealtimeConnection {
     const socket = this.socket;
     this.socket = null;
     this.subscribed = new Set();
+    this.pending.clear();
     socket?.close(1000);
     this.setStatus('offline');
   }

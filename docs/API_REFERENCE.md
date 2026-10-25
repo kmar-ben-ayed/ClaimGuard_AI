@@ -28,6 +28,12 @@ Errors always have the shape `{"error": "...", "code": "..."}`. While PostgreSQL
 | POST | `/fhir/validate` | `{bundle}` or `{text}` |
 | POST | `/fhir/export` | `{claim}` -> FHIR Bundle |
 | POST | `/explanations` | `{claim, rule_id, provider: "mock"|"openai"}` |
+| POST | `/ingest/jobs` | `{format, text \| files, sidecar_split?}`: an upload as a background job (202 + `Location`). Reviewer, administrator. See [REALTIME.md](REALTIME.md#jobs) |
+| POST | `/explanations/jobs` | `{claim_ids}`: explain every FAIL / UNABLE finding in the background (202 + `Location`). Reviewer, administrator |
+| GET | `/jobs/{job_id}` | A job's state and counts; `?result=true` adds a finished upload's result. Its owner, administrators, auditors |
+| GET | `/jobs` | Jobs (`active`, `kind`, `mine` filters); reviewers see their own |
+| GET | `/claims/{claim_id}/explanations` | Stored explanations with their source (`fallback` or `llm`) |
+| GET | `/explanations/summary?claim_ids=` | Stored explanation sources per claim |
 | POST | `/claims/{claim_id}/documents` | Attach a PDF `{attachment_id, filename, content_base64}` (raw PDF up to 3 MB, 30 pages; 201, idempotent) |
 | GET | `/claims/{claim_id}/documents` | Attached documents, metadata only |
 | DELETE | `/claims/{claim_id}/documents/{document_id}` | Remove a document (audited) |

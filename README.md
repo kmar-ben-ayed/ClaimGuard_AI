@@ -318,7 +318,7 @@ Docs: [docs/AI_GUARDS.md](docs/AI_GUARDS.md), [docs/AUDIT_LOG.md](docs/AUDIT_LOG
 |---|---|
 | Test evaluation report (detection metrics, F1, false-positive rate, latency, limitations) | [docs/EVALUATION_REPORT.md](docs/EVALUATION_REPORT.md), live **Analytics** page |
 | Privacy & security note (threat model, access control, encryption and keys, auditability, OWASP mapping) | [docs/SECURITY_NOTE.md](docs/SECURITY_NOTE.md), with details in [docs/AUDIT_LOG.md](docs/AUDIT_LOG.md), [docs/AI_GUARDS.md](docs/AI_GUARDS.md) and [docs/DEPLOYMENT_SECURITY.md](docs/DEPLOYMENT_SECURITY.md); attack tests in [backend/tests/security](backend/tests/security/README.md) |
-| Automated tests | 729 backend tests in `backend/tests/`, run against PostgreSQL (no real model calls); CI on every push |
+| Automated tests | 738 backend tests in `backend/tests/`, run against PostgreSQL (no real model calls); CI on every push |
 
 ---
 
@@ -389,6 +389,8 @@ channel only *announces* changes; every detail is fetched over the authenticated
 - **Audit tail:** new audit entries slide in on the Audit Trail, and a chain check run anywhere
   updates its verification state (never "Verified" without the trusted checkpoint).
 - **Header status:** Live / Reconnecting / Paused (database outage); pages poll whenever not Live.
+- **Streaming validation for integrations:** `WebSocket /api/v1/ws/validate` returns each rule's
+  result as it completes, then a summary; audited like `POST /claims/evaluate`.
 
 ```mermaid
 flowchart LR

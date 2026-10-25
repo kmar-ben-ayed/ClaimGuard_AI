@@ -24,6 +24,7 @@ from api_app.realtime.hub import RealtimeHub
 from api_app.realtime.presence import PresenceService
 from api_app.realtime.queue import claims_ingested, workflow_saved
 from api_app.realtime.routes import router as realtime_router
+from api_app.realtime.validate import router as validate_router
 from api_app.routes import legacy_router, v1_router
 from api_app.rule_routes import router as rule_router
 from api_app.user_routes import auth_router, users_router
@@ -594,6 +595,7 @@ def create_app(
 
     app.state.cors_origins = cors_origins  # the WebSocket checks Origin against the same list
     app.include_router(realtime_router)
+    app.include_router(validate_router)  # streaming claim validation for integrations
     app.include_router(job_router)
     app.include_router(presence_router)
     app.include_router(auth_router)

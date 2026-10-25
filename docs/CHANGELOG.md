@@ -1,5 +1,14 @@
 # ClaimGuard change log
 
+## 2026-10-25 · branch `realtime`: streaming validation for integrations
+
+- **`WebSocket /api/v1/ws/validate`** (optional, e.g. for Velodoc): send a normalised claim,
+  receive each rule's result as it completes, then a summary. The unchanged `validate_claim` and
+  engine (one active rule at a time), audited like `POST /claims/evaluate` with each result audited
+  before it is sent; reviewers and administrators, ticket sign-in, Origin check; per-connection
+  rate limit and maximum message size
+  ([REALTIME.md](REALTIME.md#streaming-validation-integrations)).
+
 ## 2026-10-25 · branch `realtime`: final pass
 
 - **Headless check:** `python src/realtime_demo_check.py` (from `backend/`) signs in a reviewer, a

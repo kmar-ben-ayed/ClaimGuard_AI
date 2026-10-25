@@ -10,6 +10,7 @@ Errors always have the shape `{"error": "...", "code": "..."}`. While PostgreSQL
 | GET | `/auth/me` | `{actor, role}` of the Bearer token |
 | POST | `/auth/ws-ticket` | A single-use ticket (30 s) for the live-updates socket: `{ticket, expires_at, url}`. Signed-in accounts only. See [REALTIME.md](REALTIME.md#signing-in) |
 | WebSocket | `/ws` | Live updates: first message `{"op": "auth", "ticket"}`, then `subscribe` / `unsubscribe` / `resume` / `ping`. Origin checked against `CLAIMGUARD_CORS_ORIGINS`. See [REALTIME.md](REALTIME.md#protocol) |
+| WebSocket | `/ws/validate` | Streaming claim validation for integrations: send `{"op": "validate", "claim"}`, receive one `rule` message per rule, then a `summary`; audited like `POST /claims/evaluate`. Reviewer, administrator; ticket sign-in. See [REALTIME.md](REALTIME.md#streaming-validation-integrations) |
 | GET | `/events/stream?topics=&ticket=` | The same events as Server-Sent Events (session or ticket); resumes from `Last-Event-ID` |
 | GET | `/users` | All accounts, no password data. **Administrator** |
 | POST | `/users` | Create an account `{email, display_name, role, password}` (201). **Administrator** |

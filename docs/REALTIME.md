@@ -337,6 +337,42 @@ The tail publishes after the audit write committed, from a thread of its own: a 
 holds the chain lock and never fails a write. One lost in a crash is caught up when the page
 refetches (on every subscribe and resync).
 
+## Streaming validation (integrations)
+
+`WebSocket /api/v1/ws/validate` (`api_app/realtime/validate.py`) is optional and meant for
+integrations (Velodoc, for example): the client sends a normalised claim and receives each rule's
+result as soon as that rule has run, then a summary. It is `POST /api/v1/claims/evaluate` over a
+socket:
+
+- **Same checks, same engine, unchanged.** `ClaimService.validate_claim` refuses an invalid claim
+  (`invalid_claim`); the engine's `baseline` runs one active rule at a time, so the streamed
+  results equal the REST answer, in the same order (a test compares them).
+- **Same audit.** One `rule_execution` event per result, actor `system`, the same payload as
+  `POST /claims/evaluate`, and each result is **audited before it is sent**: if the write fails,
+  the client gets `audit_unavailable` and nothing more for that claim.
+- **Reviewers and administrators only**, signed in with a single-use ticket from
+  `POST /api/v1/auth/ws-ticket`; the `Origin` is checked as for `/api/v1/ws`; the session is
+  checked again before every claim (signed out: closed `4401`; role changed: `4403`).
+- **Limits:** `CLAIMGUARD_WS_VALIDATE_PER_MINUTE` (30) claims per minute per connection (more
+  answer `rate_limited` with `retry_after`; 20 refusals in a row close it, `1008`),
+  `CLAIMGUARD_WS_VALIDATE_MAX_BYTES` (256 KB) per message (larger closes it, `1009`),
+  `CLAIMGUARD_WS_VALIDATE_MAX_SOCKETS` (20) per API process and 2 per account (`1013`).
+
+Unlike the live-update topics, this is a request and its answer, sent only to the socket that
+asked: nothing is stored in `app.realtime_events` or sent to anyone else, and a result carries
+exactly what the REST answer carries (rule messages included), never more.
+
+| Direction | Message |
+|---|---|
+| client | `{"op": "auth", "ticket"}` first (within 5 s), then `{"op": "validate", "id", "claim": {...}}` or `{"op": "ping", "id"}` |
+| server | `{"op": "welcome", "role", "max_message_bytes", "claims_per_minute"}` |
+| server | `{"op": "rule", "id", "evaluation_id", "claim_id", "index", "total", "result"}` per rule, `result` as in `POST /claims/evaluate` |
+| server | `{"op": "summary", "id", "evaluation_id", "claim_id", "total", "counts": {status: n}, "rules_version"}` |
+| server | `{"op": "error", "id", "code", "message"}`: `invalid_claim`, `rate_limited` (+ `retry_after`), `audit_unavailable`, `database_unavailable`, `bad_message`, `unknown_op` |
+
+Claims on one connection are validated one after another; open a second connection (at most two
+per account) to validate in parallel.
+
 ## Header status
 
 The top bar shows **Live** (events arriving), **Reconnecting**, **Paused · database outage**

@@ -43,6 +43,11 @@ COPIES = [
      "user_id, email, display_name, role, password_hash, active, failed_logins, locked_until, created_at, updated_at",
      "user_id, email, display_name, role, password_hash, active, failed_logins, locked_until, created_at, updated_at"),
     ("ingestion.sqlite3", "ingestion_state", "ingestion_state", "id, response", "id, response"),
+    # Files written since migration 0002 keep one row per claim; older ones keep them in ingestion_state
+    # (moved into app.claims after the copy, see apply()).
+    ("ingestion.sqlite3", "claims", "claims",
+     "claim_id, seq, payer_id, provider_id, policy_id, claim, evaluation, fhir_findings, version, batch_id",
+     "claim_id, seq, payer_id, provider_id, policy_id, claim, evaluation, fhir_findings, version, batch_id"),
     ("ingestion.sqlite3", "ingestion_fingerprints", "ingestion_fingerprints",
      "fingerprint, rowid, response", "fingerprint, seq, response"),
     ("review_workflow.sqlite3", "claim_workflow", "claim_workflow", "claim_id, state, record", "claim_id, state, record"),
@@ -103,10 +108,17 @@ def check_audit(entries, ledger: Path) -> None:
             raise ImportRefused("The audit checkpoint file does not match the ledger; nothing was imported.")
 
 
+def _claims_move_statements() -> list[str]:
+    text = (Path(__file__).resolve().parents[2] / "db" / "migrations" / "0002_claims_table.sql").read_text(encoding="utf-8")
+    moving = text[text.index("-- Move the claims out of the old document"):]
+    code = "\n".join(line for line in moving.splitlines() if not line.lstrip().startswith("--"))
+    return [statement.strip() for statement in code.split(";") if statement.strip()]
+
+
 def apply(url: str, imported: dict, *, sign_head: bool) -> None:
     sql = Sql(url)
     with sql.transaction() as db:
-        for target in imported["tables"]:
+        for target in [*imported["tables"], *(["claims"] if "ingestion_state" in imported["tables"] else [])]:
             if db.one(f"SELECT 1 FROM {target} LIMIT 1") is not None:
                 raise ImportRefused(f"app.{target} already holds data; nothing was imported.")
         if imported["audit"] and db.one("SELECT 1 FROM audit.events LIMIT 1") is not None:
@@ -116,6 +128,11 @@ def apply(url: str, imported: dict, *, sign_head: bool) -> None:
         if "ingestion_fingerprints" in imported["tables"]:  # new uploads continue after the imported ones
             db.execute("SELECT setval(pg_get_serial_sequence('app.ingestion_fingerprints', 'seq'), "
                        "(SELECT COALESCE(MAX(seq), 1) FROM ingestion_fingerprints))")
+        if "ingestion_state" in imported["tables"]:
+            # The SQLite file keeps every claim inside that one document: move them into
+            # app.claims exactly as migration 0002 moved existing ones.
+            for statement in _claims_move_statements():
+                db.execute(statement)
     entries = imported["audit"]
     if entries:
         store = PostgresAuditStore(url)

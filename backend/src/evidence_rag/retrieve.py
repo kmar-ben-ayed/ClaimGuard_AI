@@ -144,6 +144,9 @@ def openai_embedder() -> Embedder:
     model = os.environ.get("EVIDENCE_EMBEDDING_MODEL", "text-embedding-3-small")
 
     def embed(texts: list[str]) -> list[list[float]]:
+        from AI_agent.endpoint_policy import check_base_url
+
+        check_base_url(os.environ.get("OPENAI_BASE_URL") or None)  # refused: lexical ranking instead (review E6)
         response = client.embeddings.create(model=model, input=texts)
         return [item.embedding for item in response.data]
 

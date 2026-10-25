@@ -3,7 +3,7 @@ Not a general JSON Schema or FHIR validator. Unknown keywords fail explicitly.
 """
 import re,math
 from datetime import date
-SUPPORTED={'$schema','title','type','properties','required','additionalProperties','items','minItems','uniqueItems','enum','const','minimum','maximum','minLength','pattern','format'}
+SUPPORTED={'$schema','title','type','properties','required','additionalProperties','items','minItems','maxItems','uniqueItems','enum','const','minimum','maximum','minLength','pattern','format'}
 def validate(value,schema,path='$'):
     unknown=set(schema)-SUPPORTED
     if unknown:raise ValueError(f'Unsupported schema keywords: {unknown}')
@@ -20,6 +20,7 @@ def validate(value,schema,path='$'):
             if k in props:validate(v,props[k],path+'/'+k)
     if isinstance(value,list):
         if len(value)<schema.get('minItems',0):raise ValueError(path+' minItems')
+        if 'maxItems' in schema and len(value)>schema['maxItems']:raise ValueError(path+' maxItems')
         if schema.get('uniqueItems') and any(v in value[:i] for i,v in enumerate(value)):raise ValueError(path+' uniqueItems')
         if 'items' in schema:
             for i,v in enumerate(value):validate(v,schema['items'],path+'/'+str(i))

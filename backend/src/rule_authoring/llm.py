@@ -62,6 +62,9 @@ class OpenAIChatModel:
     ):
         from openai import OpenAI
 
+        from AI_agent.endpoint_policy import check_base_url
+
+        check_base_url(base_url)  # never send example claims to a host off the allowlist (review E6)
         self.name = model
         self.max_output_tokens = max_output_tokens
         self.temperature = temperature
@@ -96,6 +99,10 @@ class OpenAIChatModel:
         self._calls.last = attempts
         while True:
             started = time.monotonic()
+            from api_app.monitoring import model_calls
+
+            if not model_calls.allow("drafting", self.name):
+                raise ModelError("the hourly AI call cap is reached")
             try:
                 response = self._client.chat.completions.create(
                     model=self.name,
@@ -105,12 +112,15 @@ class OpenAIChatModel:
                     messages=messages,
                 )
             except RateLimitError as error:
+                model_calls.record("drafting", self.name, "rate_limited")
                 if not waits:
                     raise ModelError(f"model call failed ({type(error).__name__})") from error
                 self._sleep(waits.pop(0))
                 continue
             except Exception as error:  # any other provider or network failure
+                model_calls.record("drafting", self.name, "error")
                 raise ModelError(f"model call failed ({type(error).__name__})") from error
+            model_calls.record("drafting", self.name)
             choice = response.choices[0]
             content = choice.message.content or ""
             attempts.append(_attempt(response, budget, time.monotonic() - started))

@@ -18,7 +18,11 @@ The first build takes a few minutes. When the log shows `Uvicorn running`, open
 http://localhost:8443 and sign in:
 
 - Email: `admin@example.org`
-- Password: `ChangeMe-Admin-2026`
+- Password: generated on the first start, never written in the repository. In a second window:
+
+```powershell
+docker compose exec backend cat /run/claimguard/admin_password
+```
 
 ### Optional: turn on the AI features
 
@@ -59,7 +63,7 @@ To check it worked, open a claim and click a failed finding so its explanation l
 **Audit Trail**: the `AI_EXPLANATION` event names your model (for example
 `meta/llama-3.2-11b-vision-instruct explanation recorded`) instead of the fallback.
 
-Run the backend test suite (about 5 minutes, expect `518 passed`):
+Run the backend test suite (about 5 minutes, expect every test to pass):
 
 ```powershell
 docker compose --profile test run --rm tests
@@ -72,7 +76,11 @@ Delete everything (all data) and start fresh:
 docker compose down -v
 ```
 
-The built-in passwords and keys are for local testing only. Ports used: 8443 (app) and 8000 (API).
+Every password and key is generated on the first start and kept in Docker volumes (`owner-secrets`,
+`app-secrets`); `docker compose down -v` deletes them with the data. A database volume made before
+this version used fixed passwords: start fresh with `docker compose down -v`, or see
+[DEPLOYMENT_SECURITY.md](DEPLOYMENT_SECURITY.md#4-upgrading-a-database-created-before-this-version).
+For a server behind HTTPS, follow that guide. Ports used: 8443 (app) and 8000 (API).
 If either is already taken, pick others before starting, for example:
 
 ```powershell
@@ -114,8 +122,9 @@ cd CSTAM_HealthTech\backend
 python -m venv .venv
 ```
 ```powershell
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
 ```
+`requirements-dev.txt` adds the test and audit tools to the app's own `requirements.txt`. The Docker image installs the exact, hash-checked versions in `requirements.lock` instead.
 
 ### 3a. Create `backend\.env`
 
@@ -244,7 +253,7 @@ $env:TEST_DATABASE_URL = "postgresql://postgres:testpw@127.0.0.1:55432/claimguar
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
-Expected: `518 passed` (about 5 minutes).
+Expected: every test passes (about 5 minutes).
 
 Frontend check, from `frontend\`:
 

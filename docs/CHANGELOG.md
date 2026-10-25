@@ -1,12 +1,36 @@
-# ClaimGuard PostgreSQL storage: change log
+# ClaimGuard change log
+
+## 2026-10-25 · branch `security-hardening`: the security plan
+
+Every finding of the 2026-10-22 security review is fixed or, where the plan says so, documented
+with its limit. Proof per item: `backend/tests/security/` (the attack, the result before, the
+test that holds now). Design and limits: [SECURITY_NOTE.md](SECURITY_NOTE.md),
+[AUDIT_LOG.md](AUDIT_LOG.md), [DEPLOYMENT_SECURITY.md](DEPLOYMENT_SECURITY.md).
+
+- **Approved claims cannot change silently.** A changed re-upload of a claim past review is refused (409); replacements are audited with the uploader; an approval records the claim hash and rules version.
+- **Audit writes no longer slow down with the log**: 1.4 s at 100,000 events before, 3 to 4 ms now. Full checks run in the background, on a schedule and on demand, and fail closed.
+- **Signed epoch stamps** (Ed25519, keys in memory only, rotated hourly) let anyone check the audit history with public keys; a daily digest can be published.
+- **Encryption at rest** (AES-256-GCM, a data key per record) for claims, evaluations, workflow notes and evidence; keyed hashes for emails, addresses and free text; no raw client address is stored. Key backup, two-person split, restore drill, and a batch tool to encrypt existing rows.
+- **One row per claim** (`app.claims`), at most 1,000 claims per upload, paged claim lists.
+- **Database**: the schema owner is not a superuser; row-level security on every app table, ready for payer scoping; the API connects with an identity on every connection.
+- **Web**: HttpOnly session cookie with CSRF token, no token in Web Storage, CSP and security headers, self-hosted fonts, request budgets per caller, refused requests counted in the audit log, API docs only in development, explanations use the stored claim.
+- **Secrets**: none in the repository or compose file; random ones generated on first start; weak keys refused; break-glass tokens off by default and expiring.
+- **Dependencies and images**: `cryptography` 50, `certifi` 2026.10, `pypdf` 6.21.2, a hash-checked lock file, pinned base images, nginx 1.30 unprivileged; `pip-audit`, `npm audit`, `gitleaks`, `trivy` and SBOMs in CI; Dependabot; a pre-commit secret scan.
+- **Containers**: no unneeded capabilities, no privilege gain, read-only filesystems, limits, an internal database network, migrations in their own one-shot service, an optional HTTPS proxy.
+- **Role-aware web app**: pages and actions a role cannot use are hidden or explained; a test keeps the app's permission map equal to the API's.
+- **Two-step sign-in** (TOTP, recovery codes) for every account, required for administrators; a 30-minute idle timeout; Profile lists one's sessions and signs out everywhere.
+- **Second pass (same day), the review's remaining items**: the audit root pinned on first start and daily digests written and sent off the server automatically; clock-skew and crashed-epoch records; an approval refused as stale when the claim or rules changed since (`approval_stale`) and a submission check; sign-in and session checks under narrow database identities with a `SECURITY DEFINER` lookup; budgets per address as well as per account; break-glass tokens administrator-only; pepper rotation that keeps old hashes and lockouts valid; an inventory of encrypted-field reads; AI call counts and an hourly cap; an encrypted key-file backend behind a `KeyProvider` protocol; Shamir k-of-n key shares; `CLAIMGUARD_REQUIRE_SEALED`; database TLS, `pg_hba.conf` and connection/DDL logging; connection limits in nginx and Uvicorn; alert webhook; a scheduled backup service; optional ClamAV scan; signed images in CI; the claims list loads page by page. A latent bug fixed on the way: with a master key, a wrong password failed with a database constraint error instead of counting (migration 0008). Found on the Docker stack, where the schema owner is not a superuser: migration 0007 needed a brief CREATE grant to hand over its function, and backups failed on a sign-in policy (migration 0009); tools inside the container now run through `python docker/start.py run <tool>`, which loads the container's keys and database password. A third check against both plan files added: master-key rotation that keeps old audit epochs verifiable (the pin lists retired roots, which vouch only for earlier epochs; only a holder of the old key can add a new root); the CSRF token kept in memory, never in Web Storage; no swap for the API container (epoch keys stay in memory); the base image's pip upgraded (pip-audit clean); a written rotation schedule.
+- **Also**: scrypt cost raised (old hashes upgraded at sign-in), isolated PDF parsing, model endpoint allowlist, pseudonyms in rule drafting, structured access logs with request IDs, encrypted backups with retention and an off-site copy.
+
+## 2026-10-20 · PostgreSQL storage
 
 2026-10-20 · branch `db_integration_hitl_rag` (from `HITL_evidence_rag`, with the database work from `feat/db`)
 
-## Summary
+### Summary
 
 PostgreSQL is now the system of record and is required. The seven SQLite stores and the JSONL audit log moved into it, a local read-only cache keeps claims and evidence readable during an outage, administrators can invite people by email, and two sign-in weaknesses are fixed. `feat/db`'s old rule generator and its JWT sign-in were left out: this branch keeps HITL's rule engine and accounts. Setup: [POSTGRES_SETUP.md](POSTGRES_SETUP.md).
 
-## What moved where
+### What moved where
 
 | Before | Now |
 | --- | --- |
@@ -19,27 +43,27 @@ PostgreSQL is now the system of record and is required. The seven SQLite stores 
 
 Existing data is moved once with `python -m db.import_sqlite --apply` (verifies the audit chain first, never merges).
 
-## Outage behaviour
+### Outage behaviour
 
 Reads of claims, results, runs, workflow records and evidence lists come from `outputs/read_cache.sqlite3` while PostgreSQL is down; every change answers `503 database_unavailable`. Nobody can sign in; a session confirmed in the last 5 minutes keeps read access, from memory only. Users, sessions, rules and the audit log are never cached. The API also starts read-only during an outage.
 
-## Safety properties
+### Safety properties
 
 - The API logs in as `cg_app`, which cannot alter tables; migrations use a separate owner login.
 - Audit and rule-revision tables refuse `UPDATE`, `DELETE` and `TRUNCATE` for every role; a trigger refuses any audit event that does not extend the chain; events and the signed head that covers them commit together.
 - Read-modify-write updates (uploads, workflow decisions, rule activations, account role changes) are serialized across API processes with PostgreSQL advisory locks, not only within one process.
 
-## Sign-in
+### Sign-in
 
 - **Lockout abuse fixed.** Five wrong passwords lock the account only for the address that sent them; 50 failures across all addresses lock it everywhere.
 - **Timing leak fixed.** A locked account now checks a password hash like every other outcome, so response time no longer tells it apart.
 - **Email invitations.** Admin > Users > Invite sends a one-time 24-hour link; the invitee sets their own password on `/accept-invitation`. Reviewer or auditor only. The token is stored as a SHA-256, and kept encrypted in the outbox only until sent.
 
-## Tools
+### Tools
 
 `create_user.py`, `load_demo_documents.py`, `score_drafted_rules.py` and `regenerate_official_rules.py` work on PostgreSQL. New: `db.migrate`, `db.import_sqlite`, `audit.recover_checkpoint --database`, `scripts/backup.ps1`, `scripts/restore_drill.ps1`.
 
-## Tests
+### Tests
 
 The full suite runs against PostgreSQL (CI: `.github/workflows/postgres.yml`). Each app built in a test gets its own database cloned from a migrated template. New suites cover the schema, outage handling, the cache, session grace, invitations, sign-in hardening, the PostgreSQL audit chain, cross-process concurrency and the import.
 
@@ -49,13 +73,13 @@ The full suite runs against PostgreSQL (CI: `.github/workflows/postgres.yml`). E
 
 2026-10-20 · Marwen Agrebi
 
-## Summary
+### Summary
 
 This round makes ClaimGuard sign-in based end to end: every API call needs a sign-in, the audit log always names the signed-in person, and auditors can only read. It also fixes two merge bugs that stopped the API starting, adds admin-managed accounts, closes audit gaps and tightens the AI output guards.
 
 It was committed to the `HITL_evidence_rag` branch on 2026-10-20, on top of the branch as it stood on GitHub (14 commits ahead of `main`). The backend suite runs 454 tests; the only failure comes from a local test rule (R016) that is not part of this push.
 
-## Merge bug fixes
+### Merge bug fixes
 
 The merge `f52ad30` joined two security branches and left two bugs behind.
 
@@ -64,7 +88,7 @@ The merge `f52ad30` joined two security branches and left two bugs behind.
 | `routes.py` used `require_audit_reader` without importing it | The API did not start at all | Added the import |
 | `deterministic_fallback(finding)` used `rule`, which it never received | Any refused AI explanation (clinical advice, invented value, bad JSON) crashed with a 500 instead of falling back | It now takes `rule`, and the explanation agent passes it |
 
-## Access control and least privilege
+### Access control and least privilege
 
 Every `/api` route now needs a sign-in token, and each role can do only its own job.
 
@@ -80,7 +104,7 @@ Every `/api` route now needs a sign-in token, and each role can do only its own 
 - **Browser login fixed.** The auth check ran before CORS, so preflights and 401/403 replies reached the browser without CORS headers and login failed cross-origin. CORS now wraps the auth check.
 - **Checked route by route.** A script called all 60+ routes as anonymous, auditor, reviewer and administrator: every protected route refuses anonymous callers, every write refuses auditors, every admin route refuses reviewers.
 
-## Accounts and sign-in
+### Accounts and sign-in
 
 People now sign in with an email and password that an administrator sets; there is no self sign-up.
 
@@ -92,13 +116,13 @@ People now sign in with an email and password that an administrator sets; there 
 - **Command line** (`src/create_user.py`): creates the first administrator, and `--reset-password --email ...` recovers a locked-out account (clears the lock, ends sessions). Both are audited.
 - **Break-glass tokens:** `CLAIMGUARD_AUTH_TOKENS` still maps long tokens to a name and role, for emergencies. They can be pasted into the password field but are never remembered by the browser.
 
-## Login, profile and preferences pages
+### Login, profile and preferences pages
 
 - **Sign-in page** (`pages/Login.tsx`): the field is now a real password, with an eye icon to show or hide it. "Continue with SSO" and its divider are removed. The fake "send reset link" screen now says passwords are reset by an administrator.
 - **Remember me** did nothing before. Ticked, it now keeps an account session in the browser's local storage so you stay signed in after closing it. Signing out forgets it, and an expired session sends you back to the sign-in page.
 - **Profile and preferences** (`App.tsx`): the hard-coded name, email, organization and department are gone. The page loads your real account from `/auth/me` (name, email, role, member since, sign-in method, session end) and sits centered like the other pages. The theme section is unchanged.
 
-## Auditability
+### Auditability
 
 Every change that matters now reaches the audit log, under the name of whoever is signed in.
 
@@ -114,14 +138,14 @@ Every change that matters now reaches the audit log, under the name of whoever i
 - **Checkpoint set up locally.** The real app requires `CLAIMGUARD_AUDIT_CHECKPOINT_KEY`. A key was added to `backend/.env` and the existing 850-event log was anchored, with an evidence copy kept in `outputs/audit_recovery_20261019/`.
 - **Docs:** `AUDIT_LOG.md` now gives the working recovery command (`python -m audit.recover_checkpoint` from `backend/src`).
 
-## Data checks and AI guards
+### Data checks and AI guards
 
 - **Wider clinical-advice filter** (`AI_agent/llm_adapter.py`). It already blocked drug and dose instructions. It now also blocks treatment suggestions with no drug named ("consider switching the patient to insulin"), diagnosis claims ("likely has pneumonia", "was diagnosed with") and care needs ("needs a chest X-ray", "requires an MRI scan"). Administrative wording such as "the surgery line requires authorization" and every rule's corrective action still pass.
 - **Reference files validated** (`api_app/routes.py`). Saving an empty `policies`, `services`, `providers` or `diagnoses` file is refused (422); before, it was accepted and would have failed every claim. Wrong-typed fields and invalid JSON now get a 422 with a message instead of a 500.
 - **AI guards documented.** The stale `AI_agent/prompt_injection_safety.txt`, an old copy of Python code, is deleted. `docs/AI_GUARDS.md` lists each real guard, where it is in the code and which tests cover it.
 - **Dependencies pinned:** `python-dotenv>=1.0,<2` and `openai>=3.19,<4`.
 
-## Removed: legacy header tokens
+### Removed: legacy header tokens
 
 The server now trusts only the sign-in token for identity; nothing the client sends can name the actor.
 
@@ -132,7 +156,7 @@ The server now trusts only the sign-in token for identity; nothing the client se
 - **Tests migrated** to sign-in tokens across 10 test files; tests that checked a client-supplied actor now check that it is ignored.
 - **Docs updated:** README, `.env.example`, `API_REFERENCE.md`, `AUDIT_LOG.md`, `DATA_FLOW.md`, `RULE_ENGINE.md`, `RULE_PIPELINE.md`.
 
-## Setup for teammates after pulling
+### Setup for teammates after pulling
 
 The backend will not start until steps 1 and 2 are done; nobody can sign in until step 3.
 
@@ -144,7 +168,7 @@ The backend will not start until steps 1 and 2 are done; nobody can sign in unti
 4. Delete `CLAIMGUARD_ADMIN_TOKEN` and `CLAIMGUARD_REVIEWER_TOKENS` from your `.env`; nothing reads them now.
 5. Reinstall dependencies (`pip install -r requirements.txt`) and restart the backend.
 
-## Files changed
+### Files changed
 
 47 files: 7 new, 2 deleted, 38 modified, plus this change log (`docs/CHANGELOG.md`).
 
@@ -157,7 +181,7 @@ The backend will not start until steps 1 and 2 are done; nobody can sign in unti
 
 `backend/.env` and `backend/outputs/` (databases, audit log, checkpoint) are ignored by git and never pushed.
 
-## Testing and checks
+### Testing and checks
 
 | Check | Result |
 | --- | --- |
@@ -171,7 +195,7 @@ The backend will not start until steps 1 and 2 are done; nobody can sign in unti
 
 Browser checks ran against throwaway copies on ports 8001 and 8444, so the real `outputs/` data was not touched.
 
-## Known limitations and what is left out
+### Known limitations and what is left out
 
 Left out of this push on purpose:
 

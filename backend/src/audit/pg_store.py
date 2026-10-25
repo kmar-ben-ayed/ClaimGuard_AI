@@ -20,6 +20,7 @@ from typing import Any, Callable, Iterator
 
 from db.connection import Database, database
 
+from .checkpoint import checkpoint_key
 from .models import AuditEntry
 
 CHAIN_LOCK = "claimguard.audit.chain"
@@ -129,8 +130,7 @@ class PostgresAuditCheckpoint:
 
     def __init__(self, store: PostgresAuditStore):
         self.store = store
-        raw_key = os.getenv(self.KEY_ENV, "")
-        self.key = raw_key.encode("utf-8") if len(raw_key) >= 32 else None
+        self.key = checkpoint_key(os.getenv(self.KEY_ENV, ""))
 
     @property
     def enabled(self) -> bool:

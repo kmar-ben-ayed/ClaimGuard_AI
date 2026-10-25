@@ -42,6 +42,9 @@ def build_agent():
     if not api_key:
         return GroundedExplanationAgent(MockExplanationProvider())
 
+    from AI_agent.endpoint_policy import check_base_url
+
+    check_base_url(os.environ.get("OPENAI_BASE_URL"))  # only an allowed model endpoint (review E6)
     client = OpenAI(
         api_key=api_key,
         base_url=os.environ.get("OPENAI_BASE_URL"),

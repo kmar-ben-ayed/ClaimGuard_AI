@@ -17,7 +17,7 @@ import threading
 from typing import Any, Callable, Sequence
 
 from api_app.services import IngestionStore, ReviewWorkflowStore
-from db.connection import DatabaseUnavailable
+from db.connection import DatabaseUnavailable, acting_as
 from db.sql import Sql
 from evidence_rag.store import EvidenceStore
 
@@ -29,6 +29,8 @@ DEFAULT_REFRESH_SECONDS = 60.0
 TABLES = {
     "ingestion_state": ("id", "response"),
     "ingestion_fingerprints": ("fingerprint", "seq", "response"),
+    "claims": ("claim_id", "seq", "payer_id", "provider_id", "policy_id", "claim", "evaluation", "fhir_findings",
+               "version", "batch_id"),
     "claim_workflow": ("claim_id", "state", "record"),
     "evidence_documents": ("document_id", "claim_id", "attachment_id", "filename", "sha256", "size_bytes",
                            "page_count", "method", "warnings", "created_at"),
@@ -80,8 +82,11 @@ class CachedIngestionStore(_Fallback):
     primary: IngestionStore
     cache: IngestionStore
 
-    def latest(self, limit: int | None = None):
-        return self._read("latest", limit)
+    def latest(self, limit: int | None = None, cursor: str | None = None):
+        return self._read("latest", limit, cursor)
+
+    def stored_claims(self, claim_ids: list[str]):
+        return self.primary.stored_claims(claim_ids)  # only an upload asks, and uploads need PostgreSQL
 
     def claim(self, claim_id: str):
         return self._read("claim", claim_id)
@@ -94,7 +99,7 @@ class CachedIngestionStore(_Fallback):
 
     def save(self, fingerprint: str, response: dict[str, Any]):
         stored = self.primary.save(fingerprint, response)
-        _quietly(lambda: self._copy(fingerprint), "ingestion upload")
+        _quietly(lambda: self._copy(fingerprint, stored.get("batch_id")), "ingestion upload")
         return stored
 
     def delete_claim(self, claim_id: str) -> bool:
@@ -103,13 +108,16 @@ class CachedIngestionStore(_Fallback):
             _quietly(self.refresh, "claim deletion")
         return deleted
 
-    def _copy(self, fingerprint: str) -> None:
+    def _copy(self, fingerprint: str, batch_id: str | None) -> None:
         copy_rows(self.primary.sql, self.cache.sql, "ingestion_state")
         copy_rows(self.primary.sql, self.cache.sql, "ingestion_fingerprints", "fingerprint = ?", (fingerprint,))
+        if batch_id:  # the claims this upload added or replaced
+            copy_rows(self.primary.sql, self.cache.sql, "claims", "batch_id = ?", (batch_id,))
 
     def refresh(self) -> None:
         copy_rows(self.primary.sql, self.cache.sql, "ingestion_state")
         copy_rows(self.primary.sql, self.cache.sql, "ingestion_fingerprints")
+        copy_rows(self.primary.sql, self.cache.sql, "claims")
 
 
 class CachedWorkflowStore(_Fallback):
@@ -199,8 +207,9 @@ class CacheRefresher:
             return
 
         def loop() -> None:
-            while not self._stop.wait(self.interval):
-                self.refresh_now()
+            with acting_as("system", "read-cache"):  # a new thread starts with no identity
+                while not self._stop.wait(self.interval):
+                    self.refresh_now()
 
         self._thread = threading.Thread(target=loop, name="read-cache-refresh", daemon=True)
         self._thread.start()

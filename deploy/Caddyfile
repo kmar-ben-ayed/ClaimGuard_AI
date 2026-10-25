@@ -1,0 +1,45 @@
+# HTTPS in front of ClaimGuard (security plan Phase 6): docker compose --profile tls up -d
+# with CG_DOMAIN set to the server's name. Caddy gets and renews the certificate itself (Let's
+# Encrypt); for CG_DOMAIN=localhost it uses its own local authority, for testing.
+# The browser reaches the web app at https://CG_DOMAIN and the API at https://CG_DOMAIN/api,
+# so build the web app with CG_PUBLIC_API_URL=https://CG_DOMAIN and set CG_PUBLIC_URL to the same.
+
+{
+	servers {
+		timeouts {
+			read_header 10s
+			read_body 30s
+			write 120s
+			idle 2m
+		}
+	}
+}
+
+{$CG_DOMAIN} {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		-Server
+	}
+
+	# The largest upload the API accepts is 6 MB (a 3 MB PDF in base64); refuse more at the door.
+	request_body {
+		max_size 6MB
+	}
+
+	handle /api/* {
+		reverse_proxy backend:8000 {
+			# The API trusts X-Forwarded-For/-Proto only from this proxy (CLAIMGUARD_TRUSTED_PROXIES).
+			header_up X-Forwarded-Proto {scheme}
+			transport http {
+				dial_timeout 5s
+				response_header_timeout 120s
+			}
+		}
+	}
+
+	handle {
+		reverse_proxy frontend:8080
+	}
+}

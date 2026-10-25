@@ -1,5 +1,6 @@
 """Moving the old outputs/ SQLite files and JSONL ledger into PostgreSQL, once."""
 
+import secrets
 import shutil
 import sqlite3
 import tempfile
@@ -80,7 +81,7 @@ class ImportTests(unittest.TestCase):
             apply(self.url, plan(self.outputs, self.ledger), sign_head=False)
 
     def test_the_imported_head_is_signed_when_a_key_is_configured(self):
-        with mock.patch.dict("os.environ", {"CLAIMGUARD_AUDIT_CHECKPOINT_KEY": "k" * 40}):
+        with mock.patch.dict("os.environ", {"CLAIMGUARD_AUDIT_CHECKPOINT_KEY": secrets.token_urlsafe(48)}):
             apply(self.url, plan(self.outputs, self.ledger), sign_head=True)
             logger = AuditLogger(PostgresAuditStore(self.url), require_checkpoint=True)
             self.assertTrue(logger.verified)

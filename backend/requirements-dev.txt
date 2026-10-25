@@ -1,0 +1,7 @@
+# Development and CI only: never installed in the production image.
+-r requirements.txt
+pytest>=9.0.3,<10
+# Checks the installed packages against known vulnerabilities: pip-audit -r requirements.lock
+pip-audit>=2.9,<3
+# Regenerates requirements.lock (see the command at its top).
+uv>=0.8

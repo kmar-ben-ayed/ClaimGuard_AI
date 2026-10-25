@@ -105,6 +105,29 @@ def _ensure_template() -> str:
     return template
 
 
+APP_LOGIN, APP_LOGIN_PASSWORD = "cg_test_app", "test-app-login"
+_app_login_ready = False
+
+
+def app_login_url(url: str) -> str:
+    """The same database, through a login like production's cg_app: not a superuser, with the
+    roles the migrations grant the API, so row-level security applies to apps under test."""
+    global _app_login_ready
+    from urllib.parse import urlsplit, urlunsplit
+
+    with _lock:
+        if not _app_login_ready:
+            with _admin() as connection:
+                exists = connection.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (APP_LOGIN,)).fetchone()
+                connection.execute(pgsql.SQL(("ALTER" if exists else "CREATE") + " ROLE {} LOGIN PASSWORD {}").format(
+                    pgsql.Identifier(APP_LOGIN), pgsql.Literal(APP_LOGIN_PASSWORD)))
+                connection.execute(pgsql.SQL("GRANT cg_app_rw, cg_audit_append TO {}").format(pgsql.Identifier(APP_LOGIN)))
+            _app_login_ready = True
+    parts = urlsplit(url)
+    host = parts.netloc.rsplit("@", 1)[-1]
+    return urlunsplit((parts.scheme, f"{APP_LOGIN}:{APP_LOGIN_PASSWORD}@{host}", parts.path, parts.query, parts.fragment))
+
+
 def database_for(folder: str) -> str:
     """The database for apps built in this folder, created on first use."""
     with _lock:
@@ -150,7 +173,7 @@ def _isolated(real_create_app, default_root: Path):
             folder = str(Path(audit_log_path).resolve().parent) if audit_log_path else str(
                 Path(kwargs.get("backend_root") or default_root).resolve()
             )
-            database_url = database_for(folder)
+            database_url = app_login_url(database_for(folder))
         return real_create_app(*args, database_url=database_url, **kwargs)
 
     create_app.real = real_create_app

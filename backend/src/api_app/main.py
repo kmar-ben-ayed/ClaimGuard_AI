@@ -1,8 +1,12 @@
+import json
 import logging
+import os
+import re
+import time
+import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
-import json
-import os
+
 from dotenv import load_dotenv
 
 from fastapi import FastAPI, Request
@@ -14,10 +18,14 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from api_app.routes import legacy_router, v1_router
 from api_app.rule_routes import router as rule_router
 from api_app.user_routes import auth_router, users_router
-from api_app.accounts import LoginThrottle, UserStore
+from api_app.accounts import UnknownAccountFailures, UserStore
+from api_app import alerts
+from api_app.monitoring import REFUSED_STATUSES, RefusalCounter, model_calls, route_group
+from api_app.rate_limits import DatabaseLoginThrottle, RateLimiter
+from keys.hashing import client_hash, keyed_hash
 from api_app.invitations import InvitationOutboxWorker, InvitationService, send_invitation_emails
 from api_app.read_cache import CachedEvidenceStore, CachedIngestionStore, CachedWorkflowStore, CacheRefresher
-from api_app.security import configured_auth_tokens, Principal, principal_from_request
+from api_app.security import configured_auth_tokens, csrf_ok, Principal, principal_from_request
 from rule_authoring.drafts import DraftStore
 from rule_authoring.llm import AuthoringModels, models_from_environment
 from rule_authoring.service import AuthoringError, AuthoringSettings, RuleAuthoringService
@@ -32,19 +40,45 @@ from api_app.services import (
     IngestionService,
     ReviewWorkflowStore,
 )
-from audit.logger import AuditLogger
+from audit.epochs import EpochSigner, verify_stamps
+from audit.publishing import pinned_roots, publish_finished_days, published_lines
+from audit.logger import AuditLogger, AuditVerifier
+import keys
+from keys import KeyProvider, KeyUnavailable, provider_from_environment
 from audit.pg_store import PostgresAuditStore
-from db.connection import RETRY_AFTER_SECONDS, DatabaseUnavailable, database, normalize_url
+from db.connection import DatabaseUnavailable, RETRY_AFTER_SECONDS, acting_as, database, normalize_url, reset_identity, set_identity
 from db.connection import database_url as configured_database_url
 from evidence_rag.service import EvidenceService
 from evidence_rag.store import EvidenceStore
-from rule_engine.engine_core import config as load_rules_config
+from rule_engine.engine_core import config as load_rules_config, rules_version
 
 
 MAX_REQUEST_BODY_BYTES = 5 * 1024 * 1024
 logger = logging.getLogger(__name__)
+access_log = logging.getLogger("claimguard.access")
+if not access_log.handlers:  # one JSON line per request on stderr, whatever the server's own logging does
+    _handler = logging.StreamHandler()
+    _handler.setFormatter(logging.Formatter("%(message)s"))
+    access_log.addHandler(_handler)
+    access_log.setLevel(logging.INFO)
+    access_log.propagate = False
+REQUEST_ID = re.compile(r"[A-Za-z0-9-]{8,64}")
+
+# On every API response (security plan P4.1). The API serves JSON only: nothing in it may be
+# framed, sniffed as another type, cached, or given access to the browser's devices.
+SECURITY_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Resource-Policy": "same-site",
+    "Cache-Control": "no-store",
+}
 READ_ONLY_METHODS = {"GET", "HEAD"}
-AUDITOR_WRITE_PATHS = {"/api/v1/auth/logout"}
+# An auditor writes nothing, except about their own sign-in: ending sessions, two-step sign-in.
+AUDITOR_WRITE_PATHS = {"/api/v1/auth/logout", "/api/v1/auth/sessions/revoke-all", "/api/v1/auth/two-step/start",
+                       "/api/v1/auth/two-step/confirm", "/api/v1/auth/two-step/disable"}
 
 
 class RequestBodyTooLarge(Exception):
@@ -110,6 +144,7 @@ def create_app(
     auth_tokens: dict[str, Principal] | None = None,
     compatibility_mode: bool = False,
     database_url: str | None = None,
+    key_provider: "KeyProvider | None" = None,
 ) -> FastAPI:
     """Build the API. Tests pass their own models and load_models_from_environment=False,
     so they never reach a real model endpoint.
@@ -128,18 +163,59 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        # Starting and stopping are the app's own work (row-level security: the system identity).
+        with acting_as("system", "startup"):
+            async with _lifespan(app):
+                yield
+
+    @asynccontextmanager
+    async def _lifespan(app: FastAPI):
         url = normalize_url(database_url) if database_url else configured_database_url()  # refuses to start without it
         db = database(url).retain()
         app.state.backend_root = backend_root
         app.state.auth_tokens = configured_auth_tokens() if auth_tokens is None else auth_tokens
         app.state.compatibility_mode = compatibility_mode
+        # Encryption at rest and keyed hashes (security plan Phase 2): CLAIMGUARD_MASTER_KEY, or
+        # the provider a test passes. Without one, records are stored unencrypted (logged below).
+        provider = key_provider if key_provider is not None else provider_from_environment()
+        keys.configure(provider)
+        app.state.key_provider = provider
+        if provider is None:
+            logger.warning("CLAIMGUARD_MASTER_KEY is not set: claims, notes and evidence are stored unencrypted")
         claim_schema = json.loads((backend_root / "schemas" / "claim.schema.json").read_text(encoding="utf-8"))
         catalogue = json.loads((backend_root / "rules" / "rules.json").read_text(encoding="utf-8"))
 
         require_checkpoint_default = "true" if audit_log_path is None else "false"
         require_checkpoint = os.getenv("CLAIMGUARD_AUDIT_REQUIRE_CHECKPOINT", require_checkpoint_default).strip().lower() in {"1", "true", "yes"}
         audit_logger = AuditLogger(PostgresAuditStore(db=db), require_checkpoint=require_checkpoint)
+        audit_logger.listeners.append(alerts.on_audit_event)  # Phase 7: security events reach a person
+        audit_logger.failure_listeners.append(alerts.on_audit_failure)
+        if audit_logger.failure:  # found broken while opening, before the listener was there
+            alerts.on_audit_failure(audit_logger.failure)
         app.state.audit_service = AuditService(None, audit_logger)
+        audit_verifier = AuditVerifier(audit_logger)
+        epoch_signer = None
+        if provider is not None:
+            # Forward-secure epoch stamps, checked with public keys only (security plan P2.2).
+            epoch_signer = EpochSigner(audit_logger.store, provider)
+            audit_logger.signer = epoch_signer
+            # The root to verify with comes from outside the database: the operator's pin, or the
+            # pin file written on the first start; a different master key refuses to start (G1).
+            root = pinned_roots(provider)
+            audit_verifier.stamps_check = lambda: verify_stamps(audit_logger.store, root, published=published_lines())
+            app.state.audit_service.stamps_check = audit_verifier.stamps_check
+            # Each finished day's digest is written (and sent off the server) by the scheduled check.
+            audit_verifier.jobs.append(lambda: publish_finished_days(audit_logger.store))
+            try:
+                epoch_signer.open()
+                # A restart never reloads an old key: an epoch the last process left open is
+                # recorded as closed uncleanly, its last stamp being the last point it vouches for (G2).
+                for unclean in epoch_signer.unclean_epochs():
+                    audit_logger.log("audit_epoch_closed_uncleanly", "audit", "system", unclean)
+            except DatabaseUnavailable:
+                pass  # the first append opens the epoch once PostgreSQL is back
+        audit_verifier.start()
+        app.state.audit_verifier = audit_verifier
 
         def load_rules() -> dict:
             return load_rules_config(backend_root, url)
@@ -179,11 +255,24 @@ def create_app(
             workflow_store, audit_logger,
             lookup_workflow_claim,
             lambda claim, record_audit=True: app.state.claim_service.evaluate(claim, record_audit=record_audit)["results"],
+            # None while the rules are unreadable (started during an outage): no approval check then.
+            lambda: rules_version(app.state.claim_service.rules_config) if app.state.claim_service.rules_config else None,
         )
         app.state.ingestion_service = IngestionService(claim_service, backend_root, ingestion_store)
+        app.state.ingestion_service.workflow = app.state.review_workflow_service
         app.state.explanation_service = ExplanationService(rules_config or {"rules": catalogue}, claim_service, audit_logger)
         app.state.evidence_service = EvidenceService(evidence_store, claim_service, audit_logger)
-        app.state.login_throttle = LoginThrottle()
+        # Budgets and the sign-in throttle are counted in PostgreSQL, shared by every process (P4.3).
+        app.state.rate_limiter = RateLimiter(url)
+        app.state.login_throttle = DatabaseLoginThrottle(app.state.rate_limiter)
+        app.state.refusals = RefusalCounter()
+        app.state.refusals.start(lambda summary: audit_logger.log("requests_refused", "api", "system", summary))
+        app.state.model_calls = model_calls
+        model_calls._stop.clear()
+        model_calls.start(lambda summary: audit_logger.log("ai_model_calls", "ai", "system", summary))
+        app.state.unknown_account_failures = UnknownAccountFailures()
+        app.state.unknown_account_failures.start(
+            lambda summary: audit_logger.log("login_failed_summary", "user:unknown", "anonymous", summary))
         app.state.user_store = UserStore(url)
         app.state.invitations = InvitationService(url, app.state.user_store, audit_logger)
 
@@ -221,15 +310,45 @@ def create_app(
             if outbox is not None:
                 outbox.stop()
             cache_refresher.stop()
+            audit_verifier.stop()
+            if epoch_signer is not None:
+                try:
+                    epoch_signer.close()
+                except Exception:  # shutting down without PostgreSQL: the epoch shows as unclosed
+                    logger.warning("Could not sign the closing audit stamp")
+            calls = model_calls.stop()
+            if calls:
+                try:
+                    audit_logger.log("ai_model_calls", "ai", "system", calls)
+                except Exception:
+                    logger.warning("Could not record the last AI call counts")
+            refused = app.state.refusals.stop()
+            if refused:
+                try:
+                    audit_logger.log("requests_refused", "api", "system", refused)
+                except Exception:  # shutting down: losing one count must not block it
+                    logger.warning("Could not record the last refused-request counts")
+            pending = app.state.unknown_account_failures.stop()
+            if pending:
+                try:
+                    audit_logger.log("login_failed_summary", "user:unknown", "anonymous", pending)
+                except Exception:  # shutting down: losing one count must not block it
+                    logger.warning("Could not record the last failed sign-in summary")
             if app.state.rule_authoring is not None:
                 app.state.rule_authoring.close()
             db.release()
 
+    # The interactive API docs describe every route to anyone who asks: development only
+    # (CLAIMGUARD_API_DOCS=true), never in a deployment (security plan P4.4).
+    docs = os.getenv("CLAIMGUARD_API_DOCS", "").strip().lower() in {"1", "true", "yes"}
     app = FastAPI(
         title="ClaimGuard AI API",
         version="1.0.0",
         description="Local API for synthetic claim validation and review workflows.",
         lifespan=lifespan,
+        docs_url="/docs" if docs else None,
+        redoc_url="/redoc" if docs else None,
+        openapi_url="/openapi.json" if docs else None,
     )
     cors_origins = [
         origin.strip()
@@ -239,6 +358,34 @@ def create_app(
         ).split(",")
         if origin.strip()
     ]
+
+    def _over_budget(request: Request, principal) -> JSONResponse | None:
+        """429 when this signed-in caller has used up a budget for this kind of request (P4.3)."""
+        limiter = getattr(request.app.state, "rate_limiter", None)
+        if limiter is None or request.method in READ_ONLY_METHODS:
+            return None
+        path = request.url.path
+        kinds = ["write"]
+        if path.startswith("/api/v1/ingest") or path.endswith("/documents"):
+            kinds.append("upload")
+        elif path.startswith("/api/v1/explanations"):
+            kinds.append("explanation")
+        elif path.startswith("/api/v1/rules/drafts"):
+            kinds.append("drafting")
+        # Each budget is counted per signed-in caller AND per client address: many accounts from
+        # one address, or one account from many addresses, both run out (P4.3).
+        callers = [keyed_hash("caller", principal.actor),
+                   "ip:" + client_hash(request.client.host if request.client else "unknown")]
+        try:
+            for kind, caller in ((kind, caller) for kind in kinds for caller in callers):
+                allowed, retry = limiter.allow(kind, caller)
+                if not allowed:
+                    return JSONResponse(
+                        {"error": "Too many requests of this kind. Wait and try again.", "code": "rate_limited", "budget": kind},
+                        status_code=429, headers={"Retry-After": str(max(1, retry))})
+        except DatabaseUnavailable:
+            return None  # the request itself will meet the outage and say so
+        return None
 
     @app.middleware("http")
     async def authenticate_api_requests(request: Request, call_next):
@@ -250,6 +397,12 @@ def create_app(
             and path not in public_paths
             and not getattr(request.app.state, "compatibility_mode", False)
         ):
+            if not csrf_ok(request):
+                return JSONResponse(
+                    {"error": "This change was not sent by the ClaimGuard app. Reload the page and try again.",
+                     "code": "csrf_failed"},
+                    status_code=403,
+                )
             try:
                 principal = principal_from_request(request)
             except DatabaseUnavailable:
@@ -274,19 +427,71 @@ def create_app(
                     status_code=403,
                 )
             request.state.principal = principal
-        return await call_next(request)
+            refused = _over_budget(request, principal)
+            if refused is not None:
+                return refused
+        elif getattr(request.app.state, "compatibility_mode", False):
+            principal = principal_from_request(request)  # tests only: anonymous calls act as the system
+        else:
+            principal = None
+        # Row-level security: this request's database work acts as its caller (db.connection).
+        token = set_identity(principal.role, principal.actor) if principal is not None else (
+            set_identity("system", "test-compatibility") if getattr(request.app.state, "compatibility_mode", False) else None)
+        try:
+            return await call_next(request)
+        finally:
+            if token is not None:
+                reset_identity(token)
 
     # Added after the authentication check, so they wrap it (the last middleware added runs first):
     # CORS answers preflights before any token is asked for, and puts its headers on refusals too,
     # so the browser can read a 401 or 403 instead of reporting a CORS failure.
     app.add_middleware(MaxBodySizeMiddleware, max_bytes=MAX_REQUEST_BODY_BYTES)
-    app.add_middleware(CORSMiddleware, allow_origins=cors_origins, allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"], allow_headers=["Content-Type", "Authorization", "X-Request-ID"])
+    # Credentials: the browser sends the HttpOnly session cookie, only to these exact origins (P4.2).
+    app.add_middleware(CORSMiddleware, allow_origins=cors_origins, allow_credentials=True,
+                       allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+                       allow_headers=["Content-Type", "Authorization", "X-Request-ID", "X-CSRF-Token"])
+
+    @app.middleware("http")
+    async def security_headers(request: Request, call_next):
+        # Added last, so it runs outermost: refusals and CORS answers carry the headers too (P4.1).
+        given = request.headers.get("X-Request-ID", "")
+        request_id = given if REQUEST_ID.fullmatch(given) else uuid.uuid4().hex
+        started = time.perf_counter()
+        response = await call_next(request)
+        response.headers["X-Request-ID"] = request_id
+        client = request.client.host if request.client else "unknown"
+        # One structured line per request (Phase 7 monitoring): no tokens, bodies, query strings or
+        # raw addresses; the caller by keyed hash, so repeated refusals can be told apart.
+        access_log.info(json.dumps({
+            "request_id": request_id, "method": request.method, "route": route_group(request.url.path),
+            "status": response.status_code, "ms": round((time.perf_counter() - started) * 1000, 1),
+            "client": client_hash(client)[-16:],
+        }, separators=(",", ":")))
+        refusals = getattr(request.app.state, "refusals", None)
+        if refusals is not None and response.status_code in REFUSED_STATUSES:
+            refusals.record(request.url.path, response.status_code, client_hash(client))
+        for name, value in SECURITY_HEADERS.items():
+            response.headers.setdefault(name, value)
+        if not request.url.path.startswith(("/docs", "/redoc")):  # the docs page loads its own scripts
+            response.headers.setdefault("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'; base-uri 'none'")
+        if request.url.scheme == "https":
+            response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+        return response
 
     @app.exception_handler(ApiProblem)
     async def handle_api_problem(request: Request, error: ApiProblem):
         return JSONResponse(
             {"error": error.message, "code": error.code},
             status_code=error.status_code,
+        )
+
+    @app.exception_handler(KeyUnavailable)
+    async def handle_key_unavailable(request: Request, error: KeyUnavailable):
+        logger.error("Encrypted data could not be read: %s", error)
+        return JSONResponse(
+            {"error": "Stored data could not be decrypted with this server's keys.", "code": "key_unavailable"},
+            status_code=503,
         )
 
     @app.exception_handler(DatabaseUnavailable)
@@ -325,6 +530,8 @@ def create_app(
         if isinstance(error.detail, str):
             message = error.detail
             payload = {"error": message, "code": codes.get(error.status_code, "http_error")}
+        elif isinstance(error.detail, dict) and "code" in error.detail:
+            payload = {"error": error.detail.get("error", "Request refused"), "code": error.detail["code"]}
         else:
             payload = {
                 "error": "Request failed",

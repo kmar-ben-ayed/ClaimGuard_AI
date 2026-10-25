@@ -1,8 +1,10 @@
-import { lazy, Suspense, useState, useEffect, useRef } from 'react';
+import { canOpenPage, currentRole, PAGE_PERMISSION } from './api/permissions';
+import SignInSecurity from './components/SignInSecurity';
+import { type ReactNode, Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
-  ApiError, authenticate, forgetSession, getAuthToken, getProfile, login, logout,
-  rememberSession, restoreRememberedSession, setAuthToken, type Profile,
+  ApiError, authenticate, clearSession, getProfile, login, logout,
+  setBreakGlassToken, setCsrfToken, SIGNED_OUT_EVENT, type Profile,
 } from './api/client';
 import SearchModal from './components/SearchModal';
 import Dock, { DockIcons, type DockItem } from './components/Dock';
@@ -404,6 +406,8 @@ function ProfilePage({ theme, onSetTheme }: { theme: ThemeMode; onSetTheme: (m: 
         </div>
       </div>
 
+      {account && <SignInSecurity twoStepEnabled={Boolean(account.two_step_enabled)} />}
+
       {/* Appearance */}
       <div style={{ background: 'var(--card-bg)', border: '1px solid var(--card-border)', borderRadius: 10, overflow: 'hidden', boxShadow: 'var(--card-shadow)' }}>
         <div style={{ padding: '16px 20px', borderBottom: '1px solid var(--card-border)', fontWeight: 600, fontSize: '0.875rem', color: 'var(--text-primary)' }}>
@@ -539,7 +543,7 @@ function WorkspaceLayout({
         style={{ height: '100vh', overflow: 'hidden', fontFamily: 'var(--font-sans)', background: 'var(--canvas-atmosphere)' }}
       >
         <Dock
-          groups={DOCK_GROUPS}
+          groups={DOCK_GROUPS.map(group => group.filter(item => canOpenPage(item.key))).filter(group => group.length > 0)}
           currentKey={currentPage === 'claim-review' ? 'claims' : currentPage}
           onNavigate={(key) => onNavigate(key)}
           reviewCount={reviewCount}
@@ -569,6 +573,19 @@ function WorkspaceLayout({
   );
 }
 
+/** Shown instead of a page this role may not open (the server would refuse its actions anyway). */
+function RoleRequired({ page, children }: { page: string; children: ReactNode }) {
+  if (canOpenPage(page)) return <>{children}</>;
+  const who = PAGE_PERMISSION[page] === 'administer' ? 'administrators' : 'reviewers and administrators';
+  return (
+    <main className="page-shell">
+      <h1>Not available for your role</h1>
+      <p>This page is for {who}. Signed in as {currentRole() ?? 'an unknown role'}, you can read claims, findings and the audit trail.</p>
+      <p>Ask an administrator if you need more access.</p>
+    </main>
+  );
+}
+
 function NotFound({ onHome }: { onHome: () => void }) {
   return (
     <main className="page-shell">
@@ -582,56 +599,60 @@ function NotFound({ onHome }: { onHome: () => void }) {
 function AppRoutes() {
   const navigate = useNavigate();
   const location = useLocation();
-  const [isAuthenticated, setIsAuthenticated] = useState(() => {
-    restoreRememberedSession();
-    return sessionStorage.getItem('claimguard-demo-authenticated') === 'true';
-  });
+  const [isAuthenticated, setIsAuthenticated] = useState(
+    () => sessionStorage.getItem('claimguard-demo-authenticated') === 'true',
+  );
   const { mode: theme, setMode: setTheme } = useTheme();
   const navigatePage = (page: string, claimId?: string) => navigate(pagePath(page, claimId));
   const requestedPath = (location.state as { from?: { pathname?: string } } | null)?.from?.pathname;
 
-  const handleLogin = async (email: string, password: string, remember: boolean) => {
-    let token: string;
-    let principal: { actor: string; role: string };
-    let isAccountSession = true;
-    try {
-      const session = await login(email, password);
-      token = session.token;
-      principal = session;
-    } catch (error) {
-      // A server-configured access token (CLAIMGUARD_AUTH_TOKENS) still signs in, for break-glass access.
-      if (!(error instanceof ApiError) || error.status !== 401) throw error;
-      principal = await authenticate(password).catch(() => { throw error; });
-      token = password;
-      isAccountSession = false;
-    }
-    setAuthToken(token);
+  const signedIn = (principal: { actor: string; role: string }) => {
     sessionStorage.setItem('claimguard-demo-authenticated', 'true');
     sessionStorage.setItem('claimguard-demo-actor', principal.actor);
     sessionStorage.setItem('claimguard-role', principal.role);
-    // Only account sessions are remembered: they expire on the server. A break-glass token never does.
-    if (remember && isAccountSession) rememberSession({ token, actor: principal.actor, role: principal.role });
-    else forgetSession();
     setIsAuthenticated(true);
+  };
+
+  const handleLogin = async (email: string, password: string, remember: boolean, code?: string) => {
+    let principal: { actor: string; role: string };
+    try {
+      // The server sets an HttpOnly session cookie; "remember" keeps it after the browser closes.
+      principal = await login(email, password, remember, code);
+    } catch (error) {
+      // A server-configured access token (CLAIMGUARD_AUTH_TOKENS) still signs in, for break-glass
+      // access. It is kept in memory only, so a reload asks for it again.
+      if (!(error instanceof ApiError) || error.status !== 401 || error.code?.startsWith('two_step')) throw error;
+      principal = await authenticate(password).catch(() => { throw error; });
+      setBreakGlassToken(password);
+    }
+    signedIn(principal);
     navigate(requestedPath || '/app/dashboard', { replace: true });
   };
 
   const handleSignOut = () => {
     void logout();
-    sessionStorage.removeItem('claimguard-demo-authenticated');
-    setAuthToken('');
-    sessionStorage.removeItem('claimguard-role');
+    clearSession();
     setIsAuthenticated(false);
     navigate('/login', { replace: true });
   };
 
-  // A remembered (or long-open) sign-in may have expired on the server: check it once and
-  // send the person to the sign-in page instead of leaving every request failing.
+  // On load, ask the server who this browser is: a remembered session cookie signs straight in,
+  // an expired one sends the person to the sign-in page instead of leaving every request failing.
   useEffect(() => {
-    if (!isAuthenticated) return;
-    authenticate(getAuthToken()).catch(error => {
-      if (error instanceof ApiError && error.status === 401) handleSignOut();
-    });
+    authenticate()
+      .then(principal => {
+        setCsrfToken(principal.csrf_token);
+        signedIn(principal);
+      })
+      .catch(error => {
+        if (isAuthenticated && error instanceof ApiError && error.status === 401) handleSignOut();
+      });
+    // Any request answered 401 later means the session ended on the server.
+    const onSignedOut = () => {
+      if (sessionStorage.getItem('claimguard-demo-authenticated') === 'true') handleSignOut();
+    };
+    window.addEventListener(SIGNED_OUT_EVENT, onSignedOut);
+    return () => window.removeEventListener(SIGNED_OUT_EVENT, onSignedOut);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -666,9 +687,9 @@ function AppRoutes() {
         <Route path="review-queue" element={<LazyPage><ReviewQueue onNavigate={navigatePage} /></LazyPage>} />
         <Route path="runs" element={<LazyPage><Runs /></LazyPage>} />
         <Route path="audit" element={<LazyPage><AuditTrail /></LazyPage>} />
-        <Route path="ingest" element={<LazyPage><Ingest onNavigate={navigatePage} /></LazyPage>} />
+        <Route path="ingest" element={<RoleRequired page="ingest"><LazyPage><Ingest onNavigate={navigatePage} /></LazyPage></RoleRequired>} />
         <Route path="rules" element={<LazyPage><Rules onNavigate={navigatePage} /></LazyPage>} />
-        <Route path="admin" element={<LazyPage><AdminPanel /></LazyPage>} />
+        <Route path="admin" element={<RoleRequired page="admin"><LazyPage><AdminPanel /></LazyPage></RoleRequired>} />
         <Route path="analytics" element={<LazyPage><Analytics onNavigate={navigatePage} /></LazyPage>} />
         <Route path="profile" element={<ProfilePage theme={theme} onSetTheme={setTheme} />} />
         <Route path="*" element={<NotFound onHome={() => navigate('/app/dashboard')} />} />

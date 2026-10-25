@@ -69,14 +69,13 @@ class ReviewDecisionRequest(StrictModel):
         "request_information",
         "mark_corrected_for_recheck",
     ]
-    actor: str = Field(min_length=1, max_length=128)
     reason: str = Field(min_length=1, max_length=2000)
     created_at: datetime
     original_status: Literal[
         "PASS", "FAIL", "UNABLE_TO_ASSESS", "NOT_APPLICABLE", "NOT_IMPLEMENTED"
     ]
 
-    @field_validator("actor", "reason")
+    @field_validator("reason")
     @classmethod
     def reject_whitespace_only(cls, value: str) -> str:
         value = value.strip()
@@ -89,11 +88,10 @@ class ClaimDecisionRequest(StrictModel):
     """A reviewer's decision on a whole claim. "reopen" withdraws the previous one."""
 
     decision: Literal["approve", "reject", "reopen"]
-    actor: str = Field(min_length=1, max_length=128)
     reason: str = Field(min_length=1, max_length=2000)
     created_at: datetime
 
-    @field_validator("actor", "reason")
+    @field_validator("reason")
     @classmethod
     def reject_whitespace_only(cls, value: str) -> str:
         value = value.strip()
@@ -222,6 +220,14 @@ class DraftExamplesRequest(StrictModel):
 class LoginRequest(StrictModel):
     email: str = Field(min_length=3, max_length=254)
     password: str = Field(min_length=1, max_length=256)
+    # Keep the session cookie after the browser closes (until the session's 8 hours end).
+    remember: bool = False
+    # The second step, for accounts that use one: an authenticator code or a recovery code.
+    code: str | None = Field(default=None, max_length=32)
+
+
+class TwoStepCodeRequest(StrictModel):
+    code: str = Field(min_length=6, max_length=32)
 
 
 class UserCreateRequest(StrictModel):

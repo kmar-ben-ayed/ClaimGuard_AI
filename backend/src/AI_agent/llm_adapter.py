@@ -351,7 +351,21 @@ Return only a JSON object with exactly these keys:
             + "\n[END UNTRUSTED DATA]"
         )
 
-        response = self.client.chat.completions.create(
+        from api_app.monitoring import model_calls
+
+        if not model_calls.allow("explanation", self.model_name):
+            raise RuntimeError("the hourly AI call cap is reached")  # the caller falls back to the engine's text
+        try:
+            response = self._create(prompt, user_message)
+        except Exception:
+            model_calls.record("explanation", self.model_name, "error")
+            raise
+        model_calls.record("explanation", self.model_name)
+        raw = response.choices[0].message.content
+        return json.loads(raw)
+
+    def _create(self, prompt: str, user_message: str):
+        return self.client.chat.completions.create(
             model=self.model_name,
             temperature=0,
             timeout=self.timeout_seconds,
@@ -361,9 +375,6 @@ Return only a JSON object with exactly these keys:
                 {"role": "user", "content": user_message}
             ],
         )
-
-        raw = response.choices[0].message.content
-        return json.loads(raw)
 
 
 if __name__ == "__main__":

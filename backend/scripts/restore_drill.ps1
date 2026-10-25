@@ -34,7 +34,8 @@ try {
     & docker exec $Container createdb -U $Owner $scratch
     if ($LASTEXITCODE -ne 0) { throw "Could not create the scratch database $scratch." }
     try {
-        & docker exec $Container pg_restore -U $Owner --no-owner -d $scratch $inContainer
+        # Restored rows pass the row-level security policies as the app's own "system" identity.
+        & docker exec -e "PGOPTIONS=-c claimguard.role=system -c claimguard.actor=restore-drill" $Container pg_restore -U $Owner --no-owner -d $scratch $inContainer
         if ($LASTEXITCODE -ne 0) { throw "pg_restore failed for the scratch database." }
         $env:DRILL_URL = "postgresql://${Owner}:$password@127.0.0.1:$Port/$scratch"
         $env:PYTHONPATH = Join-Path $backendRoot "src"

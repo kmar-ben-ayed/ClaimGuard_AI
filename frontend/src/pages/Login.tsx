@@ -4,7 +4,7 @@ import Sentinel from '../components/Sentinel';
 type LoginState = 'idle' | 'loading' | 'error' | 'forgot';
 
 interface LoginProps {
-  onLogin: (email: string, password: string, remember: boolean) => Promise<void> | void;
+  onLogin: (email: string, password: string, remember: boolean, code?: string) => Promise<void> | void;
 }
 
 export default function Login({ onLogin }: LoginProps) {
@@ -16,15 +16,26 @@ export default function Login({ onLogin }: LoginProps) {
   // Set when the server could not check the password at all (its database is down), so the
   // page does not wrongly say the password was incorrect.
   const [unavailable, setUnavailable] = useState(false);
+  // Two-step sign-in: asked for only once the server says this account uses it.
+  const [needsCode, setNeedsCode] = useState(false);
+  const [code, setCode] = useState('');
+  const [codeWrong, setCodeWrong] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!email || !password) return;
+    if (!email || !password || (needsCode && !code.trim())) return;
     setLoginState('loading');
     try {
-      await onLogin(email, password, remember);
+      await onLogin(email, password, remember, needsCode ? code.trim() : undefined);
     } catch (error) {
-      setUnavailable((error as { code?: string } | null)?.code === 'database_unavailable');
+      const reason = (error as { code?: string } | null)?.code;
+      if (reason === 'two_step_required') {
+        setNeedsCode(true);
+        setLoginState('idle');
+        return;
+      }
+      setCodeWrong(reason === 'two_step_failed');
+      setUnavailable(reason === 'database_unavailable');
       setLoginState('error');
     }
   };
@@ -216,7 +227,9 @@ export default function Login({ onLogin }: LoginProps) {
                   <span style={{ fontSize: '0.875rem', color: 'var(--status-fail-ink)', fontWeight: 500 }}>
                     {unavailable
                       ? 'Sign-in is paused because the database is unavailable. Try again in a moment.'
-                      : 'Email or password is incorrect, or the account is locked or disabled. Ask an administrator if you need access.'}
+                      : codeWrong
+                        ? 'That code is not right, or it was already used. Wait for the next code and try again.'
+                        : 'Email or password is incorrect, or the account is locked or disabled. Ask an administrator if you need access.'}
                   </span>
                 </div>
               )}
@@ -332,6 +345,39 @@ export default function Login({ onLogin }: LoginProps) {
                     </button>
                   </div>
                 </div>
+
+                {needsCode && (
+                  <div>
+                    <label htmlFor="login-code" style={{ display: 'block', fontSize: '0.875rem', fontWeight: 600, color: 'var(--text-primary)', marginBottom: 6 }}>
+                      Authentication code
+                    </label>
+                    <input
+                      id="login-code"
+                      value={code}
+                      onChange={(e) => setCode(e.target.value)}
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      autoFocus
+                      placeholder="123456"
+                      required
+                      style={{
+                        width: '100%',
+                        background: 'var(--card-bg)',
+                        border: `1px solid ${loginState === 'error' ? 'var(--status-fail-border)' : 'var(--border)'}`,
+                        borderRadius: 8,
+                        padding: '10px 14px',
+                        fontSize: '0.9375rem',
+                        letterSpacing: '0.12em',
+                        color: 'var(--text-primary)',
+                        fontFamily: 'var(--font-mono)',
+                        outline: 'none',
+                      }}
+                    />
+                    <p style={{ margin: '6px 0 0', fontSize: '0.8125rem', color: 'var(--text-secondary)' }}>
+                      From your authenticator app, or one of your recovery codes.
+                    </p>
+                  </div>
+                )}
 
                 {/* Remember me */}
                 <label

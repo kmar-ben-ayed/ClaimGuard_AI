@@ -19,6 +19,7 @@ import logging
 import os
 import re
 import threading
+import contextvars
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -783,7 +784,8 @@ class RuleAuthoringService:
         base = self.models.drafter
         drafters = [toolkit.drafter.with_model(getattr(base, "with_temperature", lambda _: base)(t)) for t in temperatures]
         with ThreadPoolExecutor(max_workers=size) as pool:
-            return list(pool.map(lambda drafter: drafter.draft(context), drafters))
+            # Each worker runs in a copy of this context, so the caller's database identity goes with it.
+            return list(pool.map(lambda drafter: contextvars.copy_context().run(drafter.draft, context), drafters))
 
     def _committee_choice(self, draft: Draft, candidates: list[Candidate],
                           toolkit: "_Toolkit") -> tuple[Candidate, list[Question]]:

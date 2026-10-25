@@ -9,6 +9,8 @@ export interface User {
   display_name: string;
   role: Role;
   active: boolean;
+  /** Whether this person signs in with a second step (an authenticator code). */
+  two_step_enabled?: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -35,6 +37,11 @@ export function updateUser(userId: string, changes: { display_name?: string; rol
 
 export function resetPassword(userId: string, password: string): Promise<{ status: string; user: User }> {
   return apiFetch(`/api/v1/users/${userId}/password`, { method: 'POST', body: JSON.stringify({ password }) });
+}
+
+/** For a lost phone: removes the person's two-step sign-in and ends their sessions; they set it up again. */
+export function resetTwoStep(userId: string): Promise<{ status: string }> {
+  return apiFetch(`/api/v1/users/${userId}/two-step/reset`, { method: 'POST' });
 }
 
 // Email invitations: the invitee sets their own password from a one-time link, so no

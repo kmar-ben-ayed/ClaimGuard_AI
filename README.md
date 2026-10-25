@@ -316,7 +316,7 @@ Docs: [docs/AI_GUARDS.md](docs/AI_GUARDS.md), [docs/AUDIT_LOG.md](docs/AUDIT_LOG
 | Deliverable | Where |
 |---|---|
 | Test evaluation report (detection metrics, F1, false-positive rate, latency, limitations) | [docs/EVALUATION_REPORT.md](docs/EVALUATION_REPORT.md), live **Analytics** page |
-| Privacy & security note (threat model, access control, least privilege, auditability) | [docs/SECURITY_NOTE.md](docs/SECURITY_NOTE.md), with details in [docs/AUDIT_LOG.md](docs/AUDIT_LOG.md) and [docs/AI_GUARDS.md](docs/AI_GUARDS.md) |
+| Privacy & security note (threat model, access control, encryption and keys, auditability, OWASP mapping) | [docs/SECURITY_NOTE.md](docs/SECURITY_NOTE.md), with details in [docs/AUDIT_LOG.md](docs/AUDIT_LOG.md), [docs/AI_GUARDS.md](docs/AI_GUARDS.md) and [docs/DEPLOYMENT_SECURITY.md](docs/DEPLOYMENT_SECURITY.md); attack tests in [backend/tests/security](backend/tests/security/README.md) |
 | Automated tests | 518 backend tests in `backend/tests/`, run against PostgreSQL (no real model calls); CI on every push |
 
 ---
@@ -393,7 +393,7 @@ Prerequisites: Python 3.12+, Node.js 20+, and a PostgreSQL 16 server (the reposi
 ```bash
 cd backend
 python -m venv .venv && source .venv/bin/activate     # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
+pip install -r requirements-dev.txt                   # the app's requirements plus test tools
 cp .env.example .env                                  # set the passwords and keys (see docs/RUNNING.md)
 docker compose -f docker-compose.db.yml up -d --wait
 PYTHONPATH=src python -m db.migrate                   # then create the cg_app login (docs/RUNNING.md, step 3c)
@@ -417,7 +417,8 @@ Without `OPENAI_API_KEY` the explanation layer uses the deterministic mock provi
 | `DATABASE_URL` | PostgreSQL URL of the application login (`cg_app`). Required |
 | `MIGRATION_DATABASE_URL` | PostgreSQL URL of the schema owner, used only by `python -m db.migrate` and admin tools |
 | `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_PORT` | Settings for the local database container |
-| `CLAIMGUARD_AUDIT_CHECKPOINT_KEY` | HMAC key (32+ characters) for the audit chain's signed head; required. See [docs/AUDIT_LOG.md](docs/AUDIT_LOG.md) |
+| `CLAIMGUARD_AUDIT_CHECKPOINT_KEY` | HMAC key for the audit chain's signed head: random, at least 32 bytes as base64 or hex (a phrase is refused); required. See [docs/AUDIT_LOG.md](docs/AUDIT_LOG.md) |
+| `CLAIMGUARD_MASTER_KEY` | Encryption at rest, keyed hashes, audit epoch stamps and backups: random, at least 32 bytes. Back it up first: [docs/DEPLOYMENT_SECURITY.md](docs/DEPLOYMENT_SECURITY.md) |
 | `CLAIMGUARD_AUDIT_CHECKPOINT_INITIALIZE` | `true` only for the very first start on an empty audit chain |
 | `INVITATION_OUTBOX_KEY` | Encrypts invitation links until they are emailed (Fernet key) |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM`, `SMTP_USERNAME`, `SMTP_PASSWORD` | Email delivery for invitations |
@@ -530,7 +531,7 @@ samples/test-pdfs/         # sample PDFs for evidence retrieval
 | Rules | [RULES_CATALOGUE.md](docs/RULES_CATALOGUE.md), [RULE_ENGINE.md](docs/RULE_ENGINE.md), [RULE_PIPELINE.md](docs/RULE_PIPELINE.md) |
 | Findings and AI | [FINDINGS_SCHEMA.md](docs/FINDINGS_SCHEMA.md), [AI_GUARDS.md](docs/AI_GUARDS.md) |
 | Evidence retrieval | [EVIDENCE_RAG.md](docs/EVIDENCE_RAG.md) |
-| Audit and security | [AUDIT_LOG.md](docs/AUDIT_LOG.md), [CHANGELOG.md](docs/CHANGELOG.md) |
+| Audit and security | [AUDIT_LOG.md](docs/AUDIT_LOG.md), [SECURITY_NOTE.md](docs/SECURITY_NOTE.md), [DEPLOYMENT_SECURITY.md](docs/DEPLOYMENT_SECURITY.md), [CHANGELOG.md](docs/CHANGELOG.md) |
 | API | [API_REFERENCE.md](docs/API_REFERENCE.md) |
 | Running the project | [RUNNING.md](docs/RUNNING.md) |
 | Phase 2 reports | [EVALUATION_REPORT.md](docs/EVALUATION_REPORT.md), [SECURITY_NOTE.md](docs/SECURITY_NOTE.md) |

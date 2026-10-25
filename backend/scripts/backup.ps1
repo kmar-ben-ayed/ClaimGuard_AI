@@ -26,7 +26,10 @@ $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
 $target = Join-Path $folder "$Database-$stamp.dump"
 $inContainer = "/tmp/claimguard-backup-$stamp.dump"
 
-& docker exec $Container pg_dump -U $Owner -Fc -f $inContainer $Database
+# Row-level security is forced on the app's tables (migration 0004): the dump acts as the app's
+# own "system" identity and applies the policies, so every row is included.
+# For an encrypted backup with retention and an off-site copy, use: python -m db.backup create
+& docker exec -e "PGOPTIONS=-c claimguard.role=system -c claimguard.actor=backup" $Container pg_dump -U $Owner -Fc --enable-row-security -f $inContainer $Database
 if ($LASTEXITCODE -ne 0) { throw "pg_dump failed; no backup was written." }
 try {
     & docker cp "${Container}:$inContainer" $target

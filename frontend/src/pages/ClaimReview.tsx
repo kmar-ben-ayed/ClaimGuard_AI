@@ -1,3 +1,4 @@
+import { can } from '../api/permissions';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import ShieldLoader from '../components/ShieldLoader';
@@ -386,11 +387,13 @@ export default function ClaimReview({ claimId }: ClaimReviewProps) {
   const reviewedCount = actionable.filter((finding) => loaded.recorded.has(finding.ruleId)).length;
   const blockingFindings = loaded.results.filter((result) => result.status === 'FAIL' && result.severity === 'high').length;
   const approveBlocked = blockingFindings > 0;
+  const mayReview = can('review');
+  const approval = loaded.workflow.approval;
   const showingPreviousClaim = claim.claim_id !== claimId;
   const workflowState = loaded.workflow.workflow_state;
   const claimDecided = workflowState === 'READY_TO_SUBMIT' || workflowState === 'REJECTED';
   // Which decisions a passage can be cited in now: the same ones the review actions allow.
-  const reasonTargets: ReasonTarget[] = showingPreviousClaim || reviewBusy || workflowState === 'INFORMATION_RECEIVED'
+  const reasonTargets: ReasonTarget[] = !mayReview || showingPreviousClaim || reviewBusy || workflowState === 'INFORMATION_RECEIVED'
     ? []
     : claimDecided
       ? ['override']
@@ -818,7 +821,16 @@ export default function ClaimReview({ claimId }: ClaimReviewProps) {
 
               <section className="claim-action-section" aria-labelledby="claim-decision-heading">
                 <h2 id="claim-decision-heading">Review actions</h2>
-                {loaded.workflow.workflow_state === 'READY_TO_SUBMIT' || loaded.workflow.workflow_state === 'REJECTED' ? (
+                {approval && (approval.claim_unchanged === false || approval.rules_unchanged === false) && (
+                  <p className="claim-decision-hint" role="status">
+                    {approval.claim_unchanged === false
+                      ? 'This claim changed after it was approved: the approval no longer covers it.'
+                      : 'The rules changed after this claim was approved: re-run them before it is submitted.'}
+                  </p>
+                )}
+                {!mayReview ? (
+                  <p className="claim-decision-hint">Your role reads claims and their history. Reviewers and administrators record decisions.</p>
+                ) : loaded.workflow.workflow_state === 'READY_TO_SUBMIT' || loaded.workflow.workflow_state === 'REJECTED' ? (
                   <div className="claim-decided">
                     <p>Claim is {WORKFLOW_LABEL[loaded.workflow.workflow_state].toLowerCase()}. Previous findings remain available above.</p>
                     {loaded.workflow.rejection && <p><strong>Rejection reason:</strong> {loaded.workflow.rejection.reason}{loaded.workflow.rejection.notes && <> · <strong>Notes:</strong> {loaded.workflow.rejection.notes}</>}</p>}
@@ -839,7 +851,7 @@ export default function ClaimReview({ claimId }: ClaimReviewProps) {
                     <button type="button" className="button-secondary" disabled={showingPreviousClaim || reviewBusy || loaded.workflow.workflow_state === 'WAITING_FOR_INFORMATION'} title={loaded.workflow.workflow_state === 'WAITING_FOR_INFORMATION' ? 'Record the physician response before editing the claim' : undefined} onClick={startOverride}>Override / Edit Claim</button>
                   </div>
                 )}
-                {loaded.workflow.workflow_state === 'WAITING_FOR_INFORMATION' && <button type="button" className="button-secondary" disabled={reviewBusy} onClick={() => setReviewModal('response')}>Record received physician response</button>}
+                {mayReview && loaded.workflow.workflow_state === 'WAITING_FOR_INFORMATION' && <button type="button" className="button-secondary" disabled={reviewBusy} onClick={() => setReviewModal('response')}>Record received physician response</button>}
                 {approveBlocked && <p className="claim-decision-hint">Approval is unavailable while {blockingFindings} high severity failed rule{blockingFindings === 1 ? ' remains' : 's remain'}.</p>}
                 {reviewFeedback && <p className="claim-decision-hint" role="status">{reviewFeedback}</p>}
                 {loaded.workflow.latest_request && <div className="claim-latest-request"><strong>Latest information request:</strong> {String(loaded.workflow.latest_request.message)} <span>({String(loaded.workflow.latest_request.delivery_status).replaceAll('_', ' ')})</span></div>}

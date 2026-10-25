@@ -14,7 +14,9 @@ import psycopg
 from api_app.services import ApiProblem
 from audit.logger import AuditLogger, AuditWriteError
 from evidence_rag.chunk import chunk_page, chunk_pages
-from evidence_rag.extract import ExtractionError, extract_pdf
+from evidence_rag.extract import ExtractionError
+from evidence_rag import scan
+from evidence_rag.isolation import extract_pdf_isolated
 from evidence_rag.models import Document, Passage, QueryTerms, ScoredPassage
 from evidence_rag.query import derive_query, line_service_dates
 from evidence_rag.retrieve import (
@@ -95,6 +97,14 @@ class EvidenceService:
             raise ApiProblem(422, "document_too_large", "The PDF is larger than 3 MB")
         if not data.startswith(b"%PDF-"):
             raise ApiProblem(422, "invalid_document", "The file is not a PDF")
+        if scan.configured():  # review E7: before anything else reads the file
+            try:
+                found = scan.scan(data)
+            except scan.ScanUnavailable as error:
+                raise ApiProblem(503, "scanner_unavailable", "The malware scanner is unavailable; try again later") from error
+            if found:
+                self._audit("evidence_rejected_malware", claim_id, actor, {"attachment_id": attachment_id, "signature": found})
+                raise ApiProblem(422, "document_infected", "The file was refused by the malware scanner")
 
         sha256 = hashlib.sha256(data).hexdigest()
         try:
@@ -105,7 +115,7 @@ class EvidenceService:
             return {**existing.metadata(), "created": False}
 
         try:
-            extraction = extract_pdf(data, max_pages=MAX_PAGES, max_chars=MAX_CHARS)
+            extraction = extract_pdf_isolated(data, max_pages=MAX_PAGES, max_chars=MAX_CHARS)  # its own limited process (E7)
         except ExtractionError as error:
             raise ApiProblem(422, error.code, error.message) from error
         except Exception as error:  # a hostile or broken PDF must give a clean 422

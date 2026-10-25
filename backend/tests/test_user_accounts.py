@@ -106,6 +106,7 @@ class UserAccountTests(unittest.TestCase):
         reviewer = self.login().json()["token"]
         self.assertEqual(self.create(email="other@example.org", token=reviewer).status_code, 403)
         self.assertEqual(self.client.get("/api/v1/users", headers=self.bearer(reviewer)).status_code, 403)
+        self.client.cookies.clear()  # the sign-in above also set the browser's session cookie
         self.assertEqual(self.client.get("/api/v1/users").status_code, 401)
 
     def test_rejects_weak_password_duplicate_email_and_bad_email(self):

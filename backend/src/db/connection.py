@@ -8,6 +8,11 @@ When PostgreSQL stops answering, the first failing call marks the database down 
 few seconds. Calls during that window fail at once with DatabaseUnavailable instead of
 each waiting for a timeout, so reads can switch to the local cache and writes are
 refused quickly. The next call after the window tries PostgreSQL again.
+
+Row-level security (migration 0004) needs to know who is acting: every connection handed out
+carries the current identity (acting_as, a context variable) in the claimguard.role,
+claimguard.actor and claimguard.payers settings. With no identity the policies show and allow
+nothing. Requests act as the signed-in caller; the app's own jobs act as "system".
 """
 
 import atexit
@@ -15,6 +20,7 @@ import os
 import threading
 import time
 from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Callable, Iterator
 
 import psycopg
@@ -22,6 +28,32 @@ from psycopg.types.string import TextLoader
 from psycopg_pool import ConnectionPool, PoolTimeout
 
 RETRY_AFTER_SECONDS = 5.0
+
+# (role, actor, payers): role is administrator, reviewer, auditor or system; payers is a
+# comma-separated list of payer ids the caller may see, empty for all (one insurer).
+_identity: ContextVar[tuple[str, str, str]] = ContextVar("claimguard_identity", default=("", "", ""))
+
+
+def set_identity(role: str, actor: str = "", payers: str = ""):
+    """Act as this identity from now on in this context; returns the token for reset_identity."""
+    return _identity.set((role, actor, payers))
+
+
+def reset_identity(token) -> None:
+    _identity.reset(token)
+
+
+@contextmanager
+def acting_as(role: str, actor: str = "", payers: str = ""):
+    token = set_identity(role, actor, payers)
+    try:
+        yield
+    finally:
+        reset_identity(token)
+
+
+def current_identity() -> tuple[str, str, str]:
+    return _identity.get()
 CONNECT_TIMEOUT_SECONDS = 3
 POOL_WAIT_SECONDS = 3.0
 # SQLSTATEs meaning the server itself is unreachable or going away. Other errors that
@@ -136,6 +168,14 @@ class Database:
             raise DatabaseUnavailable("PostgreSQL is unavailable")
         try:
             with self._get_pool().connection() as connection:
+                # Always overwritten on checkout, so an identity never outlives its user.
+                if isinstance(connection, psycopg.Connection):  # (tests stand in fake connections)
+                    role, actor, payers = _identity.get()
+                    connection.execute(
+                        "SELECT set_config('claimguard.role', %s, false), set_config('claimguard.actor', %s, false), "
+                        "set_config('claimguard.payers', %s, false)", (role, actor, payers))
+                    if not connection.autocommit:
+                        connection.commit()  # end the implicit transaction; the settings stay for the session
                 yield connection
         except (psycopg.OperationalError, PoolTimeout) as error:
             if not is_outage(error):

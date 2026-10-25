@@ -32,7 +32,7 @@ OPENAI_MODEL=meta/llama-3.2-11b-vision-instruct
 ```
 
 then run `docker compose up --build` again. Rule drafting defaults to the tested setup (`RULE_DRAFTER_MODEL=nvidia/nemotron-3-super-120b-a12b`, `RULE_FULL_LANGUAGE_FALLBACK=false`). Any OpenAI-compatible endpoint works; with a provider other than NVIDIA, also set `RULE_DRAFTER_MODEL` to one of its models. Details: [docs/RUNNING.md](docs/RUNNING.md).
-Step-by-step guide (Windows PowerShell, manual setup, troubleshooting): [docs/RUNNING.md](docs/RUNNING.md).
+Step-by-step guide (Windows PowerShell, manual setup, troubleshooting): [docs/RUNNING.md](docs/RUNNING.md). Every command (accounts, keys, backups, audit, rules, tests): [docs/CLI.md](docs/CLI.md).
 
 > The built-in passwords and keys are for local testing only. Ports 8443 or 8000 taken? Set `CG_WEB_PORT` / `CG_API_PORT` first (see [docs/RUNNING.md](docs/RUNNING.md)).
 

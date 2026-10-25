@@ -1,5 +1,22 @@
 # ClaimGuard change log
 
+## 2026-10-25 · branch `realtime`: final pass
+
+- **Headless check:** `python src/realtime_demo_check.py` (from `backend/`) signs in a reviewer, a
+  second reviewer, an auditor and an administrator, runs an upload job, checks the queue updates,
+  the audit tail and a rule draft's stream (scripted model), and prints PASS / FAIL per step
+  (`tests/realtime/test_end_to_end.py`).
+- **Payload scan across every producer:** jobs, explanations, workflow, presence, rule drafting,
+  the audit tail and sign-outs, scanned for patient and member ids, notes, names, emails, reasons,
+  explanation and rule text, tokens and tickets.
+- **Docs:** README bonus section "Real-time async streaming" with its diagram; the full message
+  catalogue (topic, type, fields, who may subscribe) in REALTIME.md; the socket and stream
+  endpoints in API_REFERENCE.md; ARCHITECTURE.md, DATA_FLOW.md; realtime threats in SECURITY_NOTE.md.
+- The WebSocket's Origin check (against `CLAIMGUARD_CORS_ORIGINS`) was already in place since the
+  hub; it is now in the threat model.
+- **Test database:** `docker compose --profile test run --rm tests` filled the in-memory test
+  database (DiskFull, 45 failures); its write-ahead log is now capped (`max_wal_size=256MB`).
+
 ## 2026-10-25 · branch `realtime`: live review, presence and the audit tail
 
 The review queue, a claim's workflow and the audit log update live ([REALTIME.md](REALTIME.md#queue-and-workflow)).

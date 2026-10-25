@@ -142,7 +142,39 @@ flowchart TD
 Prompt-injection posture: claim fields, notes and attachment text are declared untrusted in the system prompt; the model may not approve payment, infer clinical necessity or accuse of fraud.
 Escalation reasons: `not_implemented`, `high_severity`, `low_evidence_completeness` (< 0.5), `ai_explanation_failed`, `weak_grounding` (< 0.5).
 
-## 5. Human review loop
+## 5. Live updates (realtime)
+
+Every change that a page shows is announced by an event committed in the same transaction as the
+change (the outbox), then pushed to the browsers whose role may see it. The event says *what*
+changed (ids, states, counts, hashes); the page fetches *how* over REST.
+
+```mermaid
+sequenceDiagram
+    participant R as Reviewer A (browser)
+    participant API as API process
+    participant PG as PostgreSQL
+    participant HUB as Hub (every API process)
+    participant B as Reviewer B / Auditor (browser)
+    R->>API: POST /claims/{id}/workflow/decision
+    API->>PG: audit event (hash chain), then workflow row + workflow.changed in one transaction
+    PG-->>HUB: NOTIFY cg_realtime (seq)
+    HUB->>PG: read rows after the last seq (system identity)
+    HUB-->>B: workflow.changed {claim_id, state, review_priority} on queue / claim:<id>
+    API-->>HUB: audit.appended {index, event_type, entry_hash} (audit tail thread)
+    HUB-->>B: audit.appended
+    B->>API: GET /review-workflows, GET /audit/events?after=<index> (REST, with its own sign-in)
+```
+
+- **Jobs:** `POST /ingest/jobs` stores a sealed request in `app.jobs` and answers 202; a worker
+  thread runs it as the creator, publishing `job.progress` per record and `job.state` at the end.
+- **Explanations:** the fallback is stored and announced first (`explanation.stage` source
+  `fallback`), the model's only after the guards pass (`llm`); the text stays in
+  `app.claim_explanations`, read over REST.
+- **Presence:** `PUT /claims/{id}/presence` every 20 s while active; `presence.changed` carries a count.
+- A client that falls behind or reconnects resumes from its last `seq` (replay) or is told to
+  refetch (`resync`); while not live, pages poll.
+
+## 6. Human review loop
 
 ```mermaid
 stateDiagram-v2

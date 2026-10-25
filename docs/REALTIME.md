@@ -113,30 +113,40 @@ A refused subscription answers `forbidden`, `two_step_required`, `unknown_topic`
 
 ## Message catalogue
 
-| Type | Topic | Data | Stored |
-|---|---|---|---|
-| `system.database_unavailable` | `system` | `{}` | no (`seq: null`) |
-| `system.database_available` | `system` | `{}` | no |
-| `system.server_restarting` | `system` | `{}` (the socket then closes 1012) | no |
-| `system.heartbeat` | `system` | `{live}`: false while the hub cannot reach PostgreSQL. Every `CLAIMGUARD_REALTIME_HEARTBEAT_SECONDS` (25) | no |
-| `session.ended` | `_internal` | `{user_id?, session_hash?}`, never sent to a client | yes |
+Every event is `{seq, type, ts, claim_id?, job_id?, data}`. **Who may subscribe** is the topic's
+rule (enforced by the hub at subscribe time, re-checked when a session or role changes); `?` marks
+a field that may be left out. Every field is an id, a SHA-256, a number, a flag or one of the
+listed words: a schema test refuses any event type that could hold text.
 
-| `draft.state` | `rules.drafts` | see [Rule drafting](#rule-drafting) | yes |
-| `draft.step` | `rules.drafts` | see below | yes |
-| `draft.check_result` | `rules.drafts` | see below | yes |
-| `draft.question_waiting` | `rules.drafts` | see below | yes |
-| `draft.choice_waiting` | `rules.drafts` | see below | yes |
-| `job.state` | `jobs` (the owner only) | see [Jobs](#jobs) | yes |
-| `job.progress` | `jobs` (the owner only) | see below | yes |
-| `explanation.stage` | `claim:<id>` | see below | yes |
-| `claim.ingested` | `queue` and `claim:<id>` | see [Queue and workflow](#queue-and-workflow) | yes |
-| `claim.evaluated` | `queue` and `claim:<id>` | see below | yes |
-| `workflow.changed` | `queue` and `claim:<id>` | see below | yes |
-| `queue.bulk_changed` | `queue` | see below | yes |
-| `presence.changed` | `claim:<id>` | see [Presence](#presence) | yes |
-| `audit.appended` | `audit` | see [Audit tail](#audit-tail) | yes |
-| `audit.batch_appended` | `audit` | see below | yes |
-| `audit.verified` | `audit` | see below | yes |
+| Topic | Event type | `data` fields | Who may subscribe | Stored (replayable) |
+|---|---|---|---|---|
+| `system` | `system.heartbeat` | `live` (false while the hub cannot reach PostgreSQL); every 25 s | every signed-in role (always subscribed) | no (`seq: null`) |
+| `system` | `system.database_unavailable` | none | every signed-in role | no |
+| `system` | `system.database_available` | none | every signed-in role | no |
+| `system` | `system.server_restarting` | none (the socket then closes 1012) | every signed-in role | no |
+| `_internal` | `session.ended` | `user_id?`, `session_hash?` | nobody (the hubs' own signal) | yes |
+| `queue`, `claim:<id>` | `claim.ingested` | `state`, `review_priority`, `failed`, `unable`, `replaced` | auditor, reviewer, administrator | yes |
+| `queue`, `claim:<id>` | `claim.evaluated` | `state`, `review_priority`, `failed`, `unable` | auditor, reviewer, administrator | yes |
+| `queue`, `claim:<id>` | `workflow.changed` | `state`, `previous?`, `review_priority?`, `failed?`, `unable?` | auditor, reviewer, administrator | yes |
+| `queue` | `queue.bulk_changed` | `count` (an upload of more than 100 claims) | auditor, reviewer, administrator | yes |
+| `claim:<id>` | `explanation.stage` | `claim_id`, `rule_id`, `source` (`fallback`, `llm`), `job_id?` | auditor, reviewer, administrator | yes |
+| `claim:<id>` | `presence.changed` | `viewers` (a count) | auditor, reviewer, administrator | yes |
+| `jobs` | `job.state` | `job_id`, `kind`, `state`, `total`, `processed`, `accepted`, `rejected`, `explained_llm`, `explained_fallback`, `failure?` | reviewer, administrator: **their own jobs only** | yes |
+| `jobs` | `job.progress` | `job_id`, `index`, `claim_id?`, `outcome`, `failed`, `unable`, `passed`, `reason?` (a reject code) | reviewer, administrator: their own jobs only | yes |
+| `audit` | `audit.appended` | `index`, `event_type`, `entry_hash` (envelope `claim_id`) | auditor, reviewer, administrator | yes |
+| `audit` | `audit.batch_appended` | `first_index`, `last_index`, `count` | auditor, reviewer, administrator | yes |
+| `audit` | `audit.verified` | `status` (`verified`, `invalid`, `unavailable`), `first_broken_index?` | auditor, reviewer, administrator | yes |
+| `rules.drafts` | `draft.state` | `draft_id`, `rule_id`, `state`, `previous?`, `round`, `open_questions` | administrator (two-step when required) | yes |
+| `rules.drafts` | `draft.step` | `draft_id`, `rule_id`, `round`, `turn`, `action`, `ok`, `problems` | administrator | yes |
+| `rules.drafts` | `draft.check_result` | `draft_id`, `rule_id`, `round`, `check`, `passed` | administrator | yes |
+| `rules.drafts` | `draft.question_waiting` | `draft_id`, `question_id` | administrator | yes |
+| `rules.drafts` | `draft.choice_waiting` | `draft_id`, `question_id` | administrator | yes |
+
+The words each field may take are listed in its section: [Rule drafting](#rule-drafting),
+[Jobs](#jobs), [Queue and workflow](#queue-and-workflow), [Presence](#presence),
+[Audit tail](#audit-tail). **Never in any event:** patient or member ids, notes, names, emails,
+reasons, explanation or rule text, anything a model wrote, tokens or tickets
+(`tests/realtime/test_payload_safety.py` and `test_end_to_end.py` run every producer and scan for them).
 
 ## Rule drafting
 

@@ -7,6 +7,7 @@
 3. **Every action is audited** in a hash-chained, append-only log. If the audit write fails, the request fails (HTTP 503) rather than proceeding unlogged.
 4. **Human in the loop.** Failing / uncertain findings are routed to a reviewer who records one of four actions with a mandatory reason.
 5. **Graceful degradation.** No API key, LLM timeout or invalid LLM output falls back to a deterministic explanation.
+6. **Live updates announce, REST tells.** Pages are told about changes over one WebSocket per tab (`api_app/realtime/`), with events that carry ids, statuses, counts and hashes only; every detail is fetched over the authenticated REST API. Polling remains the fallback ([REALTIME.md](REALTIME.md)).
 
 ## 2. Component diagram
 
@@ -105,6 +106,10 @@ flowchart LR
 | AI | `AI_agent/llm_adapter.py` | Grounded explanation providers, output validation, deterministic fallback |
 | AI | `AI_agent/confidence.py` | Evidence completeness, citation grounding, escalation reasons, review priority |
 | Audit | `audit/*` | SHA-256 hash chain, thread-safe logger, fsync'd append-only JSONL store |
+| Realtime | `api_app/realtime/events.py`, `hub.py`, `routes.py`, `tickets.py` | Event schemas and topics, the transactional outbox (`app.realtime_events` + `pg_notify`), one hub per process (LISTEN thread, fan-out by topic and role, replay, limits, outage state), the WebSocket and SSE endpoints, single-use tickets |
+| Realtime | `api_app/realtime/queue.py`, `jobs.py`, `drafting.py`, `presence.py`, `audit_tail.py` | The producers: queue and workflow, background jobs, rule drafting, presence, the audit tail |
+| Jobs | `api_app/jobs.py`, `job_routes.py` | Background uploads and explanations in `app.jobs`, worker threads (`FOR UPDATE SKIP LOCKED`), heartbeat and interruption sweep, per-account and global caps |
+| UI | `frontend/src/hooks/useRealtime.ts`, `usePresence.ts`, `components/LiveStatus.tsx`, `JobProgress.tsx` | One shared socket per tab, poll fallback while not live, presence, the header status |
 | UI | `frontend/src/pages/*` | Reviewer interface (queue, claim review, ingestion, audit trail, analytics) |
 
 ## 4. Deployment / runtime view
@@ -115,6 +120,8 @@ flowchart TB
     FE -->|"REST JSON :8000"| BE["Uvicorn + FastAPI<br/>python src/api.py"]
     BE --> FS[("Local files<br/>rules, schemas, data, outputs")]
     BE --> DB[("PostgreSQL<br/>DATABASE_URL")]
+    FE <-->|"WebSocket /api/v1/ws (ticket, Origin check)"| BE
+    DB -.->|"LISTEN cg_realtime"| BE
     BE -.->|"reads during an outage"| RC[("read cache<br/>outputs/read_cache.sqlite3")]
     BE -.->|"HTTPS, optional"| LLM["LLM provider<br/>OPENAI_BASE_URL"]
 ```

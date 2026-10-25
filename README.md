@@ -68,6 +68,7 @@ Step-by-step guide (Windows PowerShell, manual setup, troubleshooting): [docs/RU
 | Bonus | Multi-format attachment parsing (OCR / RAG for PDFs) | ✅ Done |
 | Bonus | Dynamic payer-rule management GUI / API | ✅ Done |
 | Bonus | Cryptographic / local ledger audit log security | ✅ Done |
+| Bonus | Real-time async streaming (live queue, jobs, rule drafting, presence, audit tail) | ✅ Done (see [Real-time](#-real-time-async-streaming)) |
 
 
 ```mermaid
@@ -317,7 +318,7 @@ Docs: [docs/AI_GUARDS.md](docs/AI_GUARDS.md), [docs/AUDIT_LOG.md](docs/AUDIT_LOG
 |---|---|
 | Test evaluation report (detection metrics, F1, false-positive rate, latency, limitations) | [docs/EVALUATION_REPORT.md](docs/EVALUATION_REPORT.md), live **Analytics** page |
 | Privacy & security note (threat model, access control, encryption and keys, auditability, OWASP mapping) | [docs/SECURITY_NOTE.md](docs/SECURITY_NOTE.md), with details in [docs/AUDIT_LOG.md](docs/AUDIT_LOG.md), [docs/AI_GUARDS.md](docs/AI_GUARDS.md) and [docs/DEPLOYMENT_SECURITY.md](docs/DEPLOYMENT_SECURITY.md); attack tests in [backend/tests/security](backend/tests/security/README.md) |
-| Automated tests | 518 backend tests in `backend/tests/`, run against PostgreSQL (no real model calls); CI on every push |
+| Automated tests | 729 backend tests in `backend/tests/`, run against PostgreSQL (no real model calls); CI on every push |
 
 ---
 
@@ -372,6 +373,52 @@ API: `/api/v1/rules`, `/api/v1/rules/drafts/*` (admin only). Docs: [docs/RULE_PI
 
 Docs: [docs/AUDIT_LOG.md](docs/AUDIT_LOG.md)
 
+### ✅ Real-time async streaming
+
+Pages update as others work, without polling: one WebSocket per tab (an SSE stream for clients that
+cannot open one), fed by PostgreSQL. **Rules decide, AI explains, humans approve** still holds: the
+channel only *announces* changes; every detail is fetched over the authenticated REST API.
+
+- **Background jobs:** uploads and "explain all open findings" run as jobs (`202` + `Location`) with
+  live per-claim progress; they survive a reload, and a restart marks an interrupted job `failed`.
+- **Fallback first, then the upgrade:** each finding's deterministic explanation is announced at
+  once; the model's explanation replaces it only after the guards pass (shown as Fallback / AI-validated).
+- **Live review:** the queue updates in place in priority order; Claim review follows changes
+  made elsewhere and shows who else has the claim open (advisory: the server's `409` still decides).
+- **Rule drafting** streams each state, turn and check to the administrator.
+- **Audit tail:** new audit entries slide in on the Audit Trail, and a chain check run anywhere
+  updates its verification state (never "Verified" without the trusted checkpoint).
+- **Header status:** Live / Reconnecting / Paused (database outage); pages poll whenever not Live.
+
+```mermaid
+flowchart LR
+    subgraph Producers["Producers (in the API, same transaction as the change)"]
+        ING["Uploads / jobs<br/>job.*, claim.ingested"]
+        WF["Workflow<br/>workflow.changed"]
+        EXP["Explanations<br/>explanation.stage"]
+        DR["Rule drafting<br/>draft.*"]
+        PR["Presence<br/>presence.changed"]
+        AU["Audit log<br/>audit.* (own thread)"]
+    end
+    OUT[("PostgreSQL<br/>app.realtime_events<br/>(outbox: ids and counts only)")]
+    HUB["Realtime hub (one per API process)<br/>LISTEN cg_realtime, topics x roles,<br/>replay, limits, outage state"]
+    subgraph Clients
+        WS["Browser tab<br/>WebSocket /api/v1/ws<br/>(single-use ticket, Origin check)"]
+        SSE["Other clients<br/>SSE /api/v1/events/stream"]
+    end
+    REST["Authenticated REST<br/>(details: names, text, results)"]
+    ING & WF & EXP & DR & PR & AU -->|"insert + pg_notify"| OUT
+    OUT -->|"notify, then read new rows"| HUB
+    HUB -->|"events the role may see"| WS
+    HUB --> SSE
+    WS -.->|"refetch what changed"| REST
+```
+
+Events carry ids, statuses, counts and hashes only, checked by schema before they are stored; a
+test runs every producer and scans every event for personal data, text and secrets. Try it:
+`python src/realtime_demo_check.py` from `backend/` (a headless scenario, PASS/FAIL per step), or
+`python src/ws_demo.py` against a running server. Docs: [docs/REALTIME.md](docs/REALTIME.md)
+
 
 
 ---
@@ -425,7 +472,8 @@ Without `OPENAI_API_KEY` the explanation layer uses the deterministic mock provi
 | `FRONTEND_BASE_URL` | Where invitation links point (default `http://localhost:8443`) |
 | `CLAIMGUARD_CACHE_REFRESH_SECONDS` | How often the outage read cache is refreshed (default 60) |
 | `OPENAI_API_KEY`, `OPENAI_BASE_URL`, `OPENAI_MODEL` | LLM provider (optional) |
-| `CLAIMGUARD_CORS_ORIGINS` | Comma-separated allowed origins |
+| `CLAIMGUARD_CORS_ORIGINS` | Comma-separated allowed origins (also the WebSocket's Origin check) |
+| `CLAIMGUARD_REALTIME_*`, `CLAIMGUARD_JOBS_*`, `CLAIMGUARD_JOB_*`, `CLAIMGUARD_PRESENCE_TTL_SECONDS` | Live updates, background jobs and presence (all optional): [docs/REALTIME.md](docs/REALTIME.md#limits) |
 | `CLAIMGUARD_AUTH_TOKENS` | Optional break-glass Bearer tokens: JSON object of token (16+ characters) to `{actor, role}` |
 | `RULE_DRAFTER_MODEL`, `RULE_ORACLE_MODEL` | Models for rule drafting and the independent reading (default `OPENAI_MODEL`) |
 | `RULE_REQUIRE_AUTHOR_CONFIRMATION` | `true` (default): a checked rule waits for the author to confirm its readback |
@@ -441,11 +489,11 @@ Optional OCR for scanned PDFs: `pip install pytesseract pdf2image` (or `pymupdf`
 | Page | Purpose |
 |---|---|
 | Dashboard / Analytics | Workload, workflow states, live detection metrics per split |
-| Ingest | Upload FHIR / CSV / JSONL, see accepted and rejected records |
-| Review Queue | Claims needing review, ordered by priority |
+| Ingest | Upload FHIR / CSV / JSONL as a background job with live progress, see accepted and rejected records |
+| Review Queue | Claims needing review, ordered by priority; updates live; explain all open findings |
 | Claim Review | Findings, AI explanation, evidence passages, documents, decisions and overrides |
 | Rules | Rule catalogue and plain-English rule authoring (admin) |
-| Audit Trail | Event list and chain verification |
+| Audit Trail | Event list (new entries arrive live) and chain verification |
 | Admin | Users, roles and reference data |
 
 ### Command-line tools

@@ -55,6 +55,10 @@ by decision. Keys and data are never shredded (see the compliance section for th
 | Vulnerable dependencies and images | Hash-checked lock file; `pip-audit`, `npm audit`, `gitleaks` and `trivy` in CI; Dependabot; base images pinned by digest |
 | Container escape and lateral movement | No capabilities beyond the few needed, `no-new-privileges`, read-only filesystems, memory and process limits, non-root nginx and API, the database on an internal network |
 | Database outage | Reads continue from a local cache (still encrypted); every change answers `503` |
+| **Realtime:** a stolen socket ticket | Tickets are random, single use, expire in 30 s, are stored only as SHA-256, and are bound to the account and session that asked; a used, expired or other-session ticket is refused (`4401`). A socket re-checks its session every 25 s and at once on sign-out, deactivation or a role change, and closes |
+| **Realtime:** cross-site WebSocket hijacking | A browser always sends `Origin` on a WebSocket upgrade: anything not in `CLAIMGUARD_CORS_ORIGINS` is refused before the handshake completes (`4403`). The socket also needs a ticket, which only a signed-in page can ask for (a CSRF-protected POST), so a cookie alone opens nothing |
+| **Realtime:** connection exhaustion | At most 200 sockets per API process and 5 per account (the oldest is closed), a 5 s window to sign in, 4 KB per message, 20 messages per second, 50 topics per socket, a bounded queue per socket (a slow client is told to resync), event retention of 24 h / 100,000 rows; nginx limits connections per address. Background jobs: 2 per account, 10 overall (`429`) |
+| **Realtime:** event data leakage | Events carry ids, statuses, counts and hashes only: every event type's schema can hold nothing else (a test checks every field), `publish` refuses what does not fit, and a test runs every producer and scans every stored and sent event for patient and member ids, notes, names, emails, reasons, explanation and rule text, tokens and tickets. Topics mirror the REST read rules (jobs to their owner only, rule drafting to administrators); presence and the audit tail send counts and hashes, never names or actors |
 
 ## Access control and least privilege
 
@@ -151,14 +155,15 @@ keys and data are never shredded today, by decision.
 | OWASP API Security Top 10 (2023) | API1/API5 object and function authorization (roles, RLS, the claim lookup on the server), API2 authentication, API3 property-level (no client actor), API4 resource consumption (budgets, caps, paging), API8 misconfiguration (headers, docs off), API9 inventory (`/docs` development only), API10 unsafe consumption (model endpoint allowlist) |
 | OWASP Top 10 for LLM applications (2025) | LLM01 prompt injection (sanitised documents, guards), LLM02 sensitive information disclosure (pseudonyms, minimisation, allowlist), LLM05 improper output handling (validated JSON, deterministic fallback), LLM06 excessive agency (the AI never changes a decision), LLM10 unbounded consumption (daily budgets) |
 
-## Rules for features still to come (review E11)
+## Rules for new features (review E11)
 
-The realtime updates and active-learning ideas are not built yet. When they are:
+The realtime updates are built to these rules ([REALTIME.md](REALTIME.md)); the active-learning
+ideas are not built yet and follow them too:
 
-- Every new table gets row-level security policies and minimal grants for `cg_app_rw` in its own migration, like migration 0004.
-- No personal data or free text in events or feedback rows: ids, statuses and keyed hashes only, with a test that scans the payloads.
-- WebSocket connections carry the session cookie automatically, so they must check the `Origin` header and use short-lived tickets; budgets (`api_app/rate_limits.py`) cover connections, messages and job creation.
-- A live audit view shows **Verified** only from the full check including the epoch stamps, never from the HMAC head alone.
+- Every new table gets row-level security policies and minimal grants for `cg_app_rw` in its own migration, like migration 0004 (the realtime tables: migrations 0010 to 0013).
+- No personal data or free text in events or feedback rows: ids, statuses and keyed hashes only, with a test that scans the payloads (`tests/realtime/test_payload_safety.py`, `test_end_to_end.py`).
+- WebSocket connections check the `Origin` header and use short-lived single-use tickets; connections, messages and job creation are capped.
+- The live audit view shows **Verified** only from the full check (`GET /audit/verify`: the chain, the signed head and the epoch stamps), never from the HMAC head alone; `audit.verified` carries that check's own status.
 
 ## Operations (Phases 6 and 7)
 
@@ -184,7 +189,10 @@ The realtime updates and active-learning ideas are not built yet. When they are:
 - No single sign-on. Two-step sign-in is optional for reviewers and auditors.
 - The local Docker setup turns the administrators' two-step requirement off for testers (`CG_REQUIRE_ADMIN_TWO_STEP`); keep it on for a server.
 - Row-level security trusts the identity the API sets: it limits app bugs, not a compromised API.
-- The AI call cap and the concurrency cap count per API process, not across processes.
+- The AI call cap and the concurrency cap count per API process, not across processes. So do
+  the realtime socket caps (per process; the per-account cap of 5 too).
+- Live events are a convenience, not a record: one lost in a crash between an audit write and its
+  publish is not resent (the page refetches on reconnect), and presence is advisory, never a lock.
 - The PDF parser's network block is in Python (sockets disabled in its process), inside the API
   container, which can reach the model provider. A separate parser container on an internal-only
   network (review E7) would also stop native code; it is not built.

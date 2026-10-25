@@ -280,6 +280,9 @@ services:
       POSTGRES_PASSWORD: testpw
     tmpfs:
       - /var/lib/postgresql/data
+    # The data lives in memory: cap the write-ahead log, or the suite's many throwaway databases fill
+    # the tmpfs (DiskFull) long before a checkpoint would recycle it.
+    command: ["postgres", "-c", "max_wal_size=256MB", "-c", "min_wal_size=32MB", "-c", "checkpoint_timeout=30s"]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d claimguard_test"]
       interval: 3s

@@ -8,6 +8,9 @@ Errors always have the shape `{"error": "...", "code": "..."}`. While PostgreSQL
 | POST | `/auth/login` | `{email, password}` -> `{token, expires_at, actor, display_name, role}`; the only `/api` route besides health that needs no token |
 | POST | `/auth/logout` | Revoke the caller's session |
 | GET | `/auth/me` | `{actor, role}` of the Bearer token |
+| POST | `/auth/ws-ticket` | A single-use ticket (30 s) for the live-updates socket: `{ticket, expires_at, url}`. Signed-in accounts only. See [REALTIME.md](REALTIME.md#signing-in) |
+| WebSocket | `/ws` | Live updates: first message `{"op": "auth", "ticket"}`, then `subscribe` / `unsubscribe` / `resume` / `ping`. Origin checked against `CLAIMGUARD_CORS_ORIGINS`. See [REALTIME.md](REALTIME.md#protocol) |
+| GET | `/events/stream?topics=&ticket=` | The same events as Server-Sent Events (session or ticket); resumes from `Last-Event-ID` |
 | GET | `/users` | All accounts, no password data. **Administrator** |
 | POST | `/users` | Create an account `{email, display_name, role, password}` (201). **Administrator** |
 | PATCH | `/users/{user_id}` | Change `display_name`, `role` or `active`. **Administrator** |
@@ -49,7 +52,7 @@ Errors always have the shape `{"error": "...", "code": "..."}`. While PostgreSQL
 | POST | `/claims/{claim_id}/overrides` | Persist a justified claim edit, rerun deterministic rules, and return the workflow to `PENDING_REVIEW` |
 | POST | `/claims/{claim_id}/revalidate` | Rerun rules on the current claim and return it to pending review |
 | POST | `/claims/{claim_id}/physician-responses` | Record an actually received response against the latest request and move the claim to `INFORMATION_RECEIVED`; sender is not externally authenticated |
-| GET | `/audit/events?limit=` | Recent audit events (allow-listed fields) |
+| GET | `/audit/events?limit=&after=` | Recent audit events (allow-listed fields), newest first; `after` returns only those with a higher index (the live audit tail) |
 | GET | `/audit/verify` | `{valid, first_broken_index}` |
 | GET | `/config/{file}` | Read a reference file (`rules.json`, `policies.json`, ...) |
 | POST | `/config/{file}` | Save a reference file. **Admin token required**; `rules.json` is read-only here (409) |

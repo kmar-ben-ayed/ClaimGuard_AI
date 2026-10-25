@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ApiError } from '../api/client';
 import type { BackendClaim, ExplanationResponse } from '../api/claims';
 import { confidenceReason, explanationKey, forgetExplanation, formatValue, QualityIndicator, requestExplanation, RESULT_LABEL, type Finding } from './FindingInspector';
@@ -7,8 +7,9 @@ import SupportingPassages, { type ReasonTarget } from './SupportingPassages';
 
 // ── Margin note ────────────────────────────────────────────────────────────
 // One rule finding, written in the margin of the invoice. Collapsed it is a
-// question and its answer; open it says what to do, why (the AI explanation),
-// and what the rule saw.
+// question and its answer; open it says what to do and why (the AI
+// explanation), what the rule saw and the supporting passages. Confidence,
+// cited fields and quality checks sit under one Details toggle.
 
 export type NoteKind = 'fail' | 'unable' | 'review' | 'pass' | 'na';
 
@@ -18,9 +19,6 @@ export function noteKind(finding: Finding): NoteKind {
       : finding.result === 'PASS' ? 'pass'
         : finding.result === 'NA' ? 'na' : 'review';
 }
-
-// Three.js is only fetched once a note is opened.
-const ParticleWave = lazy(() => import('./ParticleWave'));
 
 const TYPE_STEP = 2;
 const TYPE_EVERY_MS = 22;
@@ -36,7 +34,6 @@ interface FindingNoteProps {
   /** The reviewer's latest call on this finding, from the audit trail. */
   recorded?: string;
   /** Per open note: 'on' for this one, 'done' once reviewed. */
-  steps: Array<'on' | 'done' | ''>;
   onToggle: () => void;
   onStep: (direction: 1 | -1) => void;
   onHover: (on: boolean) => void;
@@ -129,13 +126,12 @@ function ConfidenceCard({ finding, confidence, resultChanged }: { finding: Findi
         <span>{caption}</span>
       </p>
       {reasons.map((sentence) => <p key={sentence} className="iv-small">{sentence}</p>)}
-      <p className="iv-small iv-faint">This is about the rule result only: not the AI explanation, and not whether the claim should be paid.</p>
     </section>
   );
 }
 
 export default function FindingNote(props: FindingNoteProps) {
-  const { claim, finding, number, total, expanded, recorded, steps, onToggle, onStep, onHover, onCite } = props;
+  const { claim, finding, number, total, expanded, recorded, onToggle, onStep, onHover, onCite } = props;
   const kind = noteKind(finding);
   const [explanation, setExplanation] = useState<ExplanationResponse | null>(null);
   const [explanationError, setExplanationError] = useState<string | null>(null);
@@ -245,6 +241,7 @@ export default function FindingNote(props: FindingNoteProps) {
   // The quality indicators, as the inspector showed them.
   const completenessWarning = assessment?.escalation_reasons.includes('low_evidence_completeness') ?? false;
   const groundingWarning = assessment?.escalation_reasons.includes('weak_grounding') ?? false;
+  const qualityWarning = Boolean(assessment && (completenessWarning || groundingWarning || assessment.explanation_contradicts_status));
   const unavailableBadge = !assessment && explanationError ? 'Unavailable' : 'Not assessed';
   const percentText = (value: number | null, unit: 'values' | 'paths') => {
     if (value === null) return !assessment && explanationError ? 'Assessment unavailable' : 'Not measured for this finding';
@@ -296,9 +293,6 @@ export default function FindingNote(props: FindingNoteProps) {
         <div className="iv-note-body">
           {!reference && <div className="iv-step">
             <span>Note <b>{number}</b> of {total}</span>
-            <span className="iv-dots" aria-hidden="true">
-              {steps.map((state, index) => <i key={index} className={state} />)}
-            </span>
             <span className="iv-spacer" />
             <button type="button" className="iv-ib" aria-label="Previous note" disabled={number <= 1} onClick={() => onStep(-1)}>‹</button>
             <button type="button" className="iv-ib" aria-label="Next note" disabled={number >= total} onClick={() => onStep(1)}>›</button>
@@ -315,8 +309,6 @@ export default function FindingNote(props: FindingNoteProps) {
             )}
           </div>}
 
-          <ConfidenceCard finding={finding} confidence={confidence} resultChanged={resultChanged} />
-
           <div className={`iv-ai${writing ? ' is-on' : ''}`}>
             <div className="iv-ai-h">
               <b>Why</b>
@@ -325,9 +317,6 @@ export default function FindingNote(props: FindingNoteProps) {
                 {engineText ? 'Engine text' : !explanation ? (slow ? 'AI still drafting…' : 'AI drafting…') : writing ? 'Writing…' : 'AI draft'}
               </span>
             </div>
-            <Suspense fallback={<div className="particle-wave iv-wave" aria-hidden="true" />}>
-              <ParticleWave active={writing} className="iv-wave" />
-            </Suspense>
             <p className="iv-ai-text">
               {explanationError
                 ? <>No explanation: {explanationError.replace(/\.?$/, '.')} The engine reported: {finding.summary || 'no message'}.</>
@@ -345,37 +334,6 @@ export default function FindingNote(props: FindingNoteProps) {
             </p>
             {explanation && !writing && (
               <>
-                {explanation.cited_evidence_paths.length > 0 && (
-                  // The fields the explanation is based on, grouped the way they sit on the invoice.
-                  <div className="iv-ai-read">
-                    <span className="iv-ai-read-h">Based on</span>
-                    <dl>
-                      {groupPaths(explanation.cited_evidence_paths).map((group) => (
-                        <div key={group.name}>
-                          <dt>{group.name}</dt>
-                          <dd>
-                            {group.fields.map((field) => (
-                              <button
-                                key={field.path}
-                                type="button"
-                                className="iv-ai-field"
-                                title={field.path}
-                                aria-label={`Show ${field.path} on the invoice`}
-                                onMouseEnter={() => onCite(field.path, 'on')}
-                                onMouseLeave={() => onCite(field.path, 'off')}
-                                onFocus={() => onCite(field.path, 'on')}
-                                onBlur={() => onCite(field.path, 'off')}
-                                onClick={() => onCite(field.path, 'go')}
-                              >
-                                {field.label}
-                              </button>
-                            ))}
-                          </dd>
-                        </div>
-                      ))}
-                    </dl>
-                  </div>
-                )}
                 <div className="iv-ai-foot">
                   <ExplanationSource origin={explanation.fallback_used ? 'fallback' : 'llm'} />
                   <p>
@@ -410,53 +368,15 @@ export default function FindingNote(props: FindingNoteProps) {
             </p>
           )}
 
-          <details className="iv-details" open={detailsOpen} onToggle={(event) => setDetailsOpen(event.currentTarget.open)}>
-            <summary>
-              <span>What the rule saw</span>
-              <span className="iv-conf-mini">{finding.evidence.length} field{finding.evidence.length === 1 ? '' : 's'} read</span>
-            </summary>
+          <section className="iv-saw" aria-label="What the rule saw">
+            <span className="iv-label">What the rule saw</span>
             <pre className="iv-evidence">
               {finding.evidence.length === 0
                 ? 'No fields were read for this result.'
                 : finding.evidence.map((item) => `${item.path}: ${formatValue(item.value)}`).join('\n')}
               {`\nresult: ${finding.status}`}
             </pre>
-          </details>
-
-          <details className="iv-details">
-            <summary>
-              <span>Evidence &amp; explanation quality</span>
-              <span className="iv-conf-mini">
-                {!assessment ? unavailableBadge.toLowerCase() : completenessWarning || groundingWarning || assessment.explanation_contradicts_status ? 'check warnings' : 'no warnings'}
-              </span>
-            </summary>
-            <dl className="inspector-quality-grid">
-              <QualityIndicator
-                label="Evidence completeness"
-                help="For findings with insufficient evidence, this is the share of inspected evidence values that are present. It does not measure claim validity."
-                value={percentText(assessment?.evidence_completeness ?? null, 'values')}
-                badge={!assessment ? unavailableBadge : assessment.evidence_completeness === null ? 'Not assessed' : completenessWarning ? 'Review missing values' : 'No threshold warning'}
-                tone={!assessment ? 'muted' : completenessWarning ? 'warning' : 'info'}
-                score={assessment?.evidence_completeness ?? null}
-              />
-              <QualityIndicator
-                label="Explanation grounding"
-                help="The share of the values that decided the rule result which the explanation cites (all evidence paths when the engine read none). A strong match does not prove the claim is valid."
-                value={percentText(assessment?.explanation_grounding ?? null, 'paths')}
-                badge={!assessment ? unavailableBadge : assessment.explanation_grounding === null ? 'Not assessed' : assessment.explanation_source === 'fallback' ? 'Fallback text' : groundingWarning ? 'Check citations' : 'No threshold warning'}
-                tone={!assessment ? 'muted' : groundingWarning ? 'warning' : 'info'}
-                score={assessment?.explanation_grounding ?? null}
-              />
-              <QualityIndicator
-                label="Explanation consistency"
-                help="A text check looks for wording that appears to conflict with the deterministic rule result. It can miss subtle contradictions and does not change the result."
-                value={!assessment ? (explanationError ? 'Assessment unavailable' : 'Waiting for assessment') : assessment.explanation_contradicts_status ? 'Potential mismatch with rule result' : 'No mismatch detected'}
-                badge={!assessment ? unavailableBadge : assessment.explanation_contradicts_status ? 'Review wording' : 'No mismatch detected'}
-                tone={!assessment ? 'muted' : assessment.explanation_contradicts_status ? 'warning' : 'info'}
-              />
-            </dl>
-            <p className="iv-small">These indicators describe evidence and explanation quality only. They do not establish that a claim is valid or payable.</p>
-          </details>
+          </section>
 
           {!reference && <SupportingPassages
             claim={claim}
@@ -466,6 +386,83 @@ export default function FindingNote(props: FindingNoteProps) {
             onUseAsReason={props.onUseEvidence}
           />}
 
+          {qualityWarning && (
+            <p className="iv-small iv-note-warn" role="status">A quality check flagged this explanation. See Confidence and quality checks.</p>
+          )}
+
+          <details className="iv-details" open={detailsOpen} onToggle={(event) => setDetailsOpen(event.currentTarget.open)}>
+            <summary>
+              <span>Confidence and quality checks</span>
+              <span className="iv-conf-mini">
+                {confidence !== null ? `${confidence}% confidence` : resultChanged ? 'out of date' : 'not measured'}
+              </span>
+            </summary>
+            <div className="iv-details-body">
+              <ConfidenceCard finding={finding} confidence={confidence} resultChanged={resultChanged} />
+              {explanation && !writing && explanation.cited_evidence_paths.length > 0 && (
+                // The fields the explanation is based on, grouped the way they sit on the invoice.
+                <div className="iv-ai-read">
+                  <span className="iv-ai-read-h">Based on</span>
+                  <dl>
+                    {groupPaths(explanation.cited_evidence_paths).map((group) => (
+                      <div key={group.name}>
+                        <dt>{group.name}</dt>
+                        <dd>
+                          {group.fields.map((field) => (
+                            <button
+                              key={field.path}
+                              type="button"
+                              className="iv-ai-field"
+                              title={field.path}
+                              aria-label={`Show ${field.path} on the invoice`}
+                              onMouseEnter={() => onCite(field.path, 'on')}
+                              onMouseLeave={() => onCite(field.path, 'off')}
+                              onFocus={() => onCite(field.path, 'on')}
+                              onBlur={() => onCite(field.path, 'off')}
+                              onClick={() => onCite(field.path, 'go')}
+                            >
+                              {field.label}
+                            </button>
+                          ))}
+                        </dd>
+                      </div>
+                    ))}
+                  </dl>
+                </div>
+              )}
+              <section aria-label="Evidence and explanation quality">
+                <span className="iv-label">Evidence and explanation quality</span>
+                <dl className="inspector-quality-grid">
+                  <QualityIndicator
+                    label="Evidence completeness"
+                    help="For findings with insufficient evidence, this is the share of inspected evidence values that are present. It does not measure claim validity."
+                    value={percentText(assessment?.evidence_completeness ?? null, 'values')}
+                    badge={!assessment ? unavailableBadge : assessment.evidence_completeness === null ? 'Not assessed' : completenessWarning ? 'Review missing values' : 'No threshold warning'}
+                    tone={!assessment ? 'muted' : completenessWarning ? 'warning' : 'info'}
+                    score={assessment?.evidence_completeness ?? null}
+                  />
+                  <QualityIndicator
+                    label="Explanation grounding"
+                    help="The share of the values that decided the rule result which the explanation cites (all evidence paths when the engine read none). A strong match does not prove the claim is valid."
+                    value={percentText(assessment?.explanation_grounding ?? null, 'paths')}
+                    badge={!assessment ? unavailableBadge : assessment.explanation_grounding === null ? 'Not assessed' : assessment.explanation_source === 'fallback' ? 'Fallback text' : groundingWarning ? 'Check citations' : 'No threshold warning'}
+                    tone={!assessment ? 'muted' : groundingWarning ? 'warning' : 'info'}
+                    score={assessment?.explanation_grounding ?? null}
+                  />
+                  <QualityIndicator
+                    label="Explanation consistency"
+                    help="A text check looks for wording that appears to conflict with the deterministic rule result. It can miss subtle contradictions and does not change the result."
+                    value={!assessment ? (explanationError ? 'Assessment unavailable' : 'Waiting for assessment') : assessment.explanation_contradicts_status ? 'Potential mismatch with rule result' : 'No mismatch detected'}
+                    badge={!assessment ? unavailableBadge : assessment.explanation_contradicts_status ? 'Review wording' : 'No mismatch detected'}
+                    tone={!assessment ? 'muted' : assessment.explanation_contradicts_status ? 'warning' : 'info'}
+                  />
+                </dl>
+              </section>
+              <p className="iv-small iv-faint">
+                Confidence and these checks describe the rule result and its evidence only. They do not decide whether the claim is valid or payable.
+              </p>
+            </div>
+          </details>
         </div>
       )}
     </section>

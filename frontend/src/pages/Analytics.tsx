@@ -430,10 +430,10 @@ export default function Analytics({ onNavigate }: AnalyticsProps) {
               <span className="an-kpi-value is-pass">{share(view.byStatus.Passed, view.claims.length)}</span>
               <span className="an-kpi-sub">{count(view.byStatus.Passed)} claims</span>
             </div>
-            <button type="button" className="an-kpi is-link" onClick={() => onNavigate('review-queue')}>
+            <button type="button" className="an-kpi is-link" onClick={() => onNavigate('claims')}>
               <span className="an-kpi-label">Need a decision</span>
               <span className="an-kpi-value is-fail">{count(view.waiting)}</span>
-              <span className="an-kpi-sub">{share(view.waiting, view.claims.length)} of claims · open the queue</span>
+              <span className="an-kpi-sub">{share(view.waiting, view.claims.length)} of claims · open claims</span>
             </button>
             <div className="an-kpi">
               <span className="an-kpi-label">Unable to assess</span>
@@ -474,7 +474,7 @@ export default function Analytics({ onNavigate }: AnalyticsProps) {
             <Card
               title="Review workload"
               note={loaded.auditTotal > loaded.audit.length ? `From the latest ${count(loaded.audit.length)} audit events` : 'From the audit trail'}
-              action={<button type="button" className="an-button" onClick={() => onNavigate('review-queue')}>Review queue</button>}
+              action={<button type="button" className="an-button" onClick={() => onNavigate('claims')}>Claims</button>}
             >
               <dl className="an-facts">
                 <div><dt>Waiting for a decision</dt><dd>{count(view.undecided)}</dd></div>

@@ -1,6 +1,7 @@
 import { can } from '../api/permissions';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
+import StatusIcon from '../components/StatusIcon';
 import ShieldLoader from '../components/ShieldLoader';
 import StatusShield, { SHIELD_FOR_STATUS, type ShieldState } from '../components/StatusShield';
 import DocumentsPanel from '../components/DocumentsPanel';
@@ -287,7 +288,7 @@ function anchorFor(finding: Finding, shown: Set<string>): string {
   return '/claim_id';
 }
 
-function HoldButton({ className, onConfirm, children }: { className: string; onConfirm: () => void; children: ReactNode }) {
+function HoldButton({ className, onConfirm, children, shortcut }: { className: string; onConfirm: () => void; children: ReactNode; shortcut?: string }) {
   const [holding, setHolding] = useState(false);
   const timer = useRef(0);
   const cancel = () => {
@@ -299,6 +300,8 @@ function HoldButton({ className, onConfirm, children }: { className: string; onC
     <button
       type="button"
       className={`${className} iv-hold${holding ? ' is-holding' : ''}`}
+      title={shortcut ? `Shortcut: ${shortcut}` : undefined}
+      aria-keyshortcuts={shortcut}
       onPointerDown={(event) => {
         if (event.button !== 0) return;
         event.currentTarget.setPointerCapture?.(event.pointerId);
@@ -642,7 +645,7 @@ export default function ClaimReview({ claimId }: ClaimReviewProps) {
       const by = noteBox.top - deskBox.top + 27;
       const markBox = mark.getBoundingClientRect();
       // Down from the marker to its row's bottom rule, along it to the paper's edge, then into the note's number.
-      const row = (mark.closest('tr, .iv-fld, .iv-meta-item, .iv-att, .iv-totals') ?? mark) as HTMLElement;
+      const row = (mark.closest('tr, .iv-fld, .iv-sub-meta, .iv-att, .iv-totals') ?? mark) as HTMLElement;
       const ax = markBox.left - deskBox.left + markBox.width / 2;
       const ay = markBox.bottom - deskBox.top + 1;
       const ly = Math.max(ay + 4, row.getBoundingClientRect().bottom - deskBox.top - 1);
@@ -758,7 +761,7 @@ export default function ClaimReview({ claimId }: ClaimReviewProps) {
         : [];
     })
     .sort((a, b) => b.epoch - a.epoch || b.event.index - a.event.index)
-    .slice(0, 4);
+    .slice(0, 3);
   const latestWorkflowEvent = loaded.workflow.history[loaded.workflow.history.length - 1];
   const latestActionIsClaimEdit = latestWorkflowEvent?.event_type === 'claim_override';
   const approval = [...loaded.workflow.history].reverse().find((event) => event.event_type === 'reviewer_approval');
@@ -1143,7 +1146,6 @@ export default function ClaimReview({ claimId }: ClaimReviewProps) {
     setOverrideJson(JSON.stringify({ ...overrideDraft, [key]: nextValue }, null, 2));
   };
   const changedOverrideFields = overrideParseError ? [] : Object.keys(overrideDraft).filter((key) => JSON.stringify(overrideDraft[key]) !== JSON.stringify((claim as unknown as Record<string, unknown>)[key]));
-  const ruleOutcome = failedCount ? 'FAILED' : unableCount ? 'UNABLE_TO_ASSESS' : 'PASSED';
 
   // One finding in the margin: a numbered note to work through, or (index -1) one kept for reference.
   const renderNote = (finding: Finding, index: number) => {
@@ -1160,7 +1162,6 @@ export default function ClaimReview({ claimId }: ClaimReviewProps) {
         explanationVersion={explanationVersions[finding.ruleId] ?? 0}
         expanded={finding.ruleId === openId}
         recorded={reference ? undefined : loaded.recorded.get(finding.ruleId)}
-        steps={notes.map((item) => (item.ruleId === openId ? 'on' : loaded.recorded.has(item.ruleId) ? 'done' : ''))}
         onToggle={() => openNote(openId === finding.ruleId ? null : finding.ruleId)}
         onStep={stepNote}
         onHover={(on) => setHoverId(on && !reference ? finding.ruleId : null)}
@@ -1198,8 +1199,8 @@ export default function ClaimReview({ claimId }: ClaimReviewProps) {
         </div>
         {queue && queue.length > 0 && (
           <>
-            <button type="button" className="iv-btn" disabled={!previousId} onClick={() => previousId && openClaim(previousId, 'previous')}>Previous <kbd>K</kbd></button>
-            <button type="button" className="iv-btn" disabled={!nextId} onClick={() => nextId && openClaim(nextId, 'next')}>Next claim <kbd>J</kbd></button>
+            <button type="button" className="iv-btn" title="Shortcut: K" aria-keyshortcuts="K" disabled={!previousId} onClick={() => previousId && openClaim(previousId, 'previous')}>Previous <kbd>K</kbd></button>
+            <button type="button" className="iv-btn" title="Shortcut: J" aria-keyshortcuts="J" disabled={!nextId} onClick={() => nextId && openClaim(nextId, 'next')}>Next claim <kbd>J</kbd></button>
           </>
         )}
         {others.length > 0 && (
@@ -1212,7 +1213,7 @@ export default function ClaimReview({ claimId }: ClaimReviewProps) {
         )}
         <span className="iv-spacer" />
         {rerunError && <span className="iv-err" role="alert">{rerunError}</span>}
-        <button type="button" className="iv-btn" onClick={() => void rerun()} disabled={!canRerun}>
+        <button type="button" className="iv-btn" title="Shortcut: Shift+R" aria-keyshortcuts="Shift+R" onClick={() => void rerun()} disabled={!canRerun}>
           {rerunning ? 'Re-running…' : <>Re-run rules <kbd>⇧R</kbd></>}
         </button>
       </div>
@@ -1223,7 +1224,6 @@ export default function ClaimReview({ claimId }: ClaimReviewProps) {
         <article className="iv-paper" ref={paperRef} aria-label="Claim invoice">
           <header className="iv-head">
             <div>
-              <span className="iv-label">Health insurance claim</span>
               {/* The claim is the subject of the page; the provider is who sent it. */}
               <h1 className="iv-claim-id">{field('/claim_id', claim.claim_id, false)}</h1>
               <span className="iv-sub">
@@ -1231,13 +1231,13 @@ export default function ClaimReview({ claimId }: ClaimReviewProps) {
                 {' · '}Provider {field('/provider_id', <span className="mono">{claim.provider_id || '—'}</span>, false)}
                 {' · '}{context.serviceNames.get(firstCode) || 'Service not on file'}
               </span>
-              <div className="iv-meta">
-                <span className="iv-meta-item">Invoice <b>{field('/invoice_number', claim.invoice_number || '—')}</b></span>
-                <span className="iv-meta-item">Submitted <b>{field('/submission_date', claim.submission_date || '—', false)}</b></span>
-              </div>
+              <span className="iv-sub iv-sub-meta">
+                Invoice <b>{field('/invoice_number', claim.invoice_number || '—')}</b>
+                {' · '}Submitted <b>{field('/submission_date', claim.submission_date || '—', false)}</b>
+              </span>
             </div>
             <div className="iv-sentinel">
-              <StatusShield state={stamp.shield} size={96} label={`Claim status: ${stamp.word}`} />
+              <StatusShield state={stamp.shield} size={56} label={`Claim status: ${stamp.word}`} />
               <b className={stamp.tone}>{stamp.word}</b>
               <small>{stamp.detail}</small>
             </div>
@@ -1318,17 +1318,6 @@ export default function ClaimReview({ claimId }: ClaimReviewProps) {
             </section>
           )}
 
-          <section className="iv-summary" aria-labelledby="iv-summary-heading">
-            <h2 id="iv-summary-heading" className="iv-label">Claim summary</h2>
-            <div className="iv-summary-row">
-              <span className="claim-status-badge" data-state={workflowState.toLowerCase()}>{WORKFLOW_LABEL[workflowState]}</span>
-              <span className="claim-rule-badge" data-result={ruleOutcome.replaceAll('_', ' ').toLowerCase()}>Rule result: {ruleOutcome.replaceAll('_', ' ')}</span>
-              <span className="iv-small">{findings.length} findings retained</span>
-              <span className="iv-spacer" />
-              <span className={`iv-summary-failed${failedCount > 0 ? ' has-failures' : ''}`}>Rules failed <b className="mono">{failedCount}</b></span>
-            </div>
-          </section>
-
           <footer className="iv-foot">
             <div>
               <span className="iv-label">History</span>
@@ -1339,6 +1328,7 @@ export default function ClaimReview({ claimId }: ClaimReviewProps) {
                   ))}
                 </ol>
               ) : <p className="iv-small">No recent activity for this claim.</p>}
+              {recentActivity.length > 0 && <Link className="iv-link iv-history-all" to="/app/audit">Show all activity</Link>}
               <div className="iv-tools" role="toolbar" aria-label="Document tools">
                 <button type="button" className="iv-tool" aria-expanded={fhirOpen} aria-controls="iv-fhir" onClick={() => toggleFhir()}><Icon name="fhir" />FHIR payload</button>
                 <button type="button" className="iv-tool" onClick={exportClaim}><Icon name="export" />Export</button>
@@ -1371,23 +1361,7 @@ export default function ClaimReview({ claimId }: ClaimReviewProps) {
                     )}
                   </div>
                 </>
-              ) : (
-                <>
-                  <span className="iv-label">Reviewer signature</span>
-                  <div className="iv-sign-line" />
-                  <div className="iv-row">
-                    {canApprove
-                      ? <HoldButton className="iv-btn is-primary" onConfirm={() => void approve()}><span>Hold to sign and approve</span></HoldButton>
-                      : <button type="button" className="iv-btn" disabled>Sign and approve</button>}
-                    <span className="iv-small">
-                      {canApprove ? 'Or press A.'
-                        : approveBlocked ? `Blocked by ${blockingRules.join(', ')}: high severity failed rule${blockingRules.length === 1 ? '' : 's'}.`
-                          : workflowState === 'WAITING_FOR_INFORMATION' ? 'Waiting for information.'
-                            : workflowState === 'INFORMATION_RECEIVED' ? 'Re-evaluate the claim before deciding.' : ''}
-                    </span>
-                  </div>
-                </>
-              )}
+              ) : null}
             </div>
           </footer>
 
@@ -1430,7 +1404,7 @@ export default function ClaimReview({ claimId }: ClaimReviewProps) {
                   return (
                     <div key={result} className="iv-group">
                       <div className="iv-group-h">
-                        <span className={`result-word is-${result.toLowerCase()}`}>{RESULT_LABEL[result]}</span>
+                        <span className={`result-word is-${result.toLowerCase()}`}><StatusIcon result={result} />{RESULT_LABEL[result]}</span>
                         <span className="mono">{members.length}</span>
                       </div>
                       {members.map((finding) => renderNote(finding, notes.indexOf(finding)))}
@@ -1449,7 +1423,7 @@ export default function ClaimReview({ claimId }: ClaimReviewProps) {
                         aria-expanded={open}
                         onClick={() => setOpenGroups((current) => ({ ...current, [result]: !current[result] }))}
                       >
-                        <span className={`result-word is-${result.toLowerCase()}`}>{RESULT_LABEL[result]}</span>
+                        <span className={`result-word is-${result.toLowerCase()}`}><StatusIcon result={result} />{RESULT_LABEL[result]}</span>
                         <span className="mono">{members.length}</span>
                         <span className="iv-small">{open ? 'Hide' : 'Show'}</span>
                         <svg className="iv-chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
@@ -1485,7 +1459,6 @@ export default function ClaimReview({ claimId }: ClaimReviewProps) {
             <StatusShield state={stamp.shield} size={30} />
             <span>
               <b key={dockTitle}>{dockTitle}</b>
-              <small>{scanning ? '' : notes.length ? `${reviewedCount} of ${notes.length} notes reviewed` : 'No open notes'}</small>
             </span>
           </div>
           {approvalCheck && (approvalCheck.claim_unchanged === false || approvalCheck.rules_unchanged === false) && (
@@ -1507,15 +1480,15 @@ export default function ClaimReview({ claimId }: ClaimReviewProps) {
             </button>
           ) : (
             <>
-              <button type="button" className="iv-dbtn" disabled={!canEdit} title={workflowState === 'WAITING_FOR_INFORMATION' ? 'Record the physician response before editing the claim' : undefined} onClick={startOverride}>
+              <button type="button" className="iv-dbtn" disabled={!canEdit} aria-keyshortcuts={claimDecided ? undefined : 'E'} title={workflowState === 'WAITING_FOR_INFORMATION' ? 'Record the physician response before editing the claim' : claimDecided ? undefined : 'Shortcut: E'} onClick={startOverride}>
                 {claimDecided ? 'Correct and reopen' : <>Edit claim <kbd>E</kbd></>}
               </button>
               {!claimDecided && (
                 <>
-                  <button type="button" className="iv-dbtn" disabled={!canRequest} onClick={() => startInformationRequest()}>Request info <kbd>I</kbd></button>
-                  <button type="button" className="iv-dbtn is-danger" disabled={!canReject} onClick={() => setReviewModal('reject')}>Reject <kbd>X</kbd></button>
+                  <button type="button" className="iv-dbtn" title="Shortcut: I" aria-keyshortcuts="I" disabled={!canRequest} onClick={() => startInformationRequest()}>Request info <kbd>I</kbd></button>
+                  <button type="button" className="iv-dbtn is-danger" title="Shortcut: X" aria-keyshortcuts="X" disabled={!canReject} onClick={() => setReviewModal('reject')}>Reject <kbd>X</kbd></button>
                   {canApprove
-                    ? <HoldButton className="iv-dbtn is-primary" onConfirm={() => void approve()}><span>Hold to sign</span><kbd>A</kbd></HoldButton>
+                    ? <HoldButton className="iv-dbtn is-primary" shortcut="A" onConfirm={() => void approve()}><span>Hold to sign</span><kbd>A</kbd></HoldButton>
                     : <button type="button" className="iv-dbtn is-primary" disabled>{reviewBusy ? 'Saving…' : 'Sign'}</button>}
                 </>
               )}

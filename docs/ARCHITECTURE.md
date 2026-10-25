@@ -14,7 +14,7 @@
 ```mermaid
 flowchart LR
     subgraph FE["Frontend - React + Vite + TypeScript"]
-        PAGES["Pages: Landing, Login, Dashboard, Claims,<br/>ClaimReview, ReviewQueue, Ingest,<br/>Rules, Runs, Analytics, AuditTrail"]
+        PAGES["Pages: Landing, Login, Dashboard, Claims,<br/>ClaimReview, Ingest,<br/>Rules, Runs, Analytics, AuditTrail"]
         APIC["src/api: client.ts, claims.ts,<br/>ingestion.ts, audit.ts"]
         PAGES --> APIC
     end
@@ -131,15 +131,13 @@ flowchart TB
 ```mermaid
 flowchart LR
     L["Landing"] --> LG["Login"] --> D["Dashboard"]
-    D --> C["Claims"]
-    D --> RQ["ReviewQueue"]
+    D --> C["Claims<br/>dock icon counts claims needing review"]
     D --> IN["Ingest"]
     D --> R["Rules"]
     D --> RU["Runs"]
     D --> AN["Analytics"]
     D --> AT["AuditTrail"]
     C --> CR["ClaimReview<br/>findings, evidence, AI explanation,<br/>review decision form"]
-    RQ --> CR
     IN -->|"JSONL / CSV / FHIR"| C
     CR -->|"POST /reviews"| AT
 ```

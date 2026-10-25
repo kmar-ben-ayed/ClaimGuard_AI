@@ -505,7 +505,7 @@ export default function Landing({ onEnterApp }: LandingProps) {
 
             {/* KPI glass cards */}
             <div className="landing-kpi-grid" style={{ marginTop: 30 }}>
-              <div className="sc-glass-card sc-float-slow" style={{ padding: 20 }}>
+              <div className="sc-glass-card" style={{ padding: 20 }}>
                 <div style={{ display: 'flex', alignItems: 'flex-start', gap: 14 }}>
                   <div
                     style={{
@@ -553,7 +553,7 @@ export default function Landing({ onEnterApp }: LandingProps) {
                 </div>
               </div>
 
-              <div className="sc-glass-card sc-float-fast" style={{ padding: 20 }}>
+              <div className="sc-glass-card" style={{ padding: 20 }}>
                 <div style={{ display: 'flex', alignItems: 'flex-start', gap: 14 }}>
                   <div
                     style={{

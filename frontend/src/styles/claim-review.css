@@ -1,8 +1,8 @@
 /* Claim review page (claimguard-implementation-prompt.md, sections 4.6 and 4.7). */
 
 .review-page {
-  /* Headings share the dashboard's Manrope so the two pages read as one app. */
-  --font-heading: 'Manrope', var(--font-sans), sans-serif;
+  /* Headings share the app's heading font so the pages read as one app. */
+  --font-heading: 'Lufga', 'Outfit', var(--font-sans), sans-serif;
   padding: 22px 40px 56px 0;
   color: var(--ink);
 }
@@ -921,10 +921,6 @@
   gap: 12px;
   flex-wrap: wrap;
 }
-.review-queue-pos {
-  font-size: 0.8125rem;
-  color: var(--muted);
-}
 
 /* Claim decision, once recorded */
 .claim-decided {
@@ -990,9 +986,6 @@
 /* Top bar */
 .review-bar-nav > .text-link {
   font-weight: 600;
-}
-.review-queue-pos {
-  font-variant-numeric: tabular-nums;
 }
 
 /* Cards */

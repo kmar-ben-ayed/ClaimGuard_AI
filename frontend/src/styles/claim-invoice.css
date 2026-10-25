@@ -10,7 +10,7 @@
 .invoice-review {
   --iv-line: rgba(15, 23, 42, 0.08);
   --iv-line-2: rgba(15, 23, 42, 0.16);
-  --iv-card: rgba(255, 255, 255, 0.94);
+  --iv-card: #ffffff;
   --iv-inset: #f7f8fa;
   --iv-ink-2: #334155;
   --iv-accent-ink: #0b6d85;
@@ -28,7 +28,7 @@
   --iv-dock-muted: #94a3b8;
   --iv-dock-line: rgba(255, 255, 255, 0.12);
   --iv-dock-hover: rgba(255, 255, 255, 0.08);
-  --iv-head: 'Manrope', var(--font-sans), sans-serif;
+  --iv-head: 'Lufga', 'Outfit', var(--font-sans), sans-serif;
 
   position: relative;
   padding-bottom: 130px;
@@ -38,7 +38,7 @@
 [data-theme='dark'] .invoice-review {
   --iv-line: rgba(148, 163, 184, 0.14);
   --iv-line-2: rgba(148, 163, 184, 0.26);
-  --iv-card: rgba(17, 25, 40, 0.92);
+  --iv-card: #111928;
   --iv-inset: #0d1526;
   --iv-ink-2: #cbd5e1;
   --iv-accent-ink: #67e8f9;
@@ -58,7 +58,7 @@
 .invoice-review :where(button, input, textarea, select) { font: inherit; color: inherit; }
 .invoice-review :where(kbd) {
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 12px;
   line-height: 1;
   padding: 3px 5px;
   border-radius: 5px;
@@ -80,7 +80,7 @@
   mask: radial-gradient(ellipse at 50% 30%, #000 30%, transparent 80%);
 }
 
-.iv-label { margin: 0; font-size: 10.5px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--faint); font-weight: 600; }
+.iv-label { margin: 0; font-size: 12px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--faint); font-weight: 600; }
 .iv-small { margin: 0; font-size: 12.5px; color: var(--muted); }
 .iv-err { margin: 0; font-size: 13px; color: var(--fail-text); }
 .iv-spacer { flex: 1 1 auto; }
@@ -197,7 +197,7 @@
   padding: 44px 48px 40px;
   display: flex;
   flex-direction: column;
-  gap: 28px;
+  gap: 32px;
   min-width: 0;
 }
 .iv-paper::after {
@@ -220,15 +220,16 @@
   line-height: 1.05;
 }
 .iv-sub { font-size: 13px; color: var(--faint); }
-.iv-meta { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-top: 10px; font-size: 12.5px; color: var(--faint); }
-.iv-meta b { font-family: var(--font-mono); font-weight: 500; color: var(--iv-paper-ink); }
+.iv-sub-meta { display: block; margin-top: 4px; }
+.iv-sub-meta b { font-family: var(--font-mono); font-weight: 500; color: var(--iv-paper-ink); }
+.iv-history-all { display: inline-block; margin-top: 6px; font-size: 12px; }
 .iv-sentinel { display: flex; flex-direction: column; align-items: center; gap: 3px; min-width: 120px; text-align: center; }
 .iv-sentinel b { font-family: var(--iv-head); font-size: 14.5px; font-weight: 700; }
 .iv-sentinel b.is-fail { color: var(--fail-text); }
 .iv-sentinel b.is-unable { color: var(--unable-text); }
 .iv-sentinel b.is-pass { color: var(--pass-text); }
 .iv-sentinel b.is-review { color: var(--review-text); }
-.iv-sentinel small { font-family: var(--font-mono); font-size: 11.5px; color: var(--faint); }
+.iv-sentinel small { font-family: var(--font-mono); font-size: 12px; color: var(--faint); }
 
 .iv-parties {
   display: grid;
@@ -252,7 +253,7 @@
   border-radius: 9px;
   border: 0;
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 700;
   line-height: 1;
   color: #fff;
@@ -271,7 +272,7 @@
 .iv-table-wrap { overflow-x: auto; }
 .iv-lines { width: 100%; border-collapse: collapse; font-size: 13.5px; }
 .iv-lines th {
-  font-size: 10.5px;
+  font-size: 12px;
   letter-spacing: 0.1em;
   text-transform: uppercase;
   color: var(--faint);
@@ -346,7 +347,7 @@
 /* Attachments */
 .iv-att { display: flex; flex-direction: column; gap: 10px; }
 .iv-att-h { display: flex; justify-content: space-between; align-items: baseline; }
-.iv-att-marks { margin-top: -18px; font-size: 12px; color: var(--faint); }
+.iv-att-marks { margin-top: -22px; font-size: 12px; color: var(--faint); }
 .iv-pdf {
   position: relative;
   display: grid;
@@ -458,7 +459,7 @@ input:focus-visible + .iv-drop { outline: 2px solid var(--accent); outline-offse
   background: var(--code);
   color: var(--code-text);
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.6;
   max-height: 300px;
   overflow: auto;
@@ -481,8 +482,6 @@ input:focus-visible + .iv-drop { outline: 2px solid var(--accent); outline-offse
   background: var(--iv-card);
   border: 1px solid var(--iv-line);
   box-shadow: var(--iv-shadow);
-  -webkit-backdrop-filter: blur(12px);
-  backdrop-filter: blur(12px);
   transition: box-shadow 0.2s var(--ease-out), border-color 0.2s var(--ease-out), opacity 0.2s var(--ease-out);
 }
 @media (hover: hover) and (pointer: fine) {
@@ -523,7 +522,7 @@ input:focus-visible + .iv-drop { outline: 2px solid var(--accent); outline-offse
 .iv-nb.is-pass { background: var(--pass); }
 .iv-note.is-done .iv-nb { background: var(--accent); color: var(--on-accent); }
 .iv-note-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.iv-note-meta { font-family: var(--font-mono); font-size: 10.5px; color: var(--faint); letter-spacing: 0.02em; }
+.iv-note-meta { font-family: var(--font-mono); font-size: 12px; color: var(--faint); letter-spacing: 0.02em; }
 .iv-note-q { font-family: var(--iv-head); font-weight: 700; font-size: 14.5px; line-height: 1.25; letter-spacing: -0.01em; }
 .iv-note-a { font-size: 12.5px; color: var(--muted); }
 .iv-note-a b.is-fail { color: var(--fail-text); }
@@ -532,7 +531,7 @@ input:focus-visible + .iv-drop { outline: 2px solid var(--accent); outline-offse
 .iv-note-done {
   align-self: flex-start;
   margin-top: 4px;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--iv-accent-ink);
   background: var(--accent-soft);
@@ -545,10 +544,6 @@ input:focus-visible + .iv-drop { outline: 2px solid var(--accent); outline-offse
 .iv-note-body { padding: 0 14px 14px; display: flex; flex-direction: column; gap: 12px; }
 .iv-step { display: flex; align-items: center; gap: 10px; padding-top: 12px; border-top: 1px solid var(--iv-line); font-size: 12px; color: var(--muted); }
 .iv-step b { color: var(--ink); }
-.iv-dots { display: flex; flex-wrap: wrap; gap: 4px; }
-.iv-dots i { width: 16px; height: 4px; border-radius: 2px; background: var(--iv-line-2); }
-.iv-dots i.on { background: var(--accent); }
-.iv-dots i.done { background: var(--iv-accent-line); }
 .iv-ib {
   width: 28px;
   height: 28px;
@@ -585,21 +580,13 @@ input:focus-visible + .iv-drop { outline: 2px solid var(--accent); outline-offse
   transition: opacity 0.4s ease;
   pointer-events: none;
 }
-.iv-ai.is-on::before { opacity: 1; animation: iv-sweep 5s linear infinite; }
-@keyframes iv-sweep {
-  0% { background-position: 100% 0; }
-  100% { background-position: -160% 0; }
-}
-.iv-ai-h { display: flex; justify-content: space-between; gap: 8px; padding: 9px 11px 0; font-size: 11px; color: #94a3b8; }
+.iv-ai.is-on::before { opacity: 0.6; }
+.iv-ai-h { display: flex; justify-content: space-between; gap: 8px; padding: 9px 11px 0; font-size: 12px; color: #94a3b8; }
 .iv-ai-h b { font-family: var(--iv-head); font-size: 12.5px; color: #f1f5f9; }
-.particle-wave.iv-wave { height: 46px; transition: height 0.4s var(--ease-out), opacity 0.3s var(--ease-out); }
-/* The wave only lives while the AI is drafting or writing; then it folds away. */
-.iv-ai:not(.is-on) .particle-wave.iv-wave { height: 0; opacity: 0; }
-.particle-wave canvas { display: block; width: 100%; height: 100%; }
 .iv-ai-text { margin: 0; padding: 0 11px 10px; font-size: 12.5px; color: #dce3ec; min-height: 36px; overflow-wrap: anywhere; }
 .iv-cite {
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 12px;
   padding: 1px 4px;
   margin: 0 2px;
   border-radius: 4px;
@@ -634,6 +621,12 @@ input:focus-visible + .iv-drop { outline: 2px solid var(--accent); outline-offse
 
 /* What the rule saw */
 .iv-details { border: 1px solid var(--iv-line); border-radius: 12px; background: var(--iv-inset); }
+/* Everything behind the one Details toggle, as plain stacked sections. */
+.iv-details-body { display: flex; flex-direction: column; gap: 14px; padding: 4px 12px 12px; }
+.iv-details-body > section { display: flex; flex-direction: column; gap: 6px; }
+.iv-details-body .iv-conf { border: 0; padding: 0; background: none; }
+.iv-details-body .iv-ai-read { margin: 0; }
+.iv-note-warn { margin: 0; padding: 8px 10px; border-radius: 8px; background: var(--iv-unable-soft, rgba(245, 158, 11, 0.12)); color: var(--unable-text); }
 .iv-details > summary {
   display: flex;
   justify-content: space-between;
@@ -651,7 +644,7 @@ input:focus-visible + .iv-drop { outline: 2px solid var(--accent); outline-offse
 .iv-details[open] { padding-bottom: 12px; }
 .iv-details > :not(summary) { margin: 0 12px; }
 .iv-details > * + *:not(summary) { margin-top: 8px; }
-.iv-conf-mini { display: flex; align-items: center; gap: 6px; margin-left: auto; font-family: var(--font-mono); font-size: 11px; font-weight: 500; color: var(--muted); }
+.iv-conf-mini { display: flex; align-items: center; gap: 6px; margin-left: auto; font-family: var(--font-mono); font-size: 12px; font-weight: 500; color: var(--muted); }
 .iv-meter { width: 46px; height: 5px; border-radius: 3px; background: var(--iv-line-2); overflow: hidden; }
 .iv-meter i { display: block; height: 100%; background: var(--accent); }
 .iv-evidence {
@@ -660,19 +653,19 @@ input:focus-visible + .iv-drop { outline: 2px solid var(--accent); outline-offse
   background: var(--code);
   color: var(--code-text);
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.6;
   overflow: auto;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 .iv-qual { display: flex; flex-wrap: wrap; gap: 5px; }
-.iv-qual span { font-size: 11px; padding: 2px 7px; border-radius: 999px; border: 1px solid var(--iv-line-2); color: var(--iv-ink-2); }
+.iv-qual span { font-size: 12px; padding: 2px 7px; border-radius: 999px; border: 1px solid var(--iv-line-2); color: var(--iv-ink-2); }
 .iv-qual span.is-warn { color: var(--unable-text); border-color: rgba(245, 158, 11, 0.4); }
 
 .iv-pass-grid { list-style: none; margin: 0; padding: 0 14px 14px; display: grid; gap: 4px; }
 .iv-pass-grid li { display: grid; grid-template-columns: 18px 44px minmax(0, 1fr); gap: 8px; align-items: center; font-size: 12px; color: var(--iv-ink-2); }
-.iv-pass-grid .mono { font-size: 11px; color: var(--faint); }
+.iv-pass-grid .mono { font-size: 12px; color: var(--faint); }
 
 /* ── The decision dock ── */
 .iv-decide {
@@ -686,14 +679,13 @@ input:focus-visible + .iv-drop { outline: 2px solid var(--accent); outline-offse
   padding: 0 max(16px, env(safe-area-inset-right, 0px)) calc(14px + env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px));
   pointer-events: none;
 }
-/* Beside the side dock, centre over the content column (the shell's 153px offset), not the window. */
+/* Beside the side dock, centre over the content column, not the window: clear the shell's
+   153px dock offset on the left and the page's 40px margin plus scrollbar on the right. */
 @media (min-width: 761px) {
-  .iv-decide { left: 153px; }
+  .iv-decide { left: 153px; right: 56px; }
 }
-/* Below this width the bar would wrap "Sign" onto its own line; the key hints go first. */
-@media (max-width: 1100px) {
-  .iv-decide .iv-dbtn kbd { display: none; }
-}
+/* Key hints live in each button's tooltip, not on the button; the keys always work. */
+.invoice-review :is(.iv-btn, .iv-dbtn) kbd { display: none; }
 .iv-decide-in {
   pointer-events: auto;
   display: flex;
@@ -706,8 +698,6 @@ input:focus-visible + .iv-drop { outline: 2px solid var(--accent); outline-offse
   background: var(--iv-dock);
   color: var(--iv-dock-text);
   box-shadow: var(--iv-shadow-lg);
-  -webkit-backdrop-filter: blur(14px);
-  backdrop-filter: blur(14px);
 }
 .iv-decide-state { display: flex; align-items: center; gap: 10px; min-width: 0; padding-right: 4px; }
 .iv-decide-state b { display: block; font-family: var(--iv-head); font-size: 13.5px; color: #f1f5f9; animation: iv-fade 220ms var(--ease-out); }
@@ -824,7 +814,7 @@ input:focus-visible + .iv-drop { outline: 2px solid var(--accent); outline-offse
   font-size: 12.5px;
   text-align: left;
 }
-.iv-group-h .mono { font-size: 11.5px; color: var(--faint); }
+.iv-group-h .mono { font-size: 12px; color: var(--faint); }
 .iv-group-h.is-toggle { width: 100%; padding: 6px 4px; cursor: pointer; border-radius: 8px; }
 .iv-group-h.is-toggle .iv-small { margin-left: auto; }
 .iv-group-h.is-toggle .iv-chev { margin-top: 0; }
@@ -846,12 +836,6 @@ input:focus-visible + .iv-drop { outline: 2px solid var(--accent); outline-offse
 /* Quality indicators inside a note */
 .iv-details .inspector-quality-grid { margin-top: 8px; }
 
-/* Claim summary */
-.iv-summary { display: flex; flex-direction: column; gap: 8px; padding-top: 22px; border-top: 1px solid var(--iv-paper-line); }
-.iv-summary-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
-.iv-summary-failed { display: inline-flex; align-items: baseline; gap: 8px; font-size: 13px; color: var(--muted); }
-.iv-summary-failed b { font-family: var(--iv-head); font-size: 20px; font-weight: 800; color: var(--ink); }
-.iv-summary-failed.has-failures b { color: var(--fail-text); }
 
 /* Inside a note the column is narrow: one quality indicator per row, help opening in place. */
 .iv-note .inspector-quality-grid { grid-template-columns: minmax(0, 1fr); }
@@ -865,7 +849,7 @@ input:focus-visible + .iv-drop { outline: 2px solid var(--accent); outline-offse
 
 /* The engine's sentence, shown in the "Why" card until the AI's text arrives. */
 .iv-ai-waiting { display: flex; flex-direction: column; gap: 4px; color: #cbd5e1; }
-.iv-ai-waiting small { font-size: 11px; color: #94a3b8; }
+.iv-ai-waiting small { font-size: 12px; color: #94a3b8; }
 
 /* ── "Why": status pill, the fields it is based on, and its actions ── */
 .iv-ai-h { align-items: center; padding: 10px 11px 6px; }
@@ -878,7 +862,7 @@ input:focus-visible + .iv-drop { outline: 2px solid var(--accent); outline-offse
   border-radius: 999px;
   background: rgba(103, 232, 249, 0.12);
   color: #a5f3fc;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
 }
 .iv-ai-pill i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
@@ -886,10 +870,10 @@ input:focus-visible + .iv-drop { outline: 2px solid var(--accent); outline-offse
 .iv-ai-pill.is-engine { background: rgba(148, 163, 184, 0.14); color: #cbd5e1; }
 .iv-ai-text { font-size: 13px; line-height: 1.55; padding-bottom: 12px; }
 .iv-ai-read { margin: 0 11px 12px; padding: 10px 12px; border-radius: 10px; background: rgba(148, 163, 184, 0.08); border: 1px solid rgba(148, 163, 184, 0.14); }
-.iv-ai-read-h { display: block; margin-bottom: 6px; font-size: 10px; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; color: #94a3b8; }
+.iv-ai-read-h { display: block; margin-bottom: 6px; font-size: 12px; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; color: #94a3b8; }
 .iv-ai-read dl { display: grid; gap: 5px; margin: 0; }
 .iv-ai-read dl > div { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 8px; align-items: baseline; }
-.iv-ai-read dt { font-size: 11.5px; color: #94a3b8; }
+.iv-ai-read dt { font-size: 12px; color: #94a3b8; }
 .iv-ai-read dd { display: flex; flex-wrap: wrap; gap: 4px; margin: 0; }
 .iv-ai-field {
   padding: 1px 7px;
@@ -897,7 +881,7 @@ input:focus-visible + .iv-drop { outline: 2px solid var(--accent); outline-offse
   border-radius: 6px;
   background: rgba(103, 232, 249, 0.12);
   color: #a5f3fc;
-  font-size: 11.5px;
+  font-size: 12px;
   cursor: pointer;
   transition: background-color 0.15s ease;
 }
@@ -905,14 +889,14 @@ input:focus-visible + .iv-drop { outline: 2px solid var(--accent); outline-offse
   .iv-ai-field:hover { background: rgba(103, 232, 249, 0.24); }
 }
 .iv-ai-foot { border-top: 1px solid rgba(148, 163, 184, 0.14); padding: 9px 11px 10px; display: flex; flex-direction: column; gap: 8px; }
-.iv-ai-foot p { margin: 0; font-size: 11px; color: #94a3b8; }
+.iv-ai-foot p { margin: 0; font-size: 12px; color: #94a3b8; }
 .iv-ai-foot .iv-ai-actions { padding: 0; border: 0; }
 
 /* ── From the documents ── */
 .iv-ev { display: flex; flex-direction: column; gap: 10px; }
 .iv-ev-top { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
-.iv-ev-top h3 { margin: 0; font-size: 10.5px; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; color: var(--faint); }
-.iv-ev-top span { font-size: 11.5px; color: var(--faint); }
+.iv-ev-top h3 { margin: 0; font-size: 12px; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; color: var(--faint); }
+.iv-ev-top span { font-size: 12px; color: var(--faint); }
 .iv-ev-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .iv-ev-card {
   display: flex;
@@ -940,7 +924,7 @@ input:focus-visible + .iv-drop { outline: 2px solid var(--accent); outline-offse
 .iv-ev-file.is-inline { background: var(--accent-soft); color: var(--iv-accent-ink); }
 .iv-ev-name { display: flex; flex-direction: column; min-width: 0; }
 .iv-ev-name b { font-size: 12.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.iv-ev-name small { font-size: 11.5px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.iv-ev-name small { font-size: 12px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .iv-ev-quote {
   margin: 0;
   padding: 2px 0 2px 12px;
@@ -960,7 +944,7 @@ input:focus-visible + .iv-drop { outline: 2px solid var(--accent); outline-offse
   padding: 0 8px 0 4px;
   border-radius: 999px;
   border: 1px solid var(--iv-line-2);
-  font-size: 11px;
+  font-size: 12px;
   color: var(--iv-ink-2);
 }
 .iv-ev-dot { display: grid; place-items: center; width: 15px; height: 15px; border-radius: 50%; background: var(--iv-line-2); font-size: 9px; font-weight: 800; line-height: 1; }
@@ -971,7 +955,7 @@ input:focus-visible + .iv-drop { outline: 2px solid var(--accent); outline-offse
 .iv-ev-signals li.is-unable { color: var(--unable-text); border-color: color-mix(in srgb, var(--unable) 40%, transparent); }
 .iv-ev-signals li.is-unable .iv-ev-dot { background: var(--unable); color: #3b2600; }
 .iv-ev-cite { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding-top: 10px; border-top: 1px dashed var(--iv-line-2); }
-.iv-ev-cite > span { font-size: 11.5px; color: var(--faint); margin-right: 2px; }
+.iv-ev-cite > span { font-size: 12px; color: var(--faint); margin-right: 2px; }
 .iv-ev-cite-btn {
   height: 28px;
   display: inline-flex;
@@ -1000,7 +984,7 @@ input:focus-visible + .iv-drop { outline: 2px solid var(--accent); outline-offse
 .iv-ev-advisories li.is-fail { border-color: var(--fail); color: var(--fail-text); }
 .iv-ev-advisories li.is-unable { border-color: var(--unable); color: var(--unable-text); }
 .iv-ev-empty { margin: 0; padding: 12px; border-radius: 12px; border: 1px dashed var(--iv-line-2); font-size: 12.5px; color: var(--muted); text-align: center; }
-.iv-ev-notice { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 11.5px; color: var(--faint); }
+.iv-ev-notice { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 12px; color: var(--faint); }
 .iv-ev-loading { display: flex; flex-direction: column; gap: 6px; padding: 12px; border-radius: 12px; border: 1px solid var(--iv-line); }
 .iv-ev-loading i { height: 9px; border-radius: 5px; background: linear-gradient(90deg, var(--iv-line) 0%, var(--iv-line-2) 50%, var(--iv-line) 100%); background-size: 200% 100%; animation: iv-shimmer 1.2s linear infinite; }
 .iv-ev-loading i:nth-child(2) { width: 85%; }
@@ -1055,8 +1039,8 @@ textarea.iv-input { resize: vertical; }
 
 .iv-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .iv-field-l { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-size: 12.5px; font-weight: 600; color: var(--ink); }
-.iv-field-l em { font-style: normal; font-size: 10.5px; font-weight: 600; letter-spacing: 0.04em; color: var(--faint); }
-.iv-field-hint { font-size: 11.5px; color: var(--faint); }
+.iv-field-l em { font-style: normal; font-size: 12px; font-weight: 600; letter-spacing: 0.04em; color: var(--faint); }
+.iv-field-hint { font-size: 12px; color: var(--faint); }
 .iv-field.is-changed .iv-input { border-color: var(--accent); background: var(--accent-soft); }
 .iv-field.is-changed .iv-field-hint { color: var(--iv-accent-ink); }
 .iv-field-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
@@ -1129,14 +1113,14 @@ textarea.iv-input { resize: vertical; }
 /* Steps (Write, Review) */
 .iv-steps { display: flex; gap: 8px; margin: 0 20px 14px; padding: 0; list-style: none; }
 .iv-steps li { display: flex; align-items: center; gap: 7px; flex: 1; padding: 7px 10px; border-radius: 10px; background: var(--iv-inset); font-size: 12.5px; font-weight: 500; color: var(--muted); }
-.iv-steps span { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--iv-line-2); color: var(--ink); font-size: 11px; font-weight: 700; }
+.iv-steps span { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--iv-line-2); color: var(--ink); font-size: 12px; font-weight: 700; }
 .iv-steps li.is-on { background: var(--accent-soft); color: var(--iv-accent-ink); }
 .iv-steps li.is-on span { background: var(--accent); color: var(--on-accent); }
 .iv-steps li.is-done span { background: var(--iv-accent-line); }
 
 /* One-tap reasons from the open findings */
 .iv-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: -4px; }
-.iv-chips > span { font-size: 11.5px; color: var(--faint); margin-right: 2px; }
+.iv-chips > span { font-size: 12px; color: var(--faint); margin-right: 2px; }
 .iv-chip {
   display: inline-flex;
   align-items: center;
@@ -1155,7 +1139,7 @@ textarea.iv-input { resize: vertical; }
   white-space: nowrap;
   transition: border-color 0.15s ease, background-color 0.15s ease, transform 160ms var(--ease-out);
 }
-.iv-chip b { font-size: 11px; color: var(--iv-accent-ink); }
+.iv-chip b { font-size: 12px; color: var(--iv-accent-ink); }
 .iv-chip:active { transform: scale(0.97); }
 @media (hover: hover) and (pointer: fine) {
   .iv-chip:hover { border-style: solid; border-color: var(--iv-accent-line); background: var(--accent-soft); }
@@ -1180,7 +1164,7 @@ textarea.iv-input { resize: vertical; }
 .iv-diff { width: 100%; border-collapse: collapse; font-size: 12.5px; }
 .iv-diff tr > * { border-bottom: 1px solid var(--iv-line); }
 .iv-diff caption { text-align: left; padding-bottom: 6px; font-size: 12.5px; font-weight: 600; }
-.iv-diff th { padding: 7px 10px; background: var(--iv-inset); text-align: left; font-size: 10.5px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--faint); }
+.iv-diff th { padding: 7px 10px; background: var(--iv-inset); text-align: left; font-size: 12px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--faint); }
 .iv-diff td { padding: 8px 10px; overflow-wrap: anywhere; }
 .iv-diff .is-before { color: var(--fail-text); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--fail) 50%, transparent); }
 .iv-diff .is-after { color: var(--pass-text); font-weight: 600; }
@@ -1199,97 +1183,66 @@ textarea.iv-input { resize: vertical; }
   .iv-chip:active { transform: none; }
 }
 
-/* ══ Atmosphere ═════════════════════════════════════════════════════════
-   Soft colour so the desk does not feel flat: drifting light behind the
-   paper, a gradient edge on the paper, glowing status, gradient badges and
-   a gradient ring on the open note. Still the same layout and palette. */
+/* ══ Calm finish ═══════════════════════════════════════════════════════
+   Flat surfaces with colour only where it means something: the status
+   edge on each note, the status badges and the primary action. */
 .invoice-review > .iv-top,
 .invoice-review > .iv-desk { position: relative; z-index: 1; }
-/* The drifting light now lives behind every page (atmosphere.css); the desk keeps its dot grid. */
-.iv-desk-bg { z-index: 0; inset: 0; opacity: 1; -webkit-mask: none; mask: none; background: none; }
-.iv-desk-bg::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background-image: radial-gradient(var(--iv-line-2) 1px, transparent 1.2px);
-  background-size: 22px 22px;
-  opacity: 0.45;
-  -webkit-mask: radial-gradient(ellipse at 50% 30%, #000 25%, transparent 75%);
-  mask: radial-gradient(ellipse at 50% 30%, #000 25%, transparent 75%);
-}
+.iv-desk-bg { display: none; }
 
-/* The paper: a gradient top edge and a faint wash under the header */
-.iv-paper {
-  background:
-    linear-gradient(180deg, color-mix(in srgb, var(--accent) 6%, var(--iv-paper)) 0, var(--iv-paper) 260px),
-    var(--iv-paper);
-}
-.iv-paper::after {
-  height: 5px;
-  background: linear-gradient(90deg, #0e7490 0%, #22d3ee 30%, #34d399 65%, #fbbf24 100%);
-}
+.iv-paper::after { height: 3px; background: var(--accent); }
 
-/* The shield glows in the claim's colour */
-.iv-sentinel { position: relative; }
-.iv-sentinel::before {
-  content: '';
-  position: absolute;
-  z-index: -1;
-  top: -10px;
-  left: 50%;
-  width: 150px;
-  height: 130px;
-  transform: translateX(-50%);
-  border-radius: 50%;
-  background: radial-gradient(closest-side, color-mix(in srgb, var(--glow, var(--accent)) 22%, transparent), transparent);
-  pointer-events: none;
+/* ── Soft status colours in the findings column ─────────────────────────
+   A pale wash of the status colour with darker text in the same hue, and
+   always an icon and a word beside it: never colour alone. */
+.invoice-review {
+  --tone-fail: var(--fail);
+  --tone-review: var(--review);
+  --tone-unable: var(--unable);
+  --tone-pass: var(--pass);
+  --tone-na: #94a3b8;
 }
-.iv-sentinel:has(b.is-fail) { --glow: var(--fail); }
-.iv-sentinel:has(b.is-unable) { --glow: var(--unable); }
-.iv-sentinel:has(b.is-pass) { --glow: var(--pass); }
-.iv-head { position: relative; z-index: 0; }
+.iv-margin :is(.is-fail) { --tone: var(--tone-fail); --tone-ink: var(--fail-text); }
+.iv-margin :is(.is-review) { --tone: var(--tone-review); --tone-ink: var(--review-text); }
+.iv-margin :is(.is-unable) { --tone: var(--tone-unable); --tone-ink: var(--unable-text); }
+.iv-margin :is(.is-pass) { --tone: var(--tone-pass); --tone-ink: var(--pass-text); }
+.iv-margin :is(.is-na) { --tone: var(--tone-na); --tone-ink: var(--na-text); }
 
-/* Findings: gradient title, coloured edges, gradient badges, a gradient ring on the open note */
-.iv-margin-h h2 {
-  background: linear-gradient(90deg, var(--ink), var(--iv-accent-ink));
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
+.iv-group-h .result-word {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px 4px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--tone) 13%, transparent);
+  color: var(--tone-ink);
 }
-.iv-note.is-fail { box-shadow: inset 3px 0 0 var(--fail), var(--iv-shadow); }
-.iv-note.is-unable { box-shadow: inset 3px 0 0 var(--unable), var(--iv-shadow); }
-.iv-note.is-review { box-shadow: inset 3px 0 0 var(--accent), var(--iv-shadow); }
-.iv-note.is-done { box-shadow: inset 3px 0 0 var(--iv-accent-line), var(--iv-shadow); }
-.iv-note[data-expanded='true'] {
-  border-color: transparent;
-  background:
-    linear-gradient(var(--surface), var(--surface)) padding-box,
-    linear-gradient(140deg, var(--accent), #34d399 55%, #fbbf24) border-box;
-  box-shadow: 0 0 0 4px var(--accent-soft), 0 22px 44px -22px rgba(14, 116, 144, 0.5);
-}
-.iv-nb.is-fail { background: linear-gradient(140deg, #f87171, #dc2626); }
-.iv-nb.is-unable { background: linear-gradient(140deg, #fcd34d, #f59e0b); }
-.iv-nb.is-review { background: linear-gradient(140deg, #22d3ee, #0e7490); }
-.iv-nb.is-pass { background: linear-gradient(140deg, #34d399, #059669); }
-.iv-note.is-done .iv-nb { background: linear-gradient(140deg, #22d3ee, #0e7490); color: #ffffff; }
-.iv-fix {
-  background: linear-gradient(135deg, var(--accent-soft), color-mix(in srgb, #34d399 9%, transparent));
-}
-.iv-fn.is-fail { background: linear-gradient(140deg, #f87171, #dc2626); }
-.iv-fn.is-unable { background: linear-gradient(140deg, #fcd34d, #f59e0b); }
+.iv-group-h .result-word svg { flex: none; }
 
-/* The decision dock: a deeper gradient and a lit top edge */
-.iv-decide-in {
-  background: linear-gradient(120deg, rgba(15, 23, 42, 0.94), rgba(30, 41, 82, 0.92));
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), var(--iv-shadow-lg);
+.iv-note:is(.is-fail, .is-review, .is-unable, .is-pass, .is-na) {
+  background: color-mix(in srgb, var(--tone) 6%, var(--iv-card));
+  border-color: color-mix(in srgb, var(--tone) 22%, var(--iv-line));
+  box-shadow: var(--iv-shadow);
 }
-[data-theme='dark'] .iv-decide-in { background: linear-gradient(120deg, rgba(2, 6, 16, 0.94), rgba(18, 26, 58, 0.94)); }
-.iv-dbtn.is-primary:not([disabled]) { background: linear-gradient(120deg, #22d3ee, #67e8f9 55%, #6ee7b7); }
-.iv-btn.is-primary:not([disabled]) { background: linear-gradient(120deg, var(--accent), color-mix(in srgb, var(--accent) 70%, #34d399)); }
+.iv-note.is-done { background: var(--iv-card); border-color: var(--iv-line); }
+.iv-note[data-expanded='true'] { border-color: color-mix(in srgb, var(--tone, var(--accent)) 45%, var(--iv-line)); box-shadow: var(--iv-shadow-lg); }
+.iv-nb:is(.is-fail, .is-review, .is-unable, .is-pass, .is-na) {
+  background: color-mix(in srgb, var(--tone) 16%, var(--iv-card));
+  color: var(--tone-ink);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tone) 35%, transparent);
+}
+.iv-note.is-done .iv-nb { background: var(--accent-soft); color: var(--review-text); box-shadow: none; }
+.iv-fn.is-fail { background: var(--fail); }
+.iv-fn.is-unable { background: var(--unable); }
+.iv-fix { background: var(--accent-soft); }
 
-@media (prefers-reduced-motion: reduce) {
-}
+.iv-decide-in { background: rgba(15, 23, 42, 0.96); box-shadow: var(--iv-shadow-lg); }
+[data-theme='dark'] .iv-decide-in { background: rgba(2, 6, 16, 0.96); }
+.iv-dbtn.is-primary:not([disabled]) { background: #22d3ee; }
+.iv-btn.is-primary:not([disabled]) { background: var(--accent); }
 
 /* The claim ID is the title; the provider leads the line under it. */
 .iv-head h1.iv-claim-id { letter-spacing: -0.02em; overflow-wrap: anywhere; }
 .iv-provider { font-weight: 600; color: var(--iv-paper-ink); }
+
+.iv-saw { display: flex; flex-direction: column; gap: 6px; }

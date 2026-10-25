@@ -2,6 +2,7 @@ import { useEffect, useRef, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import type { CardRuleResult, ClaimCardData, ClaimStatus } from '../api/claimCards';
 import type { WorkflowState } from '../api/workflow';
+import StatusIcon from './StatusIcon';
 import '../styles/claim-card.css';
 
 // ── ClaimCard ──────────────────────────────────────────────────────────────
@@ -14,6 +15,18 @@ const STATUS_CLASS: Record<ClaimStatus, string> = {
   'Unable to assess': 'is-unable',
   'Needs review': 'is-review',
   Passed: 'is-passed',
+};
+
+// The strip's icon follows its colour: the same shapes the findings use.
+const STRIP_ICON: Record<string, CardRuleResult> = {
+  'is-failed': 'FAIL',
+  'is-unable': 'UNABLE',
+  'is-review': 'REVIEW',
+  'is-passed': 'PASS',
+  'is-passed is-decided': 'PASS',
+  'is-failed is-decided': 'FAIL',
+  'is-unable is-decided': 'UNABLE',
+  'is-review is-decided': 'REVIEW',
 };
 
 // Once a reviewer has acted, the strip shows where the claim stands, not the rule result.
@@ -54,6 +67,7 @@ export default function ClaimCard({ claim, to, workflowState }: { claim: ClaimCa
       {/* Pointer light. An empty layer, so updating it every frame re-styles nothing else. */}
       <div className="cg-card-light" aria-hidden="true" />
       <div className="cg-card-strip" aria-hidden="true">
+        <StatusIcon result={STRIP_ICON[decision?.className ?? STATUS_CLASS[claim.status]]} size={15} />
         <span>{decision?.word ?? claim.status}</span>
       </div>
 

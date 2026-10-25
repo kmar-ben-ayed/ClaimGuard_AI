@@ -410,7 +410,7 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
               </ul>
             )}
           </section>
-          <button type="button" className="ov-btn" onClick={() => onNavigate('review-queue')}>Open review queue</button>
+          <button type="button" className="ov-btn" onClick={() => onNavigate('claims')}>Open claims to review</button>
         </div>
       </section>
 

@@ -6,6 +6,7 @@ import './index.css'
 import './styles/tokens.css'
 import './styles/topbar.css'
 import './styles/atmosphere.css'
+import './styles/blobby.css'
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>

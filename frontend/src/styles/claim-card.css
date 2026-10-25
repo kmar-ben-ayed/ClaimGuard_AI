@@ -72,8 +72,10 @@
 
 .cg-card-strip {
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
+  gap: 10px;
   background: var(--strip);
   color: var(--strip-text);
 }
@@ -297,6 +299,25 @@
 .cg-card.is-decided.is-failed { --strip: #7f1d1d; --strip-text: #ffffff; }
 .cg-card.is-decided.is-unable { --strip: #b45309; --strip-text: #ffffff; }
 .cg-card.is-decided.is-review { --strip: #0e7490; --strip-text: #ffffff; }
+
+/* Soft strips: a pale wash of the status colour with dark text in the same hue, and the
+   status icon above the word. A reviewer's decision gets a deeper wash. --strip stays the
+   full colour for the pointer light on the card's edge. */
+.cg-card { --tone-ink: var(--fail-text); }
+.cg-card.is-unable { --tone-ink: var(--unable-text); }
+.cg-card.is-review { --tone-ink: var(--review-text); }
+.cg-card.is-passed { --tone-ink: var(--pass-text); }
+.cg-card.is-failed { --strip: var(--fail); }
+.cg-card.is-decided.is-passed { --strip: var(--pass); }
+.cg-card.is-decided.is-failed { --strip: var(--fail); }
+.cg-card.is-decided.is-unable { --strip: var(--unable); }
+.cg-card.is-decided.is-review { --strip: var(--review); }
+.cg-card-strip {
+  background: color-mix(in srgb, var(--strip) 14%, var(--surface));
+  color: var(--tone-ink);
+  border-right: 1px solid color-mix(in srgb, var(--strip) 28%, transparent);
+}
+.cg-card.is-decided .cg-card-strip { background: color-mix(in srgb, var(--strip) 26%, var(--surface)); }
 
 /* The claim ID is the card title; the provider leads the line under it. */
 .cg-card-claim { font-size: 26px; letter-spacing: 0; font-variant-numeric: lining-nums; overflow-wrap: anywhere; }

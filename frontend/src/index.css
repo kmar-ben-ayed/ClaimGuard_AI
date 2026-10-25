@@ -321,18 +321,6 @@ code, kbd, samp {
   font-feature-settings: 'tnum' 1;
 }
 
-/* Section label used across panels: one definition instead of a dozen
-   hand-rolled uppercase spans. */
-.sc-label {
-  font-family: var(--font-sans);
-  font-size: 0.6875rem;
-  font-weight: 700;
-  letter-spacing: var(--tracking-label);
-  text-transform: uppercase;
-  color: var(--text-tertiary);
-  line-height: 1.2;
-}
-
 button, input, select, textarea {
   font: inherit;
 }
@@ -376,29 +364,9 @@ button, input, select, textarea {
   50% { opacity: 0.85; transform: scale(0.98); }
 }
 
-@keyframes sentinel-breathe {
-  0%, 100% { opacity: 0.6; }
-  50% { opacity: 1; }
-}
-
 @keyframes sentinel-orbit {
   from { transform: rotate(0deg); }
   to { transform: rotate(360deg); }
-}
-
-@keyframes sentinel-orbit-reverse {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(-360deg); }
-}
-
-@keyframes sentinel-glow-pulse {
-  0%, 100% { filter: drop-shadow(0 0 6px currentColor); opacity: 1; }
-  50% { filter: drop-shadow(0 0 16px currentColor); opacity: 0.9; }
-}
-
-@keyframes sentinel-scan-sweep {
-  0% { stroke-dashoffset: 0; }
-  100% { stroke-dashoffset: -300; }
 }
 
 @keyframes fade-in-up {
@@ -414,16 +382,6 @@ button, input, select, textarea {
 @keyframes slide-in-right {
   from { opacity: 0; transform: translateX(20px); }
   to { opacity: 1; transform: translateX(0); }
-}
-
-@keyframes progress-fill {
-  from { width: 0%; }
-  to { width: var(--fill-width); }
-}
-
-@keyframes count-up {
-  from { opacity: 0; transform: translateY(4px); }
-  to { opacity: 1; transform: translateY(0); }
 }
 
 @keyframes shimmer {
@@ -1304,7 +1262,7 @@ div:has(> div > .data-table) {
 .page-shell h1,
 .dashboard-shell h1,
 .claim-review-title {
-  font-family: 'Syne', 'Plus Jakarta Sans', var(--font-display) !important;
+  font-family: var(--font-heading) !important;
   font-weight: 800 !important;
   text-transform: uppercase !important;
   letter-spacing: -0.02em !important;
@@ -1369,7 +1327,7 @@ div:has(> div > .data-table) {
 .auth-content h2,
 .auth-content label { color: var(--text-primary) !important; }
 .auth-content h1 {
-  font-family: 'Syne', 'Plus Jakarta Sans', var(--font-display) !important;
+  font-family: var(--font-heading) !important;
   font-weight: 800 !important;
   text-transform: uppercase !important;
   letter-spacing: -0.02em !important;
@@ -1501,17 +1459,8 @@ div:has(> div > .data-table) {
 .context-note { margin: 0; padding: 11px 16px 14px; border-top: 1px solid var(--border); color: var(--text-secondary); font-size: 0.75rem; line-height: 1.5; }
 .activity-list { padding: 12px 16px 2px; }
 
-.review-queue-summary { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 
-@media (max-width: 760px) {
-  .review-queue-heading { flex-direction: column; align-items: stretch !important; gap: 14px; }
-  .review-queue-heading > div:last-child { flex-wrap: wrap; }
-  .review-queue-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
 
-@media (max-width: 480px) {
-  .review-queue-summary { grid-template-columns: minmax(0, 1fr); }
-}
 
 /* Single-column vertical flow throughout — no multi-column feature grids. */
 .landing-shell { position: relative; z-index: 0; overflow: clip; }
@@ -2256,7 +2205,7 @@ div:has(> div > .data-table) {
   transform: translate(-50%, -50%);
   width: 100%;
   text-align: center;
-  font-family: 'Syne', var(--font-display);
+  font-family: var(--font-heading);
   font-weight: 800;
   font-size: clamp(3rem, 10vw, 9rem);
   letter-spacing: 0.2em;
@@ -2442,10 +2391,7 @@ div:has(> div > .data-table) {
 .sc-spin-badge .sc-spin-ring {
   position: absolute;
   inset: 0;
-  animation: sc-rotate 15s linear infinite;
 }
-
-@keyframes sc-rotate { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
 
 @keyframes sc-bounce-down {
   0%, 100% { transform: translateY(0); }
@@ -2453,22 +2399,6 @@ div:has(> div > .data-table) {
 }
 
 /* Floating animation for overlay cards */
-@keyframes sc-float {
-  0%, 100% { transform: translateY(0); }
-  50% { transform: translateY(-10px); }
-}
-
-.sc-float-slow { animation: sc-float 6s ease-in-out infinite; }
-.sc-float-fast { animation: sc-float 4s ease-in-out infinite; }
-
-/* Gradient text accent */
-.sc-gradient-text {
-  background: linear-gradient(135deg, #0891b2 0%, #4facfe 100%);
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
-  color: transparent;
-}
 
 /* Capsule badge with avatars embedded in headlines */
 .sc-inline-pill {
@@ -2569,11 +2499,6 @@ div:has(> div > .data-table) {
 
 .sc-eyebrow .sc-dot { display: none; }
 
-@keyframes sc-pulse {
-  0%, 100% { opacity: 1; transform: scale(1); }
-  50% { opacity: 0.5; transform: scale(0.82); }
-}
-
 /* Hairline social/action buttons */
 .sc-ghost-btn {
   display: inline-flex;
@@ -2602,14 +2527,14 @@ div:has(> div > .data-table) {
 
 /* Headings: geometric, high-contrast, uppercase for hero titles */
 .sc-title {
-  font-family: 'Plus Jakarta Sans', var(--font-display);
+  font-family: var(--font-heading);
   font-weight: 800;
   letter-spacing: -0.03em;
   color: var(--text-primary);
 }
 
 .sc-title-caps {
-  font-family: 'Syne', 'Plus Jakarta Sans', var(--font-display);
+  font-family: var(--font-heading);
   font-weight: 800;
   text-transform: uppercase;
   letter-spacing: -0.02em;
@@ -2804,52 +2729,6 @@ div:has(> div > .data-table) {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-subtle);
   background: var(--card-bg);
-}
-
-/* ── Glass Cards ─────────────────────────────────────────────────────── */
-.sc-card {
-  background: var(--card-bg);
-  backdrop-filter: var(--card-blur);
-  -webkit-backdrop-filter: var(--card-blur);
-  border: 1px solid var(--card-border);
-  border-radius: var(--r-xs);
-  box-shadow: var(--edge-light), var(--card-shadow);
-  transition: all 0.2s ease;
-}
-
-.sc-card:hover {
-  background: var(--card-bg-hover);
-  border-color: var(--card-border-hover);
-  box-shadow: var(--edge-light), var(--card-shadow-md);
-  transform: translateY(-2px);
-}
-
-.sc-card-padded {
-  padding: 20px;
-}
-
-.sc-card-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 16px 20px;
-  border-bottom: 1px solid var(--border);
-}
-
-.sc-card-body {
-  padding: 20px;
-}
-
-.sc-card-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 14px 20px;
-  border-top: 1px solid var(--border);
-  background: rgba(15,23,42,0.02);
-  border-radius: 0 0 var(--r-lg) var(--r-lg);
 }
 
 /* ── Data Tables ─────────────────────────────────────────────────────── */

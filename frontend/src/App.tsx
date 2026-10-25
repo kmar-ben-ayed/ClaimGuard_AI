@@ -11,6 +11,7 @@ import Dock, { DockIcons, type DockItem } from './components/Dock';
 import ClaimGuardCursor from './components/ClaimGuardCursor';
 import NotificationsMenu from './components/NotificationsMenu';
 import LiveStatus from './components/LiveStatus';
+import BlobBuddy from './components/BlobBuddy';
 import ShieldLoader from './components/ShieldLoader';
 import { useTheme, type ThemeMode } from './hooks/useTheme';
 import { getIngestedClaims } from './api/claims';
@@ -20,7 +21,6 @@ const AcceptInvitation = lazy(() => import('./pages/AcceptInvitation'));
 const Landing = lazy(() => import('./pages/Landing'));
 const Dashboard = lazy(() => import('./pages/Dashboard'));
 const Claims = lazy(() => import('./pages/Claims'));
-const ReviewQueue = lazy(() => import('./pages/ReviewQueue'));
 const ClaimReview = lazy(() => import('./pages/ClaimReview'));
 const Runs = lazy(() => import('./pages/Runs'));
 const AuditTrail = lazy(() => import('./pages/AuditTrail'));
@@ -42,7 +42,6 @@ type Page =
   | 'dashboard'
   | 'claims'
   | 'claim-review'
-  | 'review-queue'
   | 'runs'
   | 'audit'
   | 'ingest'
@@ -56,7 +55,6 @@ const DOCK_GROUPS: DockItem[][] = [
   [
     { key: 'dashboard', label: 'Overview', icon: DockIcons.home },
     { key: 'claims', label: 'Claims', icon: DockIcons.file },
-    { key: 'review-queue', label: 'Review Queue', icon: DockIcons.task },
   ],
   [
     { key: 'runs', label: 'Runs', icon: DockIcons.play },
@@ -75,7 +73,6 @@ const BREADCRUMB_ROOTS: Partial<Record<Page, string>> = {
   dashboard: 'Workspace',
   claims: 'Workspace',
   'claim-review': 'Workspace',
-  'review-queue': 'Workspace',
   runs: 'Workflow',
   audit: 'Workflow',
   ingest: 'Workflow',
@@ -89,7 +86,6 @@ const BREADCRUMB_LABELS: Partial<Record<Page, string>> = {
   dashboard: 'Overview',
   claims: 'Claims',
   'claim-review': 'Claim review',
-  'review-queue': 'Review queue',
   runs: 'Runs',
   audit: 'Audit trail',
   ingest: 'Ingest data',
@@ -459,7 +455,6 @@ function ProfilePage({ theme, onSetTheme }: { theme: ThemeMode; onSetTheme: (m: 
 const PAGE_PATHS: Partial<Record<Page, string>> = {
   dashboard: '/app/dashboard',
   claims: '/app/claims',
-  'review-queue': '/app/review-queue',
   runs: '/app/runs',
   audit: '/app/audit',
   ingest: '/app/ingest',
@@ -540,6 +535,7 @@ function WorkspaceLayout({
   return (
     <>
       <SearchModal open={searchOpen} onClose={() => setSearchOpen(false)} onNavigate={onNavigate} />
+      <BlobBuddy page={currentPage} onSearch={() => setSearchOpen(true)} onNavigate={(page) => onNavigate(page)} />
       <div
         className={currentPage === 'claim-review' ? 'workspace-shell claim-review-workspace' : 'workspace-shell'}
         style={{ height: '100vh', overflow: 'hidden', fontFamily: 'var(--font-sans)', background: 'var(--canvas-atmosphere)' }}
@@ -686,7 +682,8 @@ function AppRoutes() {
         <Route path="dashboard" element={<LazyPage><Dashboard onNavigate={navigatePage} /></LazyPage>} />
         <Route path="claims" element={<LazyPage><Claims onNavigate={navigatePage} /></LazyPage>} />
         <Route path="claims/:claimId" element={<LazyPage><ClaimReviewRoute onNavigate={navigatePage} /></LazyPage>} />
-        <Route path="review-queue" element={<LazyPage><ReviewQueue onNavigate={navigatePage} /></LazyPage>} />
+        {/* The review queue was folded into Claims; old links land there. */}
+        <Route path="review-queue" element={<Navigate to="/app/claims" replace />} />
         <Route path="runs" element={<LazyPage><Runs /></LazyPage>} />
         <Route path="audit" element={<LazyPage><AuditTrail /></LazyPage>} />
         <Route path="ingest" element={<RoleRequired page="ingest"><LazyPage><Ingest onNavigate={navigatePage} /></LazyPage></RoleRequired>} />

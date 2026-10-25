@@ -27,14 +27,14 @@ docker compose exec backend cat /run/claimguard/admin_password
 ### Optional: turn on the AI features
 
 Without an LLM key everything works, but explanations come from the deterministic fallback and
-new rules cannot be drafted on the **Rules** page. To use a real model, create a file named `.env`
-in the project folder (next to `docker-compose.yml`, **not** in `backend\`):
+new rules cannot be drafted on the **Rules** page. To use a real model, put your key in
+`backend\.env` (the same file the manual setup below uses; Docker Compose reads it too):
 
 ```powershell
-notepad .env
+notepad backend\.env
 ```
 
-Notepad asks to create the file: answer yes, paste these three lines with your own key, save and close:
+If Notepad asks to create the file, answer yes. Add these three lines with your own key, save and close:
 
 ```
 OPENAI_API_KEY=<your key>
@@ -52,7 +52,9 @@ RULE_FULL_LANGUAGE_FALLBACK=false
 
 Any OpenAI-compatible provider works. For OpenAI itself use `OPENAI_BASE_URL=https://api.openai.com/v1`,
 a model such as `gpt-4o-mini`, **and** `RULE_DRAFTER_MODEL=gpt-4o-mini`: the default drafter only exists
-on NVIDIA. The file is ignored by Git, so the key is never committed.
+on NVIDIA. The file is ignored by Git, so the key is never committed. The defaults Compose uses
+without it are in `backend\compose.env`; Compose's own database, audit-key and admin settings
+always win over anything in `backend\.env`.
 Then start (or restart) the app:
 
 ```powershell

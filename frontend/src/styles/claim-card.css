@@ -291,3 +291,13 @@
     transform: none;
   }
 }
+
+/* A decided claim: deeper strip colours than the rule-result ones, so "Rejected" never reads as "Failed". */
+.cg-card.is-decided.is-passed { --strip: #047857; --strip-text: #ffffff; }
+.cg-card.is-decided.is-failed { --strip: #7f1d1d; --strip-text: #ffffff; }
+.cg-card.is-decided.is-unable { --strip: #b45309; --strip-text: #ffffff; }
+.cg-card.is-decided.is-review { --strip: #0e7490; --strip-text: #ffffff; }
+
+/* The claim ID is the card title; the provider leads the line under it. */
+.cg-card-claim { font-size: 26px; letter-spacing: 0; font-variant-numeric: lining-nums; overflow-wrap: anywhere; }
+.cg-card-from { font-weight: 600; color: var(--ink); }

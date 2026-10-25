@@ -22,6 +22,10 @@
 # with no route outside, accepts only TLS connections from the API and the schema owner on that
 # network (backend/docker/pg_hba.conf), and logs every connection and schema change (P3.1);
 # base images are pinned by digest.
+#
+# AI settings: defaults in backend/compose.env; your OPENAI_API_KEY and any changes go in
+# backend/.env, which overrides them. The API reads only its AI and app settings from that
+# file: database logins and keys always come from the secret volumes.
 
 name: claimguard
 
@@ -135,6 +139,12 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
+    # Optional: AI explanations and rule drafting (the app works without them). Defaults in
+    # backend/compose.env; your key and any changes go in backend/.env, which overrides them.
+    env_file:
+      - path: ./backend/compose.env
+      - path: ./backend/.env
+        required: false
     environment:
       # Keys and the app login's password come from /run/claimguard (docker/start.py fills them in).
       CLAIMGUARD_SECRETS_DIR: /run/claimguard
@@ -146,13 +156,19 @@ services:
       CLAIMGUARD_REQUIRE_ADMIN_TWO_STEP: ${CG_REQUIRE_ADMIN_TWO_STEP:-false}
       # Only the TLS proxy (profile "tls") may set X-Forwarded-For / -Proto.
       CLAIMGUARD_TRUSTED_PROXIES: ${CG_TRUSTED_PROXIES:-127.0.0.1,172.29.10.2}
-      # Optional: AI explanations and rule drafting (the app works without them).
-      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
-      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://integrate.api.nvidia.com/v1}
-      OPENAI_MODEL: ${OPENAI_MODEL:-meta/llama-3.2-11b-vision-instruct}
-      # Rule drafting, with the tested settings (backend/.env.example). The default drafter is on NVIDIA's endpoint.
-      RULE_DRAFTER_MODEL: ${RULE_DRAFTER_MODEL:-nvidia/nemotron-3-super-120b-a12b}
-      RULE_FULL_LANGUAGE_FALLBACK: ${RULE_FULL_LANGUAGE_FALLBACK:-false}
+      # backend/.env is also a local-development file: whatever it says about database logins and
+      # keys is blanked here, so the API never sees the schema owner's password and always uses the
+      # keys in /run/claimguard (docker/start.py fills these in from the secret volume).
+      MIGRATION_DATABASE_URL: ""
+      POSTGRES_PASSWORD: ""
+      CLAIMGUARD_MASTER_KEY: ""
+      CLAIMGUARD_MASTER_KEY_PREVIOUS: ""
+      CLAIMGUARD_MASTER_KEY_FILE: ""
+      CLAIMGUARD_AUDIT_CHECKPOINT_KEY: ""
+      CLAIMGUARD_AUDIT_CHECKPOINT_INITIALIZE: ""
+      INVITATION_OUTBOX_KEY: ""
+      ADMIN_PASSWORD: ""
+      CLAIMGUARD_AUTH_TOKENS: ""  # break-glass tokens are never picked up from a development .env
       # Requests handled at once before new ones get 503 (Phase 6).
       CLAIMGUARD_MAX_CONCURRENCY: ${CG_MAX_CONCURRENCY:-100}
       # A hard cap on AI model calls per hour (review E6); 0 = no cap.

@@ -225,7 +225,12 @@ export default function Claims({ onNavigate }: ClaimsProps) {
       ) : (
         <ClaimCardGrid>
           {visible.map((card) => (
-            <ClaimCard key={card.claimId} claim={card} to={`/app/claims/${encodeURIComponent(card.claimId)}`} />
+            <ClaimCard
+              key={card.claimId}
+              claim={card}
+              to={`/app/claims/${encodeURIComponent(card.claimId)}`}
+              workflowState={loaded.workflowStates[card.claimId]}
+            />
           ))}
         </ClaimCardGrid>
       )}

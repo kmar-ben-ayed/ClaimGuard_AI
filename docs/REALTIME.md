@@ -1,0 +1,177 @@
+# Real-time updates
+
+ClaimGuard pushes small events to signed-in browsers instead of making them poll: a draft
+moved on, a job made progress, a claim changed, the audit log grew. One WebSocket per tab
+carries every topic; a Server-Sent Events stream offers the same events to clients that cannot
+open a WebSocket.
+
+**Status:** the hub is in place: sign-in, topics, replay, limits, multi-process fan-out and
+outage handling, with the `system` topic (heartbeat and database state) so it can be used and
+tested on its own. The producers (rule drafting, jobs, review queue, audit tail) and the web
+app's hook arrive in later phases; each adds its events to the catalogue below.
+
+Try it from a terminal: `python src/ws_demo.py --email reviewer@example.org --topics queue`
+signs in, gets a ticket, subscribes and prints every event as a JSON line (`--sse` for the
+stream, `--resume <seq>` to replay, reconnects by itself).
+
+Code: `backend/src/api_app/realtime/` (`events.py` schemas and topics, `hub.py` fan-out,
+`routes.py` endpoints, `tickets.py`). Migration: `backend/db/migrations/0010_realtime.sql`.
+Tests: `backend/tests/realtime/`.
+
+## What an event may carry
+
+```json
+{"seq": 4212, "type": "workflow.changed", "ts": "2026-10-25T10:12:03.511+00:00", "claim_id": "CG-1", "data": {...}}
+```
+
+`seq` orders all stored events (it is `null` for a hub's own `system.*` messages); `claim_id`
+and `job_id` appear when they apply.
+
+**Events carry ids, statuses, counts and hashes only.** Never a patient or member id, a note, a
+reviewer's reason, explanation or rule text, an email or a name. The client refetches any detail
+over the authenticated REST API. This is enforced in code, not left to each producer:
+
+- every event type has a schema (`events.py`) that forbids undeclared fields;
+- a schema field can only be an id (`^[A-Za-z0-9._:-]{1,128}$`: no spaces, no `@`), a SHA-256,
+  a number, a flag, or one of a fixed set of lowercase words;
+- an event that does not fit, is on a wrong topic, or is larger than 2 KB is refused before it
+  is stored;
+- a test checks every registered schema for free-text fields, and another scans every stored
+  event and every frame sent during real use (sign-ins, uploads of real claims, sign-outs,
+  role changes) for personal data and secrets.
+
+## Signing in
+
+Browsers cannot put an `Authorization` header on a WebSocket, and the session cookie must not
+be enough on its own (another site's page could open a socket with it).
+
+1. The signed-in app asks `POST /api/v1/auth/ws-ticket` (cookie + CSRF token, or Bearer):
+   `{"ticket": "...", "expires_at": "...", "url": "/api/v1/ws"}`. The ticket is random (32
+   bytes), valid **30 seconds**, usable **once**, and bound to the account and the session it
+   came from. Only its SHA-256 is stored (`app.ws_tickets`). Break-glass tokens get none:
+   live updates need an account session. Budget: 120 tickets per 10 minutes per account and
+   per address.
+2. The app opens `wss://<api>/api/v1/ws`. The server refuses a handshake whose `Origin` is not
+   one of `CLAIMGUARD_CORS_ORIGINS` (API clients send no Origin and still need a ticket).
+3. Its first message, within 5 seconds, is `{"op": "auth", "ticket": "..."}`. The ticket is
+   never read from the URL, so it never reaches a log.
+
+An open socket re-checks its session every 25 seconds, and at once when a session ends
+anywhere (sign-out, sign out everywhere, password reset, role change, deactivation): it then
+closes with **4401**. The check does not touch the session's idle clock, so an open tab does not
+keep an idle session alive.
+
+## Protocol
+
+Client to server (one JSON object per message, at most 4 KB, at most 20 per second):
+
+| Message | Answer |
+|---|---|
+| `{"op": "auth", "ticket": "..."}` | `{"op": "welcome", "seq": 4211, "role": "reviewer", "topics": ["system"], "live": true}` |
+| `{"op": "subscribe", "topics": ["queue", "claim:CG-1"], "id": "1"}` | `{"op": "ack", "id": "1", "topics": [...granted], "refused": [{"topic", "code"}]}` |
+| `{"op": "unsubscribe", "topics": ["queue"]}` | `ack` |
+| `{"op": "resume", "last_seq": 4180}` | the stored events after 4180 on the subscribed topics, then live ones; or `resync` |
+| `{"op": "ping"}` | `{"op": "pong"}` |
+
+Server control messages: `welcome`, `ack`, `pong`, `error {code}` (`bad_message`,
+`unknown_op`), and `resync {reason, last_seq}`: refetch over REST, then carry on. Reasons:
+`too_old` (the missed events were pruned), `too_many` (more than 1,000 to replay),
+`backpressure` (this socket fell behind), `database_unavailable`.
+
+Close codes: **4401** not signed in, ticket invalid, or session ended · **4403** origin refused or
+role changed · **4429** too many sockets for this account (the oldest closes) · **1008** too many
+messages · **1009** message too large · **1012** server restarting · **1013** too many sockets on
+this server, or the database is unavailable: try again later.
+
+### SSE fallback
+
+`GET /api/v1/events/stream?topics=queue,claim:CG-1` signs in like any GET (session cookie with
+`withCredentials`, or Bearer), or with a ticket: `...&ticket=<ticket>`, because an `EventSource`
+cannot send headers. The ticket is the same single-use, 30-second one; ask for a new one before
+each reconnect. Uvicorn's own access log, which prints full URLs, is turned off; the app's
+structured access log records route groups only, so a ticket never reaches a log. It sends the
+same events (`id: <seq>`, `event: <type>`,
+`data: <envelope>`; control messages as `event: control`), a `: ping` comment every 15 seconds,
+and `retry: 3000`. It resumes from the `Last-Event-ID` header the browser sends by itself, and
+ends after `CLAIMGUARD_REALTIME_SSE_MAX_SECONDS` (300) so the session is re-checked on reconnect.
+A topic the role may not read refuses the whole request (403).
+
+## Topics
+
+| Topic | Who may subscribe | Notes |
+|---|---|---|
+| `system` | every role (always subscribed) | the hub's own state |
+| `queue` | auditor, reviewer, administrator | review queue changes |
+| `claim:<id>` | auditor, reviewer, administrator | one claim |
+| `jobs` | reviewer, administrator | only the subscriber's **own** jobs |
+| `audit` | auditor, reviewer, administrator | as `GET /audit/events` |
+| `rules.drafts` | administrator (with two-step when `CLAIMGUARD_REQUIRE_ADMIN_TWO_STEP` is on) | rule drafting |
+| `_internal` | nobody | the hubs' own signals |
+
+A refused subscription answers `forbidden`, `two_step_required`, `unknown_topic` or
+`too_many_topics` (at most 50 per socket).
+
+## Message catalogue
+
+| Type | Topic | Data | Stored |
+|---|---|---|---|
+| `system.database_unavailable` | `system` | `{}` | no (`seq: null`) |
+| `system.database_available` | `system` | `{}` | no |
+| `system.server_restarting` | `system` | `{}` (the socket then closes 1012) | no |
+| `system.heartbeat` | `system` | `{live}`: false while the hub cannot reach PostgreSQL. Every `CLAIMGUARD_REALTIME_HEARTBEAT_SECONDS` (25) | no |
+| `session.ended` | `_internal` | `{user_id?, session_hash?}`, never sent to a client | yes |
+
+Later phases add `draft.*`, `job.*`, `explanation.stage`, `workflow.changed`, `queue.counts`,
+`claim.updated`, `evaluation.updated`, `documents.changed`, `presence.changed`,
+`audit.appended` and `audit.verified`.
+
+## Fan-out, replay and retention
+
+- **Outbox.** A producer calls `events.publish(db, ...)` inside the transaction of the change it
+  describes: the event row and the change commit together or not at all, and `pg_notify` wakes
+  every API process at commit. An advisory lock makes commits follow `seq` order, so a hub that
+  reads "every row after the last seq I saw" never skips one.
+- **Hub.** Each process keeps one connection LISTENing on a thread (`claimguard-realtime` in
+  `pg_stat_activity`), reads new rows on every wake-up and every 2 seconds, and hands each to
+  the sockets whose topic, role and account match. No Redis or broker.
+- **Replay.** `resume {last_seq}` (or `Last-Event-ID`) sends the stored rows after it for the
+  socket's topics, before any live event, without duplicates.
+- **Retention.** Events older than `CLAIMGUARD_REALTIME_RETENTION_HOURS` (24), or beyond the
+  newest `CLAIMGUARD_REALTIME_MAX_EVENTS` (100,000), are pruned every 5 minutes, as are expired
+  tickets. A client further behind gets `resync`.
+
+## Outage
+
+When the listener loses PostgreSQL, every socket gets `system.database_unavailable` (the web app
+shows "Live updates paused"). The listener retries with backoff (1 s up to 30 s), reads every
+event it missed, then sends `system.database_available`. Nothing is lost: an event commits only
+with its change, and changes fail during an outage. Open sockets stay open; new tickets cannot
+be issued (503), so clients back off and retry.
+
+## Limits
+
+| Limit | Default | Setting |
+|---|---|---|
+| Sockets per process (WebSocket + SSE) | 200 | `CLAIMGUARD_REALTIME_MAX_SOCKETS` |
+| Sockets per account (per process) | 5, the oldest closes (4429) | `CLAIMGUARD_REALTIME_MAX_PER_ACCOUNT` |
+| Queue per socket | 256 messages, then dropped and replaced by one `resync` | `CLAIMGUARD_REALTIME_QUEUE` |
+| Message in / event out | 4 KB / 2 KB | fixed |
+| Messages in | 20 per second | fixed |
+| Session re-check | 25 s, and at once when a session ends | `CLAIMGUARD_REALTIME_SESSION_CHECK_SECONDS` |
+| `system.heartbeat` | every 25 s | `CLAIMGUARD_REALTIME_HEARTBEAT_SECONDS` |
+| Ping (WebSocket protocol) | every 25 s, closed after 20 s without an answer | uvicorn |
+
+Uvicorn counts every open socket against `limit_concurrency`, so `docker/start.py` sets it to
+`CLAIMGUARD_MAX_CONCURRENCY` (HTTP) **plus** the socket cap: open sockets never crowd out
+ordinary requests (`api_app.realtime.server_options`).
+
+## Deployment
+
+- **Local Docker:** the browser reaches the API directly on `:8000`, so a WebSocket goes
+  straight to uvicorn; nginx serves only the web app and needs no upgrade headers. The web
+  app's CSP `connect-src` must list the `ws(s)://` API origin (added in Phase 1 with the client).
+- **HTTPS proxy (Caddy, `--profile tls`):** Caddy upgrades WebSockets on `/api/*` by itself.
+  Phase 1 adds `flush_interval -1` for the SSE path and checks long-lived sockets through it.
+- **Same-origin nginx (optional):** a `location /api/` with `proxy_http_version 1.1`,
+  `proxy_set_header Upgrade $http_upgrade`, `proxy_set_header Connection "upgrade"`,
+  `proxy_read_timeout 1h`, and `proxy_buffering off` for the SSE stream.

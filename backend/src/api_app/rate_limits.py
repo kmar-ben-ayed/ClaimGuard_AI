@@ -37,6 +37,8 @@ BUDGETS = {
     "explanation": Budget(1000, 86400),
     "drafting": Budget(200, 86400),
     "login": Budget(20, 600),
+    # Live-update socket tickets: a reconnecting tab asks for one each time (backoff 1 s to 30 s).
+    "realtime": Budget(120, 600),
 }
 
 

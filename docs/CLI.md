@@ -239,6 +239,14 @@ python -m AI_agent.explain_rule_results --input outputs/predictions.jsonl --outp
 The CSV folder must hold `claims.csv`, `lines.csv`, `coverage.csv`, `authorizations.csv` and
 `attachments.csv`.
 
+Live updates from a terminal (WebSocket, or `--sse`; reconnects and resumes by itself):
+
+```powershell
+python src/ws_demo.py --email reviewer@example.org --topics queue,claim:CG-1
+python src/ws_demo.py --email admin@example.org --topics rules.drafts,audit --resume 4180
+python src/ws_demo.py --api https://claims.example.org --email auditor@example.org --topics audit --sse
+```
+
 ClamAV for upload scanning (optional), then set `CLAIMGUARD_CLAMAV_HOST=127.0.0.1:3310`:
 
 ```bash

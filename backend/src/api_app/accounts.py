@@ -15,6 +15,7 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 import os
 import re
 import secrets
@@ -24,7 +25,7 @@ import uuid
 from collections import OrderedDict, deque
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from functools import wraps
 
@@ -295,6 +296,9 @@ class UserStore:
         # token hash -> (when PostgreSQL last confirmed it, the user); memory only.
         self._grace: OrderedDict[str, tuple[float, dict[str, Any]]] = OrderedDict()
         self._grace_lock = threading.Lock()
+        # Called with (user_id=..., token_hash=...) after sessions end, so open sockets for them
+        # close at once (api_app.realtime); never allowed to fail the change that ended them.
+        self.on_sessions_ended: Callable[..., None] | None = None
 
     @staticmethod
     def _public(row) -> dict[str, Any]:
@@ -332,13 +336,18 @@ class UserStore:
             while len(self._grace) > MAX_GRACE_SESSIONS:
                 self._grace.popitem(last=False)
 
-    def _forget_sessions(self, *, token_hash: str | None = None, user_id: str | None = None) -> None:
+    def _forget_sessions(self, *, token_hash: str | None = None, user_id: str | None = None, ended: bool = True) -> None:
         with self._grace_lock:
             if token_hash is not None:
                 self._grace.pop(token_hash, None)
             if user_id is not None:
                 for key in [key for key, (_, user) in self._grace.items() if user["user_id"] == user_id]:
                     del self._grace[key]
+        if ended and self.on_sessions_ended is not None:
+            try:
+                self.on_sessions_ended(user_id=user_id, token_hash=token_hash)
+            except Exception:  # the session already ended; sockets also re-check it on their heartbeat
+                logging.getLogger(__name__).warning("Could not announce an ended session to open sockets")
 
     def recent_session_user(self, token: str) -> dict[str, Any] | None:
         """The user PostgreSQL confirmed for this session within SESSION_GRACE, else None.
@@ -535,7 +544,7 @@ class UserStore:
             (token_hash, now.isoformat(), (now - SESSION_IDLE).isoformat()),
         )
         if row is None:
-            self._forget_sessions(token_hash=token_hash)
+            self._forget_sessions(token_hash=token_hash, ended=False)  # unknown or expired: nothing to announce
             return None
         if not _later_than(row["session_last_seen"], now - SESSION_TOUCH):  # used now: the idle clock restarts
             with self.sql.transaction() as db:
@@ -543,6 +552,18 @@ class UserStore:
         user = self._public(row)
         self._remember_session(token_hash, user)
         return user
+
+    def user_for_session_hash(self, token_hash: str) -> dict[str, Any] | None:
+        """The active user behind a live session, by the token's hash, without touching its idle
+        clock: an open socket must not keep an idle session alive. Raises DatabaseUnavailable."""
+        now = _now()
+        with acting_as("session", token_hash):
+            row = self.sql.query_one(
+                "SELECT users.* FROM sessions JOIN users USING (user_id) "
+                "WHERE sessions.token_hash = ? AND sessions.expires_at > ? AND sessions.last_seen_at > ? AND users.active = TRUE",
+                (token_hash, now.isoformat(), (now - SESSION_IDLE).isoformat()),
+            )
+        return self._public(row) if row is not None else None
 
     @_as_session
     def session_expiry(self, token: str) -> str | None:

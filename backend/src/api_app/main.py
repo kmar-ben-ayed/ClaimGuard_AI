@@ -15,6 +15,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from api_app.realtime.hub import RealtimeHub
+from api_app.realtime.routes import router as realtime_router
 from api_app.routes import legacy_router, v1_router
 from api_app.rule_routes import router as rule_router
 from api_app.user_routes import auth_router, users_router
@@ -78,7 +80,8 @@ SECURITY_HEADERS = {
 READ_ONLY_METHODS = {"GET", "HEAD"}
 # An auditor writes nothing, except about their own sign-in: ending sessions, two-step sign-in.
 AUDITOR_WRITE_PATHS = {"/api/v1/auth/logout", "/api/v1/auth/sessions/revoke-all", "/api/v1/auth/two-step/start",
-                       "/api/v1/auth/two-step/confirm", "/api/v1/auth/two-step/disable"}
+                       "/api/v1/auth/two-step/confirm", "/api/v1/auth/two-step/disable",
+                       "/api/v1/auth/ws-ticket"}  # a ticket only opens a read-only live-update socket
 
 
 class RequestBodyTooLarge(Exception):
@@ -274,6 +277,11 @@ def create_app(
         app.state.unknown_account_failures.start(
             lambda summary: audit_logger.log("login_failed_summary", "user:unknown", "anonymous", summary))
         app.state.user_store = UserStore(url)
+        # Live updates (docs/REALTIME.md): one hub per process, fed by PostgreSQL LISTEN/NOTIFY.
+        realtime_hub = RealtimeHub(url, app.state.user_store)
+        app.state.user_store.on_sessions_ended = realtime_hub.announce_session_ended
+        await realtime_hub.start()
+        app.state.realtime = realtime_hub
         app.state.invitations = InvitationService(url, app.state.user_store, audit_logger)
 
         def reload_rules() -> None:
@@ -307,6 +315,7 @@ def create_app(
         try:
             yield
         finally:
+            await realtime_hub.stop()
             if outbox is not None:
                 outbox.stop()
             cache_refresher.stop()
@@ -372,6 +381,8 @@ def create_app(
             kinds.append("explanation")
         elif path.startswith("/api/v1/rules/drafts"):
             kinds.append("drafting")
+        elif path == "/api/v1/auth/ws-ticket":
+            kinds.append("realtime")
         # Each budget is counted per signed-in caller AND per client address: many accounts from
         # one address, or one account from many addresses, both run out (P4.3).
         callers = [keyed_hash("caller", principal.actor),
@@ -392,9 +403,13 @@ def create_app(
         # Every /api route needs a principal, the legacy unversioned ones included.
         public_paths = {"/api", "/api/v1/health", "/api/health", "/api/v1/auth/login", "/api/v1/auth/invitations/accept"}
         path = request.url.path
+        # An EventSource cannot send headers: the live-update stream may sign in with a ticket in
+        # its URL instead, which the route itself redeems (api_app/realtime/routes.py).
+        ticket_stream = path == "/api/v1/events/stream" and "ticket" in request.query_params
         if (
             (path == "/api" or path.startswith("/api/"))
             and path not in public_paths
+            and not ticket_stream
             and not getattr(request.app.state, "compatibility_mode", False)
         ):
             if not csrf_ok(request):
@@ -551,6 +566,8 @@ def create_app(
             status_code=500,
         )
 
+    app.state.cors_origins = cors_origins  # the WebSocket checks Origin against the same list
+    app.include_router(realtime_router)
     app.include_router(auth_router)
     app.include_router(users_router)
     app.include_router(rule_router)

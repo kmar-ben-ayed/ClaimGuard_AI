@@ -133,4 +133,8 @@ class DeploymentSettingsTests(unittest.TestCase):
         self.assertIn("limit_conn cg_conn", nginx)
         self.assertIn("limit_req zone=cg_req", nginx)
         start = repo_path("backend/docker/start.py").read_text(encoding="utf-8")
-        self.assertIn("limit_concurrency=", start)
+        # serve() passes the HTTP limit through server_options, which adds the live-update sockets
+        self.assertIn('**server_options(int(os.getenv("CLAIMGUARD_MAX_CONCURRENCY", "100")))', start)
+        from api_app.realtime import server_options
+
+        self.assertGreater(server_options(100)["limit_concurrency"], 100)

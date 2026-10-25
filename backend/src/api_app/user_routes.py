@@ -23,7 +23,8 @@ from api_app.schemas import (
     UserUpdateRequest,
 )
 from api_app import totp
-from api_app.accounts import SESSION_LIFETIME
+from api_app.accounts import SESSION_LIFETIME, _token_hash
+from api_app.realtime import tickets
 from api_app.security import SESSION_COOKIE, acting_admin, bearer_token, csrf_token, require_admin
 from api_app.services import ApiProblem
 from keys.hashing import client_hash
@@ -168,6 +169,18 @@ def disable_two_step(payload: TwoStepCodeRequest, request: Request):
     _account_call(_store(request).disable_two_step, user["user_id"], payload.code)
     _audit(request, "two_step_disabled", user["user_id"], user["email"], {})
     return {"status": "disabled"}
+
+
+@auth_router.post("/ws-ticket")
+def ws_ticket(request: Request):
+    """A single-use, 30-second ticket that signs a live-update WebSocket in (docs/REALTIME.md).
+    Only an account session gets one: the socket closes when that session ends."""
+    user, token = _own_account(request)
+    hub = getattr(request.app.state, "realtime", None)
+    if hub is None:
+        raise ApiProblem(503, "realtime_unavailable", "Live updates are not available.")
+    ticket, expires_at = tickets.issue(hub.sql, user["user_id"], _token_hash(token))
+    return {"ticket": ticket, "expires_at": expires_at, "url": "/api/v1/ws"}
 
 
 @auth_router.post("/logout")

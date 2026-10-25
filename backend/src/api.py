@@ -13,8 +13,9 @@ def main() -> None:
     args = parser.parse_args()
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from api_app.main import app
+    from api_app.realtime import server_options
 
-    uvicorn.run(app, host=args.host, port=args.port)
+    uvicorn.run(app, host=args.host, port=args.port, **server_options())
 
 
 if __name__ == "__main__":

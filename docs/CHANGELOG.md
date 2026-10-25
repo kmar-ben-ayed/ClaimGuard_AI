@@ -1,5 +1,25 @@
 # ClaimGuard change log
 
+## 2026-10-25 · branch `realtime`: live updates, the hub
+
+The foundation for pushing updates instead of polling ([REALTIME.md](REALTIME.md)). Nothing in
+the web app uses it yet; later phases add the producers and the client. `src/ws_demo.py` watches
+the events from a terminal.
+
+- **One WebSocket per tab** (`/api/v1/ws`) with topic subscriptions, and an **SSE fallback**
+  (`/api/v1/events/stream`, session or ticket) that resumes from `Last-Event-ID`; a `system`
+  topic with a heartbeat and the database state.
+- **Sign-in by single-use 30-second tickets** (`POST /api/v1/auth/ws-ticket`), bound to the
+  account and session, stored as hashes; the Origin is checked; a socket closes when its session
+  ends or its role changes. Topics follow the REST read rules per role.
+- **Fan-out through PostgreSQL LISTEN/NOTIFY** (no broker): events commit with their change
+  (outbox, migration 0010), are replayed to reconnecting clients, and kept 24 hours.
+- **Events carry ids, statuses, counts and hashes only**, enforced by per-type schemas and tested
+  by a scan of real traffic.
+- **Limits:** sockets per process and per account, a bounded queue per socket (resync when a
+  reader falls behind), message size and rate; uvicorn's concurrency limit now counts sockets
+  separately from HTTP requests. Outages are announced and caught up after.
+
 ## 2026-10-25 · branch `security-hardening`: the security plan
 
 Every finding of the 2026-10-22 security review is fixed or, where the plan says so, documented

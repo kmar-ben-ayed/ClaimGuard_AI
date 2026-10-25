@@ -152,9 +152,12 @@ def serve() -> None:
     # are believed only from CLAIMGUARD_TRUSTED_PROXIES, so nobody else can spoof them.
     # Past CLAIMGUARD_MAX_CONCURRENCY requests at once, new ones get 503 at once instead of piling
     # up until memory runs out (Phase 6); idle keep-alive connections are dropped after 5 seconds.
+    # Live-update sockets have their own cap on top (api_app.realtime.server_options).
+    from api_app.realtime import server_options
+
     uvicorn.run(app, host="0.0.0.0", port=8000, proxy_headers=True,
-                forwarded_allow_ips=os.getenv("CLAIMGUARD_TRUSTED_PROXIES", "127.0.0.1"),
-                limit_concurrency=int(os.getenv("CLAIMGUARD_MAX_CONCURRENCY", "100")), timeout_keep_alive=5)
+                forwarded_allow_ips=os.getenv("CLAIMGUARD_TRUSTED_PROXIES", "127.0.0.1"), timeout_keep_alive=5,
+                **server_options(int(os.getenv("CLAIMGUARD_MAX_CONCURRENCY", "100"))))
 
 
 def backup_forever() -> None:

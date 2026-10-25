@@ -15,6 +15,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from api_app.realtime.drafting import DraftEvents, draft_saved
 from api_app.realtime.hub import RealtimeHub
 from api_app.realtime.routes import router as realtime_router
 from api_app.routes import legacy_router, v1_router
@@ -296,11 +297,14 @@ def create_app(
             return RuleAuthoringService(
                 backend_root=backend_root,
                 rules_db=url,
-                drafts=DraftStore(url),
+                # Live activity for the admin panel (rules.drafts): states and waiting questions commit
+                # with the draft; the drafter's turns and the checks are published as they happen.
+                drafts=DraftStore(url, on_saved=draft_saved),
                 audit_logger=audit_logger,
                 models=authoring_models or (models_from_environment() if load_models_from_environment else None),
                 on_rules_changed=reload_rules,
                 settings=authoring_settings or AuthoringSettings.from_environment(),
+                events=DraftEvents(realtime_hub.sql),
             )
 
         app.state.start_rule_authoring = start_rule_authoring

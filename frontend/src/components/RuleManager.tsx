@@ -8,6 +8,7 @@
 
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import ShieldLoader from './ShieldLoader';
+import { useRealtime, type RealtimeEvent, type RealtimeStatus } from '../hooks/useRealtime';
 import {
   OUTCOMES,
   RUNNING_STATES,
@@ -37,7 +38,9 @@ type Selection =
   | { kind: 'revise'; ruleId: string; initial: RuleText }
   | { kind: 'draft'; draftId: string };
 
-const POLL_MS = 2000;
+const POLL_MS = 2000; // only while live updates are not connected (useRealtime)
+const TIMELINE_MAX = 60;
+const DRAFTS_TOPIC = ['rules.drafts'];
 
 /** What each outcome means, in words an admin can decide on. */
 const OUTCOME_INFO: Record<string, { label: string; hint: string; tone: string }> = {
@@ -85,6 +88,19 @@ export default function RuleManager() {
     listRules().then(setRules).catch(e => setError(e.message));
   }, []);
   useEffect(refresh, [refresh]);
+
+  // Live updates (rules.drafts): a draft waiting for the admin is announced wherever they are on
+  // this page, and the list follows drafts that start or finish.
+  const [waiting, setWaiting] = useState<{ draftId: string; kind: 'question' | 'choice' } | null>(null);
+  useRealtime(DRAFTS_TOPIC, event => {
+    const draftId = typeof event.data.draft_id === 'string' ? event.data.draft_id : null;
+    if (!draftId) return;
+    if (event.type === 'draft.question_waiting' || event.type === 'draft.choice_waiting') {
+      setWaiting({ draftId, kind: event.type === 'draft.choice_waiting' ? 'choice' : 'question' });
+    } else if (event.type === 'draft.state' && ['queued', 'active', 'rejected', 'cancelled'].includes(String(event.data.state))) {
+      refresh();
+    }
+  }, refresh);
 
   // A new selection starts at the top of the editor, not wherever the last one was scrolled to.
   const select = (next: Selection) => {
@@ -135,6 +151,13 @@ export default function RuleManager() {
 
       <div className="ad-editor" ref={editorRef}>
         {error && <p className="ad-error" role="alert">{error}</p>}
+        {waiting && !(selection.kind === 'draft' && selection.draftId === waiting.draftId) && (
+          <div className="ad-callout is-review ad-notice" role="status">
+            <span>{waiting.kind === 'choice' ? 'Drafting stopped on a rule: choose what happens next.' : 'A rule draft has a question for you.'}</span>
+            <button type="button" className="ad-btn is-small" onClick={() => { select({ kind: 'draft', draftId: waiting.draftId }); setWaiting(null); }}>Open the draft</button>
+            <button type="button" className="ad-btn is-small" onClick={() => setWaiting(null)}>Dismiss</button>
+          </div>
+        )}
         {selection.kind === 'none' && (
           <div className="ad-blank">
             <p>Select a rule to see what it does, or write a new one in plain English.</p>
@@ -162,6 +185,74 @@ export default function RuleManager() {
         {selection.kind === 'draft' && <DraftView key={selection.draftId} draftId={selection.draftId} onChanged={refresh} />}
       </div>
     </div>
+  );
+}
+
+// ------------------------------------------------------------- live activity
+
+function LiveStatus({ status, polling }: { status: RealtimeStatus; polling: boolean }) {
+  if (status === 'live') return <span className="ad-live is-live">Live</span>;
+  const why = status === 'paused' ? 'Live updates paused' : status === 'connecting' ? 'Connecting live updates' : 'Live updates off';
+  return <span className="ad-live">{why}{polling ? ` · checking every ${POLL_MS / 1000} s` : ''}</span>;
+}
+
+const ACTION_TEXT: Record<string, string> = {
+  check: 'checked a draft',
+  try: 'tried a draft on test claims',
+  ask_author: 'asked you a question',
+  propose: 'proposed a rule',
+  unsupported: 'said the rule cannot be written',
+  invalid: 'sent an unreadable reply',
+};
+const CHECK_TEXT: Record<string, string> = {
+  fields_and_types: 'Fields and types',
+  author_examples: 'Your examples',
+  independent_reading: 'Independent reading',
+  not_constant: 'Not the same outcome for every claim',
+  dataset_dry_run: 'Dry run on the dataset',
+};
+
+function describe(event: RealtimeEvent): { text: string; tone?: 'pass' | 'fail' | 'review' } {
+  const data = event.data;
+  switch (event.type) {
+    case 'draft.state':
+      return {
+        text: `Now ${STATE_TEXT[data.state as DraftState]?.toLowerCase() ?? String(data.state)}`,
+        tone: data.state === 'active' ? 'pass' : data.state === 'rejected' ? 'fail' : undefined,
+      };
+    case 'draft.step': {
+      const problems = Number(data.problems ?? 0);
+      const action = ACTION_TEXT[String(data.action)] ?? String(data.action);
+      const counted = problems ? ` (${problems} problem${problems === 1 ? '' : 's'})` : '';
+      return { text: `Round ${data.round}, turn ${data.turn}: the drafter ${action}${counted}`, tone: data.ok ? undefined : 'fail' };
+    }
+    case 'draft.check_result':
+      return { text: `${CHECK_TEXT[String(data.check)] ?? String(data.check)}: ${data.passed ? 'passed' : 'failed'}`, tone: data.passed ? 'pass' : 'fail' };
+    case 'draft.question_waiting':
+      return { text: 'A question is waiting for you', tone: 'review' };
+    case 'draft.choice_waiting':
+      return { text: 'Drafting stopped: choose what happens next', tone: 'review' };
+    default:
+      return { text: event.type };
+  }
+}
+
+function ActivityTimeline({ events }: { events: RealtimeEvent[] }) {
+  return (
+    <details className="ad-fold" open>
+      <summary>Live activity ({events.length})</summary>
+      <ol className="ad-timeline" aria-live="polite">
+        {events.map((event, index) => {
+          const { text, tone } = describe(event);
+          const time = new Date(event.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+          return (
+            <li key={event.seq ?? `local-${index}`} className={tone ? `is-${tone}` : undefined}>
+              <time dateTime={event.ts}>{time}</time> {text}
+            </li>
+          );
+        })}
+      </ol>
+    </details>
   );
 }
 
@@ -314,18 +405,39 @@ function DraftView({ draftId, onChanged }: { draftId: string; onChanged: () => v
   const [draft, setDraft] = useState<Draft | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [timeline, setTimeline] = useState<RealtimeEvent[]>([]);
 
+  // One loader for events and polling alike: at most one request in flight, a request asked for
+  // meanwhile runs once after it, and an older answer never replaces a newer one.
+  const loading = useRef({ inFlight: false, again: false, latest: 0 });
   const load = useCallback(() => {
-    getDraft(draftId).then(setDraft).catch(e => setError(e.message));
+    const state = loading.current;
+    if (state.inFlight) { state.again = true; return; }
+    state.inFlight = true;
+    const ticket = ++state.latest;
+    getDraft(draftId)
+      .then(next => { if (ticket === state.latest) setDraft(next); })
+      .catch(e => setError(e.message))
+      .finally(() => {
+        state.inFlight = false;
+        if (state.again) { state.again = false; load(); }
+      });
   }, [draftId]);
   useEffect(load, [load]);
 
+  const status = useRealtime(DRAFTS_TOPIC, event => {
+    if (event.data.draft_id !== draftId) return;
+    setTimeline(current => [...current, event].slice(-TIMELINE_MAX));
+    load(); // the event says what changed; the details come over REST
+  }, load);
+
+  // Polling is the fallback: only while the live connection is down, never both at once.
   const running = draft !== null && RUNNING_STATES.includes(draft.state);
   useEffect(() => {
-    if (!running) return;
+    if (!running || status === 'live') return;
     const timer = window.setInterval(load, POLL_MS);
     return () => window.clearInterval(timer);
-  }, [running, load]);
+  }, [running, load, status]);
 
   const act = (action: () => Promise<Draft>) => {
     setBusy(true);
@@ -348,6 +460,7 @@ function DraftView({ draftId, onChanged }: { draftId: string; onChanged: () => v
           <h2><span className="ad-mono">{draft.rule_id}</span> {draft.rule.title}</h2>
           <p className="ad-meta">
             {draft.kind === 'new' ? 'New rule' : 'Revision'} by {draft.author} · round {draft.rounds} · <strong>{STATE_TEXT[draft.state]}</strong>
+            {' · '}<LiveStatus status={status} polling={running} />
           </p>
         </div>
       </header>
@@ -370,6 +483,8 @@ function DraftView({ draftId, onChanged }: { draftId: string; onChanged: () => v
           <p className="ad-muted">This page updates by itself. It can take a minute.</p>
         </div>
       )}
+
+      {timeline.length > 0 && <ActivityTimeline events={timeline} />}
 
       {draft.state === 'rejected' && (
         <section className="ad-callout is-fail">

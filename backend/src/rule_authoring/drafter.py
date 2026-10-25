@@ -125,6 +125,9 @@ class DraftingContext:
     # Working rules from the catalogue that read most like this one (see examples.py).
     similar_rules: list[dict[str, Any]] = field(default_factory=list)
     questions_left: int = 2  # clarifying questions the drafter may still ask
+    # Told about each turn, counts only ({"turn", "action", "ok", "problems"}): the live activity
+    # timeline (api_app/realtime/drafting.py). Never sees the model's text; never stops drafting.
+    observer: Callable[[dict[str, Any]], None] | None = field(default=None, compare=False, repr=False)
 
 
 @dataclass
@@ -245,6 +248,7 @@ class Drafter:
                 if repeats == REPEAT_WARN and step.tool_result is not None:
                     step.tool_result = {**step.tool_result, "notice": REPEATING}
 
+            _observe(context, turn, reply, step)
             if step.outcome is not None:
                 return finish(step.outcome, turn, **step.details)
             if step.invalid is not None:
@@ -457,6 +461,25 @@ class _Session:
         key = json.dumps(reply["spec"], sort_keys=True, default=str)
         self.sent[key] = self.sent.get(key, 0) + 1
         return self.sent[key]
+
+
+def _observe(context: DraftingContext, turn: int, reply: dict[str, Any] | None, step: "_Step") -> None:
+    """One turn, as counts, for the observer: which action, whether its tool result was ok, how
+    many problems it reported. Nothing the model wrote is passed on."""
+    if context.observer is None:
+        return
+    action = reply.get("action") if isinstance(reply, dict) else None
+    if action not in ACTIONS or step.invalid is not None:
+        action, ok, problems = "invalid", False, 1
+    elif step.tool_result is not None:
+        ok = bool(step.tool_result.get("ok"))
+        problems = len(step.tool_result.get("problems") or [])
+    else:  # the turn ended the session: a proposal, a question for the author, or giving up
+        ok, problems = True, 0
+    try:
+        context.observer({"turn": turn, "action": action, "ok": ok, "problems": problems})
+    except Exception:  # a live update must never stop drafting
+        pass
 
 
 def _as_list(value: Any) -> list[Any]:

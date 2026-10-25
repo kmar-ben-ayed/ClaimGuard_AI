@@ -5,10 +5,10 @@ moved on, a job made progress, a claim changed, the audit log grew. One WebSocke
 carries every topic; a Server-Sent Events stream offers the same events to clients that cannot
 open a WebSocket.
 
-**Status:** the hub is in place: sign-in, topics, replay, limits, multi-process fan-out and
-outage handling, with the `system` topic (heartbeat and database state) so it can be used and
-tested on its own. The producers (rule drafting, jobs, review queue, audit tail) and the web
-app's hook arrive in later phases; each adds its events to the catalogue below.
+**Status:** the hub is in place (sign-in, topics, replay, limits, multi-process fan-out, outage
+handling, the `system` topic), and so is the first producer: **rule drafting**, shown live on the
+Rules page. Jobs, the review queue and the audit tail arrive in later phases; each adds its
+events to the catalogue below.
 
 Try it from a terminal: `python src/ws_demo.py --email reviewer@example.org --topics queue`
 signs in, gets a ticket, subscribes and prints every event as a JSON line (`--sse` for the
@@ -121,9 +121,64 @@ A refused subscription answers `forbidden`, `two_step_required`, `unknown_topic`
 | `system.heartbeat` | `system` | `{live}`: false while the hub cannot reach PostgreSQL. Every `CLAIMGUARD_REALTIME_HEARTBEAT_SECONDS` (25) | no |
 | `session.ended` | `_internal` | `{user_id?, session_hash?}`, never sent to a client | yes |
 
-Later phases add `draft.*`, `job.*`, `explanation.stage`, `workflow.changed`, `queue.counts`,
+| `draft.state` | `rules.drafts` | see [Rule drafting](#rule-drafting) | yes |
+| `draft.step` | `rules.drafts` | see below | yes |
+| `draft.check_result` | `rules.drafts` | see below | yes |
+| `draft.question_waiting` | `rules.drafts` | see below | yes |
+| `draft.choice_waiting` | `rules.drafts` | see below | yes |
+
+Later phases add `job.*`, `explanation.stage`, `workflow.changed`, `queue.counts`,
 `claim.updated`, `evaluation.updated`, `documents.changed`, `presence.changed`,
 `audit.appended` and `audit.verified`.
+
+## Rule drafting
+
+Topic `rules.drafts`: **administrators only** (with two-step sign-in when
+`CLAIMGUARD_REQUIRE_ADMIN_TWO_STEP` is on), as the drafting endpoints are. Code:
+`api_app/realtime/drafting.py`.
+
+| Type | When | `data` fields |
+|---|---|---|
+| `draft.state` | every state change, committed in the same transaction as the draft | `draft_id`, `rule_id`, `state`, `previous` (left out for a new draft), `round`, `open_questions` |
+| `draft.step` | each drafter turn | `draft_id`, `rule_id`, `round`, `turn`, `action`, `ok`, `problems` |
+| `draft.check_result` | each plain-code check, after the checker runs | `draft_id`, `rule_id`, `round`, `check`, `passed` |
+| `draft.question_waiting` | a new question for the admin | `draft_id`, `question_id` |
+| `draft.choice_waiting` | drafting stopped: the admin chooses what next | `draft_id`, `question_id` |
+
+Values:
+
+- `state`, `previous`: `queued`, `drafting`, `checking`, `awaiting_author`,
+  `awaiting_confirmation`, `active`, `rejected`, `cancelled`.
+- `action`: `check`, `try`, `ask_author`, `propose`, `unsupported`, or `invalid` (a reply that
+  broke the protocol). `ok` is the turn's tool result; `problems` is how many problems it
+  reported (a count, never the problems themselves).
+- `check`: `fields_and_types`, `author_examples`, `independent_reading`, `not_constant`,
+  `dataset_dry_run` (a test fails when a new check is added to `checks.py` without its name here).
+- `round` is the draft's round; `turn` counts the drafter's turns within one session;
+  `open_questions` is how many questions wait for an answer.
+
+**Never** in these events: the rule's text, example claims, question text or options, answers,
+corrections, the drafted rule, or anything the model wrote. The Rules page fetches those over
+the existing REST endpoints (`GET /api/v1/rules/drafts/{draft_id}`) when an event arrives.
+
+A failure to publish is logged and never stops or fails drafting; the page's fallback polling
+covers the gap.
+
+### On the Rules page
+
+`frontend/src/hooks/useRealtime.ts` keeps one WebSocket per tab: it asks for a ticket, signs in,
+subscribes to the topics the open components need, resumes from the last `seq` after a
+reconnect (backoff 1 s to 30 s), refetches on `resync`, treats 70 s without a message as a dead
+socket, and stops on 4401/4403 or sign-out. It reports `live`, `connecting`, `paused` or
+`offline`.
+
+- The open draft refetches itself when one of its events arrives and lists the events as
+  **Live activity**. Its header shows "Live", or why not and that it is checking every 2 s.
+- **Polling is the fallback**: it runs only while the status is not `live`. Events and polling
+  share one loader with at most one request in flight and the newest answer kept, so they never
+  both render.
+- A **notice** appears anywhere on the Rules page when a question or a choice is waiting, with a
+  button to open that draft; the rule list refreshes when a draft starts or ends.
 
 ## Fan-out, replay and retention
 
@@ -169,7 +224,8 @@ ordinary requests (`api_app.realtime.server_options`).
 
 - **Local Docker:** the browser reaches the API directly on `:8000`, so a WebSocket goes
   straight to uvicorn; nginx serves only the web app and needs no upgrade headers. The web
-  app's CSP `connect-src` must list the `ws(s)://` API origin (added in Phase 1 with the client).
+  app's CSP `connect-src` lists the socket's origin, `CG_API_WS_ORIGIN`
+  (`ws://localhost:8000` by default; set `CG_PUBLIC_WS_URL=wss://<domain>` behind HTTPS).
 - **HTTPS proxy (Caddy, `--profile tls`):** Caddy upgrades WebSockets on `/api/*` by itself.
   Phase 1 adds `flush_interval -1` for the SSE path and checks long-lived sockets through it.
 - **Same-origin nginx (optional):** a `location /api/` with `proxy_http_version 1.1`,

@@ -1,5 +1,6 @@
 # The web app, served by an unprivileged nginx on port 8080 (security plan P4.1, Phase 6).
-# ${CG_API_ORIGIN} is filled in when the container starts (the nginx image's template step):
+# ${CG_API_ORIGIN} and ${CG_API_WS_ORIGIN} (its live-update WebSocket, docs/REALTIME.md) are filled
+# in when the container starts (the nginx image's template step):
 # the one server, besides this site, that the page may talk to.
 # Per client address (Phase 6): at most 20 open connections and 20 requests a second (bursts of
 # 60 pass), so one client cannot tie up the server. Behind the TLS proxy (and only from its fixed
@@ -25,7 +26,7 @@ server {
     # Nothing on this page comes from another server: scripts, fonts and styles are all this
     # site's own; only the API is reached besides. Styles allow inline style attributes, which
     # the app's components set; scripts allow none.
-    add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' ${CG_API_ORIGIN}; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'" always;
+    add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' ${CG_API_ORIGIN} ${CG_API_WS_ORIGIN}; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'" always;
     add_header X-Content-Type-Options "nosniff" always;
     add_header X-Frame-Options "DENY" always;
     add_header Referrer-Policy "no-referrer" always;
@@ -37,7 +38,7 @@ server {
     location / {
         try_files $uri $uri/ /index.html;
         add_header Cache-Control "no-cache" always;
-        add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' ${CG_API_ORIGIN}; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'" always;
+        add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' ${CG_API_ORIGIN} ${CG_API_WS_ORIGIN}; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'" always;
         add_header X-Content-Type-Options "nosniff" always;
         add_header X-Frame-Options "DENY" always;
         add_header Referrer-Policy "no-referrer" always;

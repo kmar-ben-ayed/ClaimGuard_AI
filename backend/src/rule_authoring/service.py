@@ -195,6 +195,7 @@ class RuleAuthoringService:
         models: AuthoringModels | None,
         on_rules_changed: Callable[[], None],
         settings: AuthoringSettings | None = None,
+        events: Any = None,
     ):
         self.backend_root = Path(backend_root)
         self.rules_dir = self.backend_root / "rules"
@@ -203,6 +204,9 @@ class RuleAuthoringService:
         self.models = models
         self.on_rules_changed = on_rules_changed
         self.settings = settings or AuthoringSettings()
+        # Live activity (api_app/realtime/drafting.py): step(draft, turn) and checked(draft, report),
+        # counts and names only. States and waiting questions are published by the DraftStore.
+        self.events = events
         self.specs = SpecStore(rules_db, reference_seed_file(self.backend_root))
         self.fields = FieldCatalogue.from_backend_root(self.backend_root)
         self.claim_schema = json.loads((self.backend_root / "schemas" / "claim.schema.json").read_text(encoding="utf-8"))
@@ -577,6 +581,7 @@ class RuleAuthoringService:
                     questions_left=max(0, self.settings.max_clarifications - asked),
                     known_expressible=_passed_checks_before(draft),
                     last_draft=draft.last_draft,
+                    observer=(lambda turn, draft=draft: self.events.step(draft, turn)) if self.events else None,
                 ))
                 draft.provenance["drafter_turns"] = draft.provenance.get("drafter_turns", 0) + sum(r.turns for r in results)
                 unreadable = [reply for result in results for reply in result.unreadable]
@@ -609,6 +614,8 @@ class RuleAuthoringService:
 
             self._set_state(draft, CHECKING)
             report = toolkit.checker.run(draft.rule, spec, draft.examples, baseline=self._baseline(draft))
+            if self.events is not None:
+                self.events.checked(draft, report)
             draft.report = report.to_json()
             # Kept for the next round: after the author's corrections (or failed checks) the
             # drafter repairs this draft instead of writing the whole rule again from scratch.

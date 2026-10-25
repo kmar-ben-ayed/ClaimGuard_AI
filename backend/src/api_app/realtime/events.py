@@ -186,12 +186,14 @@ def publish(db, type: str, topic: str, data: dict[str, Any] | None = None, **ids
     if not EVENT_TYPES[type].stored:
         raise EventRefused(f"{type} is sent by a hub to its own sockets, never stored")
     db.advisory_lock("realtime-publish")
-    row = db.one(
-        "INSERT INTO realtime_events (type, topic, claim_id, job_id, audience, data) VALUES (?, ?, ?, ?, ?, ?) RETURNING seq",
+    db.execute(
+        "INSERT INTO realtime_events (type, topic, claim_id, job_id, audience, data) VALUES (?, ?, ?, ?, ?, ?)",
         (event.type, event.topic, event.claim_id, event.job_id, event.audience, json.dumps(event.data)),
     )
-    db.execute("SELECT pg_notify(?, ?)", (NOTIFY_CHANNEL, str(row[0])))
-    return int(row[0])
+    # Not RETURNING: that would need to read the row back, which only the hub may (migration 0011).
+    seq = int(db.one("SELECT currval(pg_get_serial_sequence('app.realtime_events', 'seq'))")[0])
+    db.execute("SELECT pg_notify(?, ?)", (NOTIFY_CHANNEL, str(seq)))
+    return seq
 
 
 def publish_now(sql, type: str, topic: str, data: dict[str, Any] | None = None, **ids: str | None) -> int:

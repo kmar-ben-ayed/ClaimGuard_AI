@@ -20,4 +20,5 @@ USER 101
 COPY nginx.conf.template /etc/nginx/templates/default.conf.template
 COPY --from=build /app/dist /usr/share/nginx/html
 ENV CG_API_ORIGIN=http://localhost:8000
+ENV CG_API_WS_ORIGIN=ws://localhost:8000
 EXPOSE 8080

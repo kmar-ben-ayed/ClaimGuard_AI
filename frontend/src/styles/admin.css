@@ -633,3 +633,17 @@
     transition: opacity 150ms ease;
   }
 }
+
+/* Live updates on the Rules page (docs/REALTIME.md): the connection status, a draft's live
+   activity, and the notice when a draft waits for the admin. */
+.ad-live { font-size: 0.75rem; color: var(--muted); }
+.ad-live.is-live { color: var(--pass-text); font-weight: 600; }
+.ad-live.is-live::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 5px; border-radius: 50%; background: currentColor; vertical-align: middle; }
+.ad-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
+.ad-notice > span { flex: 1 1 220px; }
+.ad-timeline { list-style: none; margin: 8px 0 0; padding: 0; max-height: 220px; overflow-y: auto; font-size: 0.8125rem; }
+.ad-timeline li { padding: 3px 0 3px 10px; border-left: 2px solid var(--border, color-mix(in srgb, var(--muted) 30%, transparent)); }
+.ad-timeline li.is-pass { border-left-color: var(--pass-text); }
+.ad-timeline li.is-fail { border-left-color: var(--fail-text); }
+.ad-timeline li.is-review { border-left-color: var(--unable-text); }
+.ad-timeline time { color: var(--muted); font-variant-numeric: tabular-nums; margin-right: 6px; }

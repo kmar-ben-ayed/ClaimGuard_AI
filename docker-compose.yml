@@ -235,6 +235,8 @@ services:
         VITE_API_BASE_URL: ${CG_PUBLIC_API_URL:-http://localhost:${CG_API_PORT:-8000}}
     environment:
       CG_API_ORIGIN: ${CG_PUBLIC_API_URL:-http://localhost:${CG_API_PORT:-8000}}
+      # The live-update WebSocket's origin (wss://<domain> behind the HTTPS proxy): allowed by the page's CSP.
+      CG_API_WS_ORIGIN: ${CG_PUBLIC_WS_URL:-ws://localhost:${CG_API_PORT:-8000}}
     depends_on:
       - backend
     networks: [frontend-net]

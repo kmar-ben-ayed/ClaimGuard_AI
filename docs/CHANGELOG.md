@@ -1,5 +1,19 @@
 # ClaimGuard change log
 
+## 2026-10-25 · branch `realtime`: live rule drafting
+
+The Rules page follows a draft live instead of polling every 2 seconds ([REALTIME.md](REALTIME.md#rule-drafting)).
+
+- **Events on `rules.drafts`** (administrators only): every draft state change, each drafter
+  turn (action and counts), each code check (name and pass/fail), and a question or a choice
+  waiting for the admin (ids only). Never rule text, claims, questions, answers or corrections.
+- **`useRealtime`**: one WebSocket per tab with tickets, resume, backoff and a status. The draft
+  view shows a live activity timeline and its status; a notice says when a draft waits for you;
+  polling runs only while the socket is down, through one loader, so nothing renders twice.
+- **The web app's CSP** allows the API's WebSocket origin (`CG_PUBLIC_WS_URL` behind HTTPS).
+- **Fix:** publishing under any identity other than the hub's failed, because `INSERT ...
+  RETURNING` needs to read the row back (migration 0011 lets producers read the sequence instead).
+
 ## 2026-10-25 · branch `realtime`: live updates, the hub
 
 The foundation for pushing updates instead of polling ([REALTIME.md](REALTIME.md)). Nothing in

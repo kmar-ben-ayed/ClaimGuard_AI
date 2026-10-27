@@ -1251,6 +1251,15 @@ textarea.iv-input { resize: vertical; }
 .iv-often { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border-radius: 12px; border: 1px dashed var(--iv-accent-line); }
 .iv-often p { margin: 0; font-size: 13px; }
 .iv-often small { color: var(--faint); font-size: 12px; }
+/* The field chip sits on the light note, not the dark AI box: the page's accent ink, readable in both themes. */
+.iv-often .iv-cite {
+  background: var(--accent-soft);
+  color: var(--iv-accent-ink);
+  box-shadow: inset 0 0 0 1px var(--iv-accent-line);
+  font-weight: 600;
+}
+.iv-often .iv-cite:hover { text-decoration: underline; }
+.iv-often .iv-cite:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .iv-verdict { display: flex; flex-direction: column; gap: 8px; padding-top: 12px; border-top: 1px solid var(--iv-line); }
 .iv-verdict-h { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .iv-verdict-form { display: flex; flex-direction: column; gap: 10px; }

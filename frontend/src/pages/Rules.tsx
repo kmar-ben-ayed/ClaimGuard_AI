@@ -13,22 +13,50 @@ interface Rule {
   name: string;
   severity: RuleSeverity;
   version: string;
-  policyScope: string[];
   reviewerAction: string;
   source: string;
 }
 
 interface Policy {
   id: string;
-  name: string;
   version: string;
-  submissionWindow: string;
-  currency: string;
-  network: string[];
-  authRequired: string[];
-  docsRequired: { svc: string; doc: string }[];
-  activeRules: number;
+  config: ConfigPolicy;
   color: string;
+}
+
+// Every field of a policy the matrix shows and compares, in order. A value is either a list of
+// items or a map of item -> value; each is compared across all policies, nothing is assumed.
+type FieldValue = { kind: 'list'; items: string[] } | { kind: 'map'; entries: Record<string, string> };
+
+const POLICY_FIELDS: Array<{ key: string; label: string; read: (policy: ConfigPolicy) => FieldValue }> = [
+  { key: 'payer', label: 'Payer', read: p => ({ kind: 'list', items: [p.payer_id] }) },
+  { key: 'currency', label: 'Currency', read: p => ({ kind: 'list', items: [p.currency] }) },
+  { key: 'window', label: 'Submission window', read: p => ({ kind: 'list', items: [`${p.submission_window_days} days`] }) },
+  { key: 'network', label: 'Network', read: p => ({ kind: 'list', items: [...(p.allowed_providers ?? [])].sort() }) },
+  { key: 'auth', label: 'Authorization required', read: p => ({ kind: 'list', items: [...(p.auth_required_services ?? [])].sort() }) },
+  { key: 'docs', label: 'Documentation required', read: p => ({ kind: 'map', entries: { ...(p.required_documents ?? {}) } }) },
+  { key: 'price', label: 'Maximum unit price', read: p => ({ kind: 'map', entries: Object.fromEntries(Object.entries(p.max_unit_price ?? {}).map(([k, v]) => [k, `${v} ${p.currency}`])) }) },
+  { key: 'quantity', label: 'Maximum quantity per line', read: p => ({ kind: 'map', entries: Object.fromEntries(Object.entries(p.max_quantity_per_line ?? {}).map(([k, v]) => [k, String(v)])) }) },
+];
+
+const same = (a: FieldValue, b: FieldValue) => JSON.stringify(a.kind === 'map' ? Object.entries(a.entries).sort() : a.items)
+  === JSON.stringify(b.kind === 'map' ? Object.entries(b.entries).sort() : b.items);
+
+/** Which fields differ between the policies, and for map fields which entries do. */
+function differences(policies: Policy[]) {
+  const fields = new Set<string>();
+  const entries = new Map<string, Set<string>>();
+  for (const field of POLICY_FIELDS) {
+    const values = policies.map(policy => field.read(policy.config));
+    if (values.every(value => same(value, values[0]))) continue;
+    fields.add(field.key);
+    if (values[0].kind === 'map') {
+      const keys = new Set(values.flatMap(value => (value.kind === 'map' ? Object.keys(value.entries) : [])));
+      const differing = new Set([...keys].filter(key => new Set(values.map(value => (value.kind === 'map' ? value.entries[key] ?? '—' : ''))).size > 1));
+      entries.set(field.key, differing);
+    }
+  }
+  return { fields, entries };
 }
 
 const COLORS = ['var(--accent-ink)', 'var(--status-review-ink)', 'var(--status-pass-ink)'];
@@ -40,32 +68,24 @@ const SEV_STYLE: Record<RuleSeverity, { bg: string; text: string; border: string
   LOW: { bg: 'var(--status-pass-bg)', text: 'var(--status-pass-ink)', border: 'var(--status-pass-border)' },
 };
 
-function toRule(rule: ConfigRule, policyIds: string[]): Rule {
+function toRule(rule: ConfigRule): Rule {
   return {
     id: rule.rule_id,
     name: rule.title,
     severity: rule.severity.toUpperCase() as RuleSeverity,
     version: `v${rule.version}`,
-    policyScope: policyIds,
     reviewerAction: rule.corrective_action,
     source: rule.source || 'Configured rule catalog',
   };
 }
 
-function toPolicy(policy: ConfigPolicy, index: number, ruleCount: number): Policy {
-  return {
-    id: policy.policy_id,
-    name: policy.policy_id.replace(/^EDU-/, 'Education '),
-    version: `v${policy.version}`,
-    submissionWindow: `${policy.submission_window_days} days`,
-    currency: policy.currency,
-    network: policy.allowed_providers,
-    authRequired: policy.auth_required_services,
-    docsRequired: Object.entries(policy.required_documents).map(([svc, doc]) => ({ svc, doc })),
-    activeRules: ruleCount,
-    color: COLORS[index % COLORS.length],
-  };
+function toPolicy(policy: ConfigPolicy, index: number): Policy {
+  return { id: policy.policy_id, version: `v${policy.version}`, config: policy, color: COLORS[index % COLORS.length] };
 }
+
+// The rule catalogue does not tie a rule to a policy: every rule runs on every claim, and a rule
+// reads the claim's own policy (window, network, prices) when it needs one.
+const RULE_SCOPE = 'All policies';
 
 function Drawer({ rule, onClose, onNavigate }: { rule: Rule; onClose: () => void; onNavigate?: (page: string) => void }) {
   useEffect(() => {
@@ -91,7 +111,7 @@ function Drawer({ rule, onClose, onNavigate }: { rule: Rule; onClose: () => void
         </div>
         <div style={{ flex: 1, overflow: 'auto', padding: '20px 24px', display: 'flex', flexDirection: 'column', gap: 20 }}>
           <section><Label>Configuration</Label><div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14, border: '1px solid var(--border)', borderRadius: 8, padding: 14 }}>
-            <Value label="Version" value={rule.version} /><Value label="Policies" value={rule.policyScope.join(' · ')} /><Value label="Source" value={rule.source} />
+            <Value label="Version" value={rule.version} /><Value label="Policies" value={RULE_SCOPE} /><Value label="Source" value={rule.source} />
           </div></section>
           <section><Label>Reviewer action</Label><p style={{ background: 'var(--status-uta-bg)', border: '1px solid var(--status-uta-border)', borderRadius: 6, padding: '10px 12px', lineHeight: 1.6 }}>{rule.reviewerAction}</p></section>
         </div>
@@ -117,7 +137,6 @@ export default function Rules({ onNavigate }: RulesProps) {
   const [policies, setPolicies] = useState<Policy[]>([]);
   const [search, setSearch] = useState('');
   const [severity, setSeverity] = useState('All severities');
-  const [policy, setPolicy] = useState('All policies');
   const [selectedRule, setSelectedRule] = useState<Rule | null>(null);
   const [compareMode, setCompareMode] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -129,9 +148,8 @@ export default function Rules({ onNavigate }: RulesProps) {
       getConfig<ConfigRule[]>('rules.json', controller.signal),
       getConfig<Record<string, ConfigPolicy>>('policies.json', controller.signal),
     ]).then(([configuredRules, configuredPolicies]) => {
-      const policyIds = Object.keys(configuredPolicies);
-      setRules(configuredRules.map(rule => toRule(rule, policyIds)));
-      setPolicies(Object.values(configuredPolicies).map((item, index) => toPolicy(item, index, configuredRules.length)));
+      setRules(configuredRules.map(toRule));
+      setPolicies(Object.values(configuredPolicies).map(toPolicy));
     }).catch((reason: unknown) => {
       if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : 'Unable to load policy configuration.');
     }).finally(() => {
@@ -143,37 +161,57 @@ export default function Rules({ onNavigate }: RulesProps) {
   const filtered = useMemo(() => rules.filter(rule => {
     const query = search.toLowerCase();
     return (!query || `${rule.id} ${rule.name} ${rule.reviewerAction}`.toLowerCase().includes(query))
-      && (severity === 'All severities' || rule.severity === severity)
-      && (policy === 'All policies' || rule.policyScope.includes(policy));
-  }), [policy, rules, search, severity]);
+      && (severity === 'All severities' || rule.severity === severity);
+  }), [rules, search, severity]);
 
-  const differingWindow = compareMode && policies.length > 1 && new Set(policies.map(item => item.submissionWindow)).size > 1;
+  const diff = useMemo(() => differences(policies), [policies]);
+  const differingLabels = POLICY_FIELDS.filter(field => diff.fields.has(field.key)).map(field => field.label.toLowerCase());
+  // Compare mode shows only the fields that differ; otherwise every field, differences marked.
+  const shownFields = compareMode ? POLICY_FIELDS.filter(field => diff.fields.has(field.key)) : POLICY_FIELDS;
 
   if (loading) return <div className="page-shell"><ShieldLoader label="Loading policy configuration…" /></div>;
   if (error) return <div className="page-shell"><p style={{ color: 'var(--status-fail-ink)' }}>Unable to load policy configuration: {error}</p></div>;
 
   return (
     <div className="page-shell rules-page">
-      <div className="rules-page-header" style={{ marginBottom: 28, display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 20 }}><div><span className="sc-eyebrow">Policy library</span><h1 style={{ fontSize: '1.5rem', margin: '12px 0 4px' }}>Policy &amp; Rules</h1><p>Review the policies, validation rules, versions, and evidence requirements used by ClaimGuard.</p></div><div className="rules-header-meta"><div><span>Ruleset version</span><strong>{policies[0]?.version || '—'}</strong></div><div><span>Configured rules</span><strong>{rules.length}</strong></div></div></div>
+      <div className="rules-page-header" style={{ marginBottom: 28, display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 20 }}><div><span className="sc-eyebrow">Policy library</span><h1 style={{ fontSize: '1.5rem', margin: '12px 0 4px' }}>Policy &amp; Rules</h1><p>Review the policies, validation rules, versions, and evidence requirements used by ClaimGuard.</p></div><div className="rules-header-meta"><div><span>Policies</span><strong>{policies.length}</strong></div><div><span>Configured rules</span><strong>{rules.length}</strong></div></div></div>
       <div className="rules-panel" style={{ background: 'var(--card-bg)', border: '1px solid var(--border)', borderRadius: 10, overflow: 'hidden', marginBottom: 24 }}>
-        <div className="rules-panel-heading" style={{ padding: '16px 20px', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}><div><h2>Policy Matrix</h2><p>Policy-specific constraints applied during claim validation.</p></div><button onClick={() => setCompareMode(value => !value)}>{compareMode ? 'Show all fields' : 'Compare policies'}</button></div>
-        {compareMode && <div className="rules-compare-banner">{differingWindow ? 'Differences between policies are highlighted below.' : 'Policies are identical on the compared fields.'}</div>}
+        <div className="rules-panel-heading" style={{ padding: '16px 20px', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}><div><h2>Policy Matrix</h2><p>Policy-specific constraints applied during claim validation.</p></div><button onClick={() => setCompareMode(value => !value)} disabled={policies.length < 2} aria-pressed={compareMode}>{compareMode ? 'Show all fields' : 'Show differences only'}</button></div>
+        {policies.length > 1 && (
+          <div className="rules-compare-banner" role="status">
+            {differingLabels.length
+              ? `${differingLabels.length} of ${POLICY_FIELDS.length} fields differ between policies: ${differingLabels.join(', ')}. Differences are marked below.`
+              : `The policies are identical on all ${POLICY_FIELDS.length} fields.`}
+          </div>
+        )}
         {policies.length === 0 ? <p style={{ padding: 20 }}>No policies configured.</p> : <div style={{ padding: 20, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 16 }}>
           {policies.map(item => <div className="rules-policy-card" key={item.id} style={{ border: '1px solid var(--border)', borderRadius: 8, overflow: 'hidden' }}>
-            <div className="rules-policy-heading" style={{ padding: '12px 16px', borderBottom: '1px solid var(--border)' }}><div><strong style={{ color: item.color }}>{item.id}</strong><div>{item.name} · {item.version}</div></div><span>{item.activeRules} rules</span></div>
+            <div className="rules-policy-heading" style={{ padding: '12px 16px', borderBottom: '1px solid var(--border)' }}><div><strong style={{ color: item.color }}>{item.id}</strong><div>Policy version {item.version}</div></div><span title="The rule catalogue applies every rule to every policy">{rules.length} rules apply</span></div>
             <div style={{ padding: '12px 16px', display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <div className={differingWindow ? 'rules-diff-field' : ''}><Label>Submission window</Label><strong>{item.submissionWindow}</strong></div>
-              <div><Label>Currency</Label><strong>{item.currency}</strong></div>
-              <div><Label>Network</Label><div>{item.network.join(' · ') || 'None configured'}</div></div>
-              <div><Label>Authorization required</Label><div>{item.authRequired.join(' · ') || 'None configured'}</div></div>
-              <div><Label>Documentation required</Label>{item.docsRequired.length ? item.docsRequired.map(entry => <div key={entry.svc}>{entry.svc} → {entry.doc}</div>) : <div>None configured</div>}</div>
+              {shownFields.length === 0 && <div className="rules-muted">No differences: every field is the same in every policy.</div>}
+              {shownFields.map(field => {
+                const value = field.read(item.config);
+                const differs = diff.fields.has(field.key);
+                return (
+                  <div key={field.key} className={differs ? 'rules-diff-field' : ''}>
+                    <Label>{field.label}{differs && <span className="rules-diff-tag"> · differs</span>}</Label>
+                    {value.kind === 'list'
+                      ? <div><strong>{value.items.join(' · ') || 'None configured'}</strong></div>
+                      : Object.keys(value.entries).length
+                        ? Object.entries(value.entries).sort().map(([key, entry]) => (
+                          <div key={key} className={diff.entries.get(field.key)?.has(key) ? 'rules-diff-entry' : undefined}>{key} → {entry}</div>
+                        ))
+                        : <div>None configured</div>}
+                  </div>
+                );
+              })}
             </div>
           </div>)}
         </div>}
       </div>
       <div className="rules-panel" style={{ background: 'var(--card-bg)', border: '1px solid var(--border)', borderRadius: 10, overflow: 'hidden' }}>
-        <div className="rules-panel-heading rules-catalog-heading" style={{ padding: '16px 20px', borderBottom: '1px solid var(--border)' }}><div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}><div><h2>Validation Rules</h2><p>Configured deterministic checks. Showing {filtered.length} of {rules.length} rules.</p></div><span className="rules-active-count">{rules.length} configured</span></div><div className="rules-filters"><input placeholder="Search rules…" value={search} onChange={event => setSearch(event.target.value)} /><select value={severity} onChange={event => setSeverity(event.target.value)}>{SEVERITIES.map(item => <option key={item}>{item}</option>)}</select><select value={policy} onChange={event => setPolicy(event.target.value)}><option>All policies</option>{policies.map(item => <option key={item.id}>{item.id}</option>)}</select></div></div>
-        <div style={{ overflowX: 'auto' }}><table className="data-table rules-table" style={{ width: '100%', borderCollapse: 'collapse' }}><thead><tr><th>ID</th><th>Rule</th><th>Severity</th><th>Version</th><th>Policies</th></tr></thead><tbody>{filtered.map(rule => <tr key={rule.id} onClick={() => setSelectedRule(rule)} style={{ cursor: 'pointer' }}><td>{rule.id}</td><td><strong>{rule.name}</strong></td><td><span className="rules-severity" style={{ color: SEV_STYLE[rule.severity].text }}>{rule.severity}</span></td><td>{rule.version}</td><td>{rule.policyScope.join(' · ')}</td></tr>)}</tbody></table></div>
+        <div className="rules-panel-heading rules-catalog-heading" style={{ padding: '16px 20px', borderBottom: '1px solid var(--border)' }}><div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}><div><h2>Validation Rules</h2><p>Configured deterministic checks. Showing {filtered.length} of {rules.length} rules.</p></div><span className="rules-active-count">{rules.length} configured</span></div><div className="rules-filters"><input placeholder="Search rules…" value={search} onChange={event => setSearch(event.target.value)} /><select value={severity} onChange={event => setSeverity(event.target.value)}>{SEVERITIES.map(item => <option key={item}>{item}</option>)}</select></div></div>
+        <div style={{ overflowX: 'auto' }}><table className="data-table rules-table" style={{ width: '100%', borderCollapse: 'collapse' }}><thead><tr><th>ID</th><th>Rule</th><th>Severity</th><th>Version</th><th>Policies</th></tr></thead><tbody>{filtered.map(rule => <tr key={rule.id} onClick={() => setSelectedRule(rule)} style={{ cursor: 'pointer' }}><td>{rule.id}</td><td><strong>{rule.name}</strong></td><td><span className="rules-severity" style={{ color: SEV_STYLE[rule.severity].text }}>{rule.severity}</span></td><td>{rule.version}</td><td>{RULE_SCOPE}</td></tr>)}</tbody></table></div>
       </div>
       {selectedRule && <Drawer rule={selectedRule} onClose={() => setSelectedRule(null)} onNavigate={onNavigate} />}
     </div>

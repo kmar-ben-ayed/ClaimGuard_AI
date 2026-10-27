@@ -650,6 +650,23 @@ div:has(> div > .data-table) {
   padding: 6px 8px;
 }
 
+/* A field that differs between policies: marked by a word too, never by colour alone. */
+.rules-diff-tag {
+  color: var(--status-review-ink);
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.rules-diff-entry {
+  color: var(--status-review-ink);
+  font-weight: 600;
+}
+
+.rules-muted {
+  color: var(--text-secondary);
+  font-size: 0.8125rem;
+}
+
 .rules-catalog-heading {
   padding-bottom: 18px !important;
 }

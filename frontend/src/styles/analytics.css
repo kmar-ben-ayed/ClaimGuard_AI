@@ -3,7 +3,7 @@
    never colour alone. Colours come from tokens.css, so dark mode follows. */
 
 .an-page {
-  --an-heading: 'Lufga', 'Outfit', var(--font-sans), sans-serif;
+  --an-heading: var(--font-heading);
   --an-radius: 12px;
   --an-inset: color-mix(in srgb, var(--ink) 3%, var(--surface));
   --an-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 10px 30px -14px rgba(15, 23, 42, 0.18);

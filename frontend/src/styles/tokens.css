@@ -11,9 +11,9 @@
   --font-sans: 'Inter', 'Segoe UI', system-ui, sans-serif;
   --font-display: var(--font-heading);
   --font-mono: 'Geist Mono', ui-monospace, SFMono-Regular, Consolas, monospace;
-  --font-serif: 'Lufga', 'Outfit', var(--font-sans), sans-serif;
-  /* Headings, as on velodoc.ai: Lufga when a licensed copy is added to fonts.css, else Outfit. */
-  --font-heading: 'Lufga', 'Outfit', var(--font-sans), sans-serif;
+  --font-serif: var(--font-heading);
+  /* Headings: Outfit, a free (OFL) geometric face close to the one velodoc.ai uses. */
+  --font-heading: 'Outfit', var(--font-sans), sans-serif;
 
   --canvas: #f3f4f6;
   --ink: #0f172a;

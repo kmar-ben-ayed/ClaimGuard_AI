@@ -1,8 +1,6 @@
 /* Claim review page (claimguard-implementation-prompt.md, sections 4.6 and 4.7). */
 
 .review-page {
-  /* Headings share the app's heading font so the pages read as one app. */
-  --font-heading: 'Lufga', 'Outfit', var(--font-sans), sans-serif;
   padding: 22px 40px 56px 0;
   color: var(--ink);
 }

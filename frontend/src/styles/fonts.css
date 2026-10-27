@@ -1,7 +1,7 @@
 /* The app's fonts, served from this site instead of Google Fonts (security plan P4.1): the page
    loads nothing from other servers, so a strict Content-Security-Policy holds and no visitor's
-   address reaches a third party. Inter (UI) and Outfit (headings) follow velodoc.ai, which uses
-   Inter and Lufga; Lufga is commercial, so Outfit stands in until a licensed copy is added.
+   address reaches a third party. Inter (UI) and Outfit (headings), both free (OFL) and close to
+   the look of velodoc.ai.
    Geist Mono stays for IDs, codes and dates. Files from the @fontsource-variable packages
    (OFL licensed). */
 

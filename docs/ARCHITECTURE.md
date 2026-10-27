@@ -5,7 +5,7 @@
 1. **Deterministic rules decide, AI only explains.** The verdict (`PASS/FAIL/UNABLE_TO_ASSESS/NOT_APPLICABLE`) always comes from the rule specs, evaluated by `rule_engine/interpreter.py`. The LLM can never change a status, severity or the `requires_human_review` flag. When a model drafts a *new* rule, it only proposes a spec; code checks it before it runs ([RULE_ENGINE.md](RULE_ENGINE.md)).
 2. **Nothing is invented.** Missing data stays `None`, which yields `UNABLE_TO_ASSESS` (low confidence, human review) instead of a guessed default.
 3. **Every action is audited** in a hash-chained, append-only log. If the audit write fails, the request fails (HTTP 503) rather than proceeding unlogged.
-4. **Human in the loop.** Failing / uncertain findings are routed to a reviewer who records one of four actions with a mandatory reason.
+4. **Human in the loop.** Failing / uncertain findings are routed to a reviewer who confirms or dismisses each one. A dismissal says what the rule should have said and why (a reason category); the recorded reason is written from those choices, so no comment has to be typed and every decision still carries a reason (stored as a hash). Rejecting, requesting information and editing a claim still ask for a written reason or justification. Repeated dismissals feed the learning loop ([LEARNING.md](LEARNING.md)).
 5. **Graceful degradation.** No API key, LLM timeout or invalid LLM output falls back to a deterministic explanation.
 6. **Live updates announce, REST tells.** Pages are told about changes over one WebSocket per tab (`api_app/realtime/`), with events that carry ids, statuses, counts and hashes only; every detail is fetched over the authenticated REST API. Polling remains the fallback ([REALTIME.md](REALTIME.md)).
 

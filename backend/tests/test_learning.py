@@ -217,6 +217,14 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual({p["proposal_id"]: p["state"] for p in self.service.proposals()}[live[0]["proposal_id"]],
                          "superseded")
 
+    def test_a_live_proposal_follows_later_reviews(self):
+        self.record(review("C1", "alice"), review("C2", "alice"), review("C3", "bob"))
+        [before] = self.service.proposals()
+        self.record(review("C4", "carol", action="confirm_issue"), review("C5", "carol", action="confirm_issue"))
+        [after] = self.service.proposals()
+        self.assertEqual((after["support"], after["reviewers"]), (3, 2))
+        self.assertLess(after["lower_bound"], before["lower_bound"])  # 3 of 5 now, not 3 of 3
+
     def test_rejecting_cancels_the_open_draft(self):
         self.record(review("C1", "alice"), review("C2", "alice"), review("C3", "bob"))
         [proposal] = self.service.proposals()

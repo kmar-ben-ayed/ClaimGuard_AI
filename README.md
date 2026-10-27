@@ -69,6 +69,7 @@ Step-by-step guide (Windows PowerShell, manual setup, troubleshooting): [docs/RU
 | Bonus | Dynamic payer-rule management GUI / API | ✅ Done |
 | Bonus | Cryptographic / local ledger audit log security | ✅ Done |
 | Bonus | Real-time async streaming (live queue, jobs, rule drafting, presence, audit tail) | ✅ Done (see [Real-time](#-real-time-async-streaming)) |
+| Bonus | Active learning feedback loop from human overrides | ✅ Done (see [Active learning](#-active-learning-feedback-loop-from-human-overrides)) |
 
 
 ```mermaid
@@ -88,6 +89,7 @@ mindmap
       Rule authoring in plain English
       HMAC checkpoint for the ledger
       Rule track record from author corrections
+      Active learning from reviewer overrides
 ```
 
 ---
@@ -243,7 +245,7 @@ python src/evaluate.py --gold data/validation/expected_results.jsonl --pred outp
 
 ### 2. Human-in-the-loop & escalation logic 
 
-Every `FAIL` or `UNABLE_TO_ASSESS` finding sets `requires_human_review`. On top of that, each finding gets **escalation reasons** and a **review priority** (severity × status × number of affected lines), so the review queue shows the riskiest claims first.
+Every `FAIL` or `UNABLE_TO_ASSESS` finding sets `requires_human_review`. On top of that, each finding gets **escalation reasons** and a **review priority** (severity × status × number of affected lines), so the riskiest claims come first. The Claims icon in the dock counts the claims that need a reviewer.
 
 ```mermaid
 flowchart TD
@@ -257,10 +259,12 @@ flowchart TD
     CHK -->|"AI reply refused"| E4["ai_explanation_failed"]
     CHK -->|"grounding < 0.5"| E5["weak_grounding"]
     CHK -->|"text contradicts status"| E6["explanation_contradicts_status"]
-    E1 & E2 & E3 & E4 & E5 & E6 --> Q["Review queue<br/>sorted by review_priority"]
+    E1 & E2 & E3 & E4 & E5 & E6 --> Q["Claims needing review<br/>sorted by review_priority"]
 ```
 
-The claim then follows a persisted workflow. Each step needs a signed-in reviewer and a reason, and is written to the audit chain (the reason is stored as a hash).
+On each finding the reviewer makes a call: **Confirm** in one click, or **Dismiss** by choosing what the rule should have said and why (one of six reason categories). No comment has to be typed: the recorded reason is written from those choices, so every decision still carries a reason, stored in the audit chain as a hash. These calls also feed the [active learning loop](#-active-learning-feedback-loop-from-human-overrides).
+
+The claim then follows a persisted workflow. Each step needs a signed-in reviewer and is written to the audit chain. Rejecting a claim, requesting information and editing it still ask for a written reason or justification (stored as a hash).
 
 ```mermaid
 stateDiagram-v2
@@ -281,7 +285,7 @@ stateDiagram-v2
 - **Approval guard**: approval re-runs the current rules and is refused while a mandatory high-severity finding fails.
 - **Feedback logging**: decisions, overrides, information requests and responses are kept in the claim's history and in the audit log.
 
-Code: `backend/src/api_app/services.py` (review workflow), `backend/src/AI_agent/confidence.py` · UI: **Review Queue** and **Claim Review** pages.
+Code: `backend/src/api_app/services.py` (review workflow), `backend/src/AI_agent/confidence.py` · UI: **Claims** and **Claim Review** pages.
 
 ### 3. Privacy, security & safety guards 
 
@@ -318,7 +322,7 @@ Docs: [docs/AI_GUARDS.md](docs/AI_GUARDS.md), [docs/AUDIT_LOG.md](docs/AUDIT_LOG
 |---|---|
 | Test evaluation report (detection metrics, F1, false-positive rate, latency, limitations) | [docs/EVALUATION_REPORT.md](docs/EVALUATION_REPORT.md), live **Analytics** page |
 | Privacy & security note (threat model, access control, encryption and keys, auditability, OWASP mapping) | [docs/SECURITY_NOTE.md](docs/SECURITY_NOTE.md), with details in [docs/AUDIT_LOG.md](docs/AUDIT_LOG.md), [docs/AI_GUARDS.md](docs/AI_GUARDS.md) and [docs/DEPLOYMENT_SECURITY.md](docs/DEPLOYMENT_SECURITY.md); attack tests in [backend/tests/security](backend/tests/security/README.md) |
-| Automated tests | 738 backend tests in `backend/tests/`, run against PostgreSQL (no real model calls); CI on every push |
+| Automated tests | 762 backend tests in `backend/tests/`, run against PostgreSQL (no real model calls); CI on every push |
 
 ---
 
@@ -422,6 +426,51 @@ test runs every producer and scans every event for personal data, text and secre
 `python src/ws_demo.py` against a running server. Docs: [docs/REALTIME.md](docs/REALTIME.md)
 
 
+
+### ✅ Active learning feedback loop from human overrides
+
+Reviewers' calls on findings teach the system. When several reviewers keep dismissing the same
+rule's finding for the same reason, ClaimGuard proposes a better version of that rule; when an edit
+to a claim keeps resolving the same finding, it tells the next reviewer which field usually fixes
+it. Nothing changes on its own: **rules decide, AI explains, humans approve.**
+
+```mermaid
+flowchart LR
+    R["Reviewer: Confirm, or Dismiss<br/>should have said + why"] --> A[("Audit log (first)")]
+    A --> F[("learning_feedback")]
+    F --> S["Per rule revision: min claims,<br/>2+ reviewers, Wilson lower bound"]
+    S -->|"the rule's problem"| P["Proposal"]
+    P -->|"implementation mismatch"| D["Revision drafted at once<br/>(rule authoring checks + comparison)"]
+    P -->|"too strict / missing exception"| T["Administrator writes new text"] --> D
+    D --> C{"Administrator confirms?"}
+    C -->|yes| L["New audited rule revision"]
+    C -->|no| X["Rejected, recorded"]
+    S -->|"the data's problem"| H["No rule change"]
+    O["Edit that turned FAIL into PASS,<br/>then approved"] --> FP[("Fix patterns: field paths only")]
+```
+
+- **Your call** on each finding (Claim review): *Confirm finding* in one click, or *Dismiss…* with
+  what the rule should have said and why (six reason categories: the rule's implementation, too
+  strict, a missing exception, the claim's data, reference data, other).
+- **Proposals** open only with enough claims, from two or more reviewers, above a 95% Wilson lower
+  bound, on the rule's running revision. An implementation mismatch is redrafted at once through
+  rule authoring with the disputed claims (redacted) as examples; the 15 official rules only ever
+  get a new implementation, never new text. An administrator confirms or rejects in
+  **System admin › Rules › Suggestions from reviewers**.
+- **Often fixed by**: edits that resolved a finding are counted as field paths (no values) and
+  shown in the finding note; clicking one opens that field's edit.
+- **Analytics › Rule learning**: agreement per rule and per revision, the last 30 days, why
+  findings were dismissed (the rule's problem vs the data's), proposals by state, what a confirmed
+  revision changed (before → after), and the most common fixes.
+- **Blobby, the copilot**: says what the system learned on each page (proposals for
+  administrators, dismissal patterns on the claim's rules, the claims to review first because
+  their results are least certain), each with one button. It never acts by itself.
+- Every threshold and weight is a setting; no rule ids in code. Live `learning.proposal` events
+  carry ids and states only.
+
+Code: `backend/src/learning/`, `backend/src/api_app/learning_routes.py`, migration
+`0014_learning_loop.sql` · Try it: `python src/learning_demo.py --check` (headless) or
+`--live` (seeds demo reviews) · Docs: [docs/LEARNING.md](docs/LEARNING.md)
 
 ---
 
@@ -581,6 +630,8 @@ samples/test-pdfs/         # sample PDFs for evidence retrieval
 | Rules | [RULES_CATALOGUE.md](docs/RULES_CATALOGUE.md), [RULE_ENGINE.md](docs/RULE_ENGINE.md), [RULE_PIPELINE.md](docs/RULE_PIPELINE.md) |
 | Findings and AI | [FINDINGS_SCHEMA.md](docs/FINDINGS_SCHEMA.md), [AI_GUARDS.md](docs/AI_GUARDS.md) |
 | Evidence retrieval | [EVIDENCE_RAG.md](docs/EVIDENCE_RAG.md) |
+| Learning from reviewer overrides | [LEARNING.md](docs/LEARNING.md) |
+| Real-time streaming | [REALTIME.md](docs/REALTIME.md) |
 | Audit and security | [AUDIT_LOG.md](docs/AUDIT_LOG.md), [SECURITY_NOTE.md](docs/SECURITY_NOTE.md), [DEPLOYMENT_SECURITY.md](docs/DEPLOYMENT_SECURITY.md), [CHANGELOG.md](docs/CHANGELOG.md) |
 | API | [API_REFERENCE.md](docs/API_REFERENCE.md) |
 | Running the project | [RUNNING.md](docs/RUNNING.md) |

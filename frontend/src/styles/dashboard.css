@@ -3,7 +3,7 @@
    so the rest of the app keeps its own look. */
 
 .ov-page {
-  --ov-font: 'Lufga', 'Outfit', var(--font-sans), sans-serif;
+  --ov-font: var(--font-heading);
   --ov-surface: rgba(255, 255, 255, 0.72);
   --ov-solid: #fff;
   --ov-ink: #1b2130;

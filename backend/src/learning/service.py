@@ -403,6 +403,8 @@ class LearningService:
                 pass
         if state in LIVE_STATES and rule_version(self.rules_config(), proposal["rule_id"]) != proposal["rule_version"]:
             state = "superseded"  # the rule changed some other way: these reviews were about the old one
+        if state in LIVE_STATES:
+            proposal = self._refresh_counts(proposal)
         if state == proposal["state"]:
             return proposal
         event = {"accepted": "learning_proposal_accepted", "rejected": "learning_proposal_rejected",
@@ -415,6 +417,20 @@ class LearningService:
                            "WHERE proposal_id = ?", (state, proposal["proposal_id"]))
         self._announce(proposal["proposal_id"], proposal["rule_id"], state)
         return {**proposal, "state": state}
+
+    def _refresh_counts(self, proposal: dict[str, Any]) -> dict[str, Any]:
+        """A live proposal's support, reviewers and lower bound as the reviews stand now: later
+        confirmations and dismissals of the same rule revision change them."""
+        cluster = self.clusters(proposal["rule_id"], proposal["rule_version"], proposal["status_given"]).get(
+            (proposal["reason_category"], proposal["expected_status"]))
+        counts = ((cluster["support"], cluster["reviewers"], round(cluster["lower_bound"], 4)) if cluster
+                  else (0, 0, 0.0))
+        if counts == (proposal["support"], proposal["reviewers"], round(float(proposal["lower_bound"]), 4)):
+            return proposal
+        with acting_as("system", LEARNING_ACTOR):
+            self.sql.query("UPDATE learning_proposals SET support = ?, reviewers = ?, lower_bound = ?, "
+                           "updated_at = CURRENT_TIMESTAMP WHERE proposal_id = ?", (*counts, proposal["proposal_id"]))
+        return {**proposal, "support": counts[0], "reviewers": counts[1], "lower_bound": counts[2]}
 
     def proposals(self, include_closed: bool = True) -> list[dict[str, Any]]:
         rows = self.sql.query(f"SELECT {', '.join(PROPOSAL_COLUMNS)} FROM learning_proposals ORDER BY created_at DESC")

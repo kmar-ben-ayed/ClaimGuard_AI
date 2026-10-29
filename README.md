@@ -633,6 +633,7 @@ samples/test-pdfs/         # sample PDFs for evidence retrieval
 | Evidence retrieval | [EVIDENCE_RAG.md](docs/EVIDENCE_RAG.md) |
 | Learning from reviewer overrides | [LEARNING.md](docs/LEARNING.md) |
 | Blobby's welcome tour (first sign-in) | [ONBOARDING.md](docs/ONBOARDING.md) |
+| Known limitations | [LIMITATIONS.md](docs/LIMITATIONS.md) |
 | Real-time streaming | [REALTIME.md](docs/REALTIME.md) |
 | Audit and security | [AUDIT_LOG.md](docs/AUDIT_LOG.md), [SECURITY_NOTE.md](docs/SECURITY_NOTE.md), [DEPLOYMENT_SECURITY.md](docs/DEPLOYMENT_SECURITY.md), [CHANGELOG.md](docs/CHANGELOG.md) |
 | API | [API_REFERENCE.md](docs/API_REFERENCE.md) |

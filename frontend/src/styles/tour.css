@@ -40,7 +40,19 @@
 .tour-actions button:hover { background: rgb(138 125 255 / 0.3); }
 .tour-actions button.is-primary { background: #8a7dff; border-color: #8a7dff; color: #120d33; font-weight: 700; }
 .tour-actions button.is-primary:hover { background: #a297ff; }
-.tour-actions .tour-skip { border-color: transparent; background: none; color: #c9c1ff; padding-left: 4px; }
+.tour-actions .tour-skip {
+  border-color: transparent;
+  background: none;
+  color: #c9c1ff;
+  padding: 6px 4px;
+  border-radius: 6px;
+  text-decoration: underline;
+  text-decoration-color: transparent;
+  text-underline-offset: 3px;
+  transition: color 150ms ease, text-decoration-color 150ms ease;
+}
+/* A quiet text link: no pill on hover, just brighter and underlined. */
+.tour-actions .tour-skip:hover { background: none; color: #ffffff; text-decoration-color: currentColor; }
 .tour-actions button:focus-visible { outline: 2px solid #ffffff; outline-offset: 2px; }
 .tour.is-still .tour-spot,
 .tour.is-still .tour-bubble { transition: none; }

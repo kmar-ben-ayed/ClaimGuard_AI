@@ -1267,6 +1267,8 @@ AUDIT_PUBLIC_FIELDS = {
     "rule_activated": ("draft_id", "spec_sha256", "logic_sha256", "version", "drafter_model", "oracle_model"),
     "rule_deactivated": (),
     # Learning from reviewer overrides (docs/LEARNING.md): ids, categories and counts
+    # Blobby's welcome tour finished or skipped (claim_id is "account"): a version and an outcome
+    "onboarding_tour_finished": ("tour_version", "outcome"),
     "learning_proposal_created": ("proposal_id", "rule_version", "kind", "reason_category", "status_given",
                                   "expected_status", "support", "reviewers", "lower_bound"),
     "learning_proposal_drafting": ("proposal_id", "draft_id", "examples"),

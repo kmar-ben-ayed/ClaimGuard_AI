@@ -12,6 +12,8 @@ import ClaimGuardCursor from './components/ClaimGuardCursor';
 import NotificationsMenu from './components/NotificationsMenu';
 import LiveStatus from './components/LiveStatus';
 import BlobBuddy from './components/BlobBuddy';
+import BlobbyTour from './components/BlobbyTour';
+import { startTour } from './api/onboarding';
 import ShieldLoader from './components/ShieldLoader';
 import { useTheme, type ThemeMode } from './hooks/useTheme';
 import { getIngestedClaims } from './api/claims';
@@ -406,6 +408,19 @@ function ProfilePage({ theme, onSetTheme }: { theme: ThemeMode; onSetTheme: (m: 
 
       {account && <SignInSecurity twoStepEnabled={Boolean(account.two_step_enabled)} />}
 
+      {/* Blobby's welcome tour, again */}
+      {account && (
+        <div style={profileCardStyle}>
+          <div style={profileCardHeadStyle}>Welcome tour</div>
+          <div style={{ padding: '20px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16, flexWrap: 'wrap' }}>
+            <p style={{ margin: 0, fontSize: '0.875rem', color: 'var(--text-secondary)' }}>
+              Blobby shows you the main screens in about a minute. Nothing is recorded or changed.
+            </p>
+            <button type="button" onClick={startTour}>Show me around</button>
+          </div>
+        </div>
+      )}
+
       {/* Appearance */}
       <div style={{ background: 'var(--card-bg)', border: '1px solid var(--card-border)', borderRadius: 10, overflow: 'hidden', boxShadow: 'var(--card-shadow)' }}>
         <div style={{ padding: '16px 20px', borderBottom: '1px solid var(--card-border)', fontWeight: 600, fontSize: '0.875rem', color: 'var(--text-primary)' }}>
@@ -536,6 +551,8 @@ function WorkspaceLayout({
     <>
       <SearchModal open={searchOpen} onClose={() => setSearchOpen(false)} onNavigate={onNavigate} />
       <BlobBuddy page={currentPage} onSearch={() => setSearchOpen(true)} onNavigate={(page, claimId) => onNavigate(page, claimId)} />
+      {/* Blobby's welcome tour: once per account on first sign-in, and on request. */}
+      <BlobbyTour currentPage={currentPage} onNavigate={onNavigate} />
       <div
         className={currentPage === 'claim-review' ? 'workspace-shell claim-review-workspace' : 'workspace-shell'}
         style={{ height: '100vh', overflow: 'hidden', fontFamily: 'var(--font-sans)', background: 'var(--canvas-atmosphere)' }}

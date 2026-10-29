@@ -14,6 +14,7 @@ EXPECTED_TABLES = {
     ("app", "realtime_events"), ("app", "ws_tickets"),
     ("app", "jobs"), ("app", "claim_explanations"), ("app", "claim_presence"),
     ("app", "learning_feedback"), ("app", "learning_fix_patterns"), ("app", "learning_proposals"),
+    ("app", "user_onboarding"),
     ("audit", "events"), ("audit", "anchors"), ("audit", "epoch_keys"), ("audit", "stamps"),
 }
 

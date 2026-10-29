@@ -18,6 +18,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from api_app.job_routes import router as job_router
 from api_app.jobs import JobService
 from api_app.presence_routes import router as presence_router
+from api_app.onboarding_routes import OnboardingStore, router as onboarding_router
 from api_app.realtime.audit_tail import AuditTail
 from api_app.realtime.drafting import DraftEvents, draft_saved
 from api_app.realtime.hub import RealtimeHub
@@ -290,6 +291,7 @@ def create_app(
         app.state.unknown_account_failures.start(
             lambda summary: audit_logger.log("login_failed_summary", "user:unknown", "anonymous", summary))
         app.state.user_store = UserStore(url)
+        app.state.onboarding = OnboardingStore(url)  # Blobby's welcome tour, one row per account
         # Live updates (docs/REALTIME.md): one hub per process, fed by PostgreSQL LISTEN/NOTIFY.
         realtime_hub = RealtimeHub(url, app.state.user_store)
         app.state.user_store.on_sessions_ended = realtime_hub.announce_session_ended
@@ -651,6 +653,7 @@ def create_app(
     app.include_router(validate_router)  # streaming claim validation for integrations
     app.include_router(job_router)
     app.include_router(presence_router)
+    app.include_router(onboarding_router)
     app.include_router(auth_router)
     app.include_router(users_router)
     app.include_router(rule_router)

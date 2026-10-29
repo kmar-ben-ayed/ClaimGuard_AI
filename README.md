@@ -322,7 +322,7 @@ Docs: [docs/AI_GUARDS.md](docs/AI_GUARDS.md), [docs/AUDIT_LOG.md](docs/AUDIT_LOG
 |---|---|
 | Test evaluation report (detection metrics, F1, false-positive rate, latency, limitations) | [docs/EVALUATION_REPORT.md](docs/EVALUATION_REPORT.md), live **Analytics** page |
 | Privacy & security note (threat model, access control, encryption and keys, auditability, OWASP mapping) | [docs/SECURITY_NOTE.md](docs/SECURITY_NOTE.md), with details in [docs/AUDIT_LOG.md](docs/AUDIT_LOG.md), [docs/AI_GUARDS.md](docs/AI_GUARDS.md) and [docs/DEPLOYMENT_SECURITY.md](docs/DEPLOYMENT_SECURITY.md); attack tests in [backend/tests/security](backend/tests/security/README.md) |
-| Automated tests | 762 backend tests in `backend/tests/`, run against PostgreSQL (no real model calls); CI on every push |
+| Automated tests | 766 backend tests in `backend/tests/`, run against PostgreSQL (no real model calls); CI on every push |
 
 ---
 
@@ -462,7 +462,8 @@ flowchart LR
 - **Analytics › Rule learning**: agreement per rule and per revision, the last 30 days, why
   findings were dismissed (the rule's problem vs the data's), proposals by state, what a confirmed
   revision changed (before → after), and the most common fixes.
-- **Blobby, the copilot**: says what the system learned on each page (proposals for
+- **Blobby, the copilot**: on an account's first sign-in it gives a short welcome tour of the
+  main screens ([docs/ONBOARDING.md](docs/ONBOARDING.md)); afterwards it says what the system learned on each page (proposals for
   administrators, dismissal patterns on the claim's rules, the claims to review first because
   their results are least certain), each with one button. It never acts by itself.
 - Every threshold and weight is a setting; no rule ids in code. Live `learning.proposal` events
@@ -631,6 +632,7 @@ samples/test-pdfs/         # sample PDFs for evidence retrieval
 | Findings and AI | [FINDINGS_SCHEMA.md](docs/FINDINGS_SCHEMA.md), [AI_GUARDS.md](docs/AI_GUARDS.md) |
 | Evidence retrieval | [EVIDENCE_RAG.md](docs/EVIDENCE_RAG.md) |
 | Learning from reviewer overrides | [LEARNING.md](docs/LEARNING.md) |
+| Blobby's welcome tour (first sign-in) | [ONBOARDING.md](docs/ONBOARDING.md) |
 | Real-time streaming | [REALTIME.md](docs/REALTIME.md) |
 | Audit and security | [AUDIT_LOG.md](docs/AUDIT_LOG.md), [SECURITY_NOTE.md](docs/SECURITY_NOTE.md), [DEPLOYMENT_SECURITY.md](docs/DEPLOYMENT_SECURITY.md), [CHANGELOG.md](docs/CHANGELOG.md) |
 | API | [API_REFERENCE.md](docs/API_REFERENCE.md) |

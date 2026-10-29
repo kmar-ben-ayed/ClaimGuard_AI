@@ -103,6 +103,7 @@ export default function Dock({
                     <button
                       type="button"
                       className={`dock-item${isActive ? ' is-active' : ''}`}
+                      data-dock-key={item.key}
                       aria-current={isActive ? 'page' : undefined}
                       aria-label={badge ? `${item.label}, ${badge} claims need review` : item.label}
                       onMouseEnter={() => setHovered(i)}

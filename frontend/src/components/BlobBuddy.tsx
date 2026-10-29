@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { motion, useReducedMotion, AnimatePresence } from 'framer-motion';
 import { CATEGORY_LABEL, COPILOT_CONTEXT_EVENT, describePath, getCopilotHints, type CopilotHint } from '../api/learning';
+import { startTour } from '../api/onboarding';
 
 // Blobby: a small glowing companion parked at the side of the workspace that
 // offers page tips and shortcuts, and passes on what the system learned from
@@ -156,6 +157,7 @@ export default function BlobBuddy({ page, onSearch, onNavigate }: BlobBuddyProps
                 <button type="button" onClick={() => setTipIndex((i) => i + 1)}>Next tip</button>
               )}
               <button type="button" onClick={() => { setOpen(false); onSearch(); }}>Search</button>
+              <button type="button" onClick={() => { setOpen(false); startTour(); }}>Show me around</button>
               {page !== 'claims' && (
                 <button type="button" onClick={() => { setOpen(false); onNavigate('claims'); }}>Claims</button>
               )}
@@ -192,7 +194,7 @@ export default function BlobBuddy({ page, onSearch, onNavigate }: BlobBuddyProps
 const CLOUD =
   'M30 14c6-9 22-9 27 2 10-3 19 6 15 16 8 4 8 17-1 21-1 10-13 15-21 9-6 7-19 7-24-1-10 3-19-5-16-14-8-4-8-17 2-20-2-9 9-16 18-13z';
 
-function BlobFace({ mood, blink, size }: { mood: Mood; blink: boolean; size: number }) {
+export function BlobFace({ mood, blink, size }: { mood: Mood; blink: boolean; size: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 80 80" aria-hidden="true" className={`blobby-svg mood-${mood}`}>
       <defs>

@@ -317,7 +317,55 @@
   color: var(--tone-ink);
   border-right: 1px solid color-mix(in srgb, var(--strip) 28%, transparent);
 }
-.cg-card.is-decided .cg-card-strip { background: color-mix(in srgb, var(--strip) 26%, var(--surface)); }
+
+/* A reviewed claim looks different from any rule result: a solid, inverted strip (ink in light
+   mode, light in dark mode) with the decision's mark, and a rubber stamp on the sheet saying the
+   decision and "Reviewed". Rule results keep their pale strips. */
+.cg-card.is-decided .cg-card-strip {
+  background: var(--ink);
+  color: var(--surface);
+  border-right: 0;
+}
+.cg-card.is-decided .cg-card-strip svg { color: color-mix(in srgb, var(--tone-ink) 55%, var(--surface)); }
+.cg-card.is-decided header { padding-right: 118px; }
+.cg-card-stamp {
+  position: absolute;
+  top: 18px;
+  right: 18px;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  padding: 4px 10px 5px;
+  border: 2px solid currentColor;
+  border-radius: 8px;
+  color: var(--tone-ink);
+  background: color-mix(in srgb, var(--strip) 7%, var(--surface));
+  transform: rotate(-6deg);
+  pointer-events: none;
+}
+.cg-card-stamp-word {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--font-heading);
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.cg-card-stamp-sub {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  opacity: 0.8;
+}
+@media (max-width: 520px) {
+  .cg-card.is-decided header { padding-right: 0; padding-top: 44px; }
+}
 
 /* The claim ID is the card title; the provider leads the line under it. */
 .cg-card-claim { font-size: 26px; letter-spacing: 0; font-variant-numeric: lining-nums; overflow-wrap: anywhere; }

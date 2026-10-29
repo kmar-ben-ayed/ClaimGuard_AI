@@ -78,7 +78,8 @@ export default function Claims({ onNavigate }: ClaimsProps) {
   const [loaded, setLoaded] = useState<LoadedClaims | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>('all');
-  const [workflowFilter, setWorkflowFilter] = useState<WorkflowState | null>(null);
+  // Opens on the claims a reviewer still has to decide; the chip again shows every claim.
+  const [workflowFilter, setWorkflowFilter] = useState<WorkflowState | null>('PENDING_REVIEW');
   const [search, setSearch] = useState('');
   const [provider, setProvider] = useState('');
 

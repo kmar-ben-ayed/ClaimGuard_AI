@@ -23,19 +23,30 @@ const STRIP_ICON: Record<string, CardRuleResult> = {
   'is-unable': 'UNABLE',
   'is-review': 'REVIEW',
   'is-passed': 'PASS',
-  'is-passed is-decided': 'PASS',
-  'is-failed is-decided': 'FAIL',
-  'is-unable is-decided': 'UNABLE',
-  'is-review is-decided': 'REVIEW',
 };
 
-// Once a reviewer has acted, the strip shows where the claim stands, not the rule result.
-const DECISION: Partial<Record<WorkflowState, { word: string; className: string }>> = {
-  READY_TO_SUBMIT: { word: 'Approved', className: 'is-passed is-decided' },
-  REJECTED: { word: 'Rejected', className: 'is-failed is-decided' },
-  WAITING_FOR_INFORMATION: { word: 'Waiting for info', className: 'is-unable is-decided' },
-  INFORMATION_RECEIVED: { word: 'Info received', className: 'is-review is-decided' },
+type DecisionIcon = 'approved' | 'rejected' | 'waiting' | 'received';
+
+// Once a reviewer has acted, the card says so in its own way: a solid strip and a stamp with
+// the decision, so a reviewed claim never looks like a rule result of the same colour.
+const DECISION: Partial<Record<WorkflowState, { word: string; className: string; icon: DecisionIcon }>> = {
+  READY_TO_SUBMIT: { word: 'Approved', className: 'is-passed is-decided', icon: 'approved' },
+  REJECTED: { word: 'Rejected', className: 'is-failed is-decided', icon: 'rejected' },
+  WAITING_FOR_INFORMATION: { word: 'Waiting for info', className: 'is-unable is-decided', icon: 'waiting' },
+  INFORMATION_RECEIVED: { word: 'Info received', className: 'is-review is-decided', icon: 'received' },
 };
+
+/** A reviewer's decision: a seal with a check, a crossed seal, an hourglass, an inbox. */
+function DecisionMark({ icon, size = 15 }: { icon: DecisionIcon; size?: number }) {
+  const shape = icon === 'approved'
+    ? <><path d="M12 2.8 14.4 4.6l3-.2.9 2.9 2.5 1.7-.9 2.9.9 2.9-2.5 1.7-.9 2.9-3-.2L12 21.2l-2.4-1.8-3 .2-.9-2.9-2.5-1.7.9-2.9-.9-2.9 2.5-1.7.9-2.9 3 .2z" /><path d="m8.6 12.2 2.4 2.4 4.4-4.8" /></>
+    : icon === 'rejected'
+      ? <><path d="M12 2.8 14.4 4.6l3-.2.9 2.9 2.5 1.7-.9 2.9.9 2.9-2.5 1.7-.9 2.9-3-.2L12 21.2l-2.4-1.8-3 .2-.9-2.9-2.5-1.7.9-2.9-.9-2.9 2.5-1.7.9-2.9 3 .2z" /><path d="m9.2 9.2 5.6 5.6M14.8 9.2l-5.6 5.6" /></>
+      : icon === 'waiting'
+        ? <><path d="M7 3h10M7 21h10" /><path d="M8 3c0 4 4 5 4 9s-4 5-4 9M16 3c0 4-4 5-4 9s4 5 4 9" /></>
+        : <><path d="M3.5 13.5 6 5h12l2.5 8.5V19a1 1 0 0 1-1 1h-15a1 1 0 0 1-1-1z" /><path d="M3.5 13.5h5l1 2.5h5l1-2.5h5" /></>;
+  return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{shape}</svg>;
+}
 
 const RESULT_WORD: Record<CardRuleResult, string> = {
   FAIL: 'Fail',
@@ -67,9 +78,15 @@ export default function ClaimCard({ claim, to, workflowState }: { claim: ClaimCa
       {/* Pointer light. An empty layer, so updating it every frame re-styles nothing else. */}
       <div className="cg-card-light" aria-hidden="true" />
       <div className="cg-card-strip" aria-hidden="true">
-        <StatusIcon result={STRIP_ICON[decision?.className ?? STATUS_CLASS[claim.status]]} size={15} />
+        {decision ? <DecisionMark icon={decision.icon} /> : <StatusIcon result={STRIP_ICON[STATUS_CLASS[claim.status]]} size={15} />}
         <span>{decision?.word ?? claim.status}</span>
       </div>
+      {decision && (
+        <div className="cg-card-stamp" aria-hidden="true">
+          <span className="cg-card-stamp-word"><DecisionMark icon={decision.icon} size={14} />{decision.word}</span>
+          <span className="cg-card-stamp-sub">Reviewed</span>
+        </div>
+      )}
 
       <div className="cg-card-body">
         <header>

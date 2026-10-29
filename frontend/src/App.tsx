@@ -11,7 +11,7 @@ import Dock, { DockIcons, type DockItem } from './components/Dock';
 import ClaimGuardCursor from './components/ClaimGuardCursor';
 import NotificationsMenu from './components/NotificationsMenu';
 import LiveStatus from './components/LiveStatus';
-import BlobBuddy from './components/BlobBuddy';
+import BlobBuddy, { BlobFace } from './components/BlobBuddy';
 import BlobbyTour from './components/BlobbyTour';
 import HelpMenu from './components/HelpMenu';
 import { MOD_LABEL } from './shortcuts';
@@ -284,11 +284,19 @@ function ProfilePage({ theme, onSetTheme }: { theme: ThemeMode; onSetTheme: (m: 
       {account && (
         <div style={profileCardStyle}>
           <div style={profileCardHeadStyle}>Welcome tour</div>
-          <div style={{ padding: '20px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16, flexWrap: 'wrap' }}>
-            <p style={{ margin: 0, fontSize: '0.875rem', color: 'var(--text-secondary)' }}>
+          {/* Laid out like the cards above (text left, action right) with the same button style. */}
+          <div style={{ padding: 20, display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center', fontSize: '0.875rem', color: 'var(--text-secondary)' }}>
+            <span style={{ flex: 'none', display: 'flex' }}><BlobFace mood="idle" blink={false} size={36} /></span>
+            <span style={{ flex: 1, minWidth: 220 }}>
               Blobby shows you the main screens in about a minute. Nothing is recorded or changed.
-            </p>
-            <button type="button" onClick={startTour}>Show me around</button>
+            </span>
+            <button
+              type="button"
+              onClick={startTour}
+              style={{ background: 'var(--accent)', color: 'var(--card-bg)', border: 'none', borderRadius: 8, padding: '8px 14px', fontWeight: 600, fontFamily: 'inherit', fontSize: '0.875rem', cursor: 'pointer' }}
+            >
+              Show me around
+            </button>
           </div>
         </div>
       )}

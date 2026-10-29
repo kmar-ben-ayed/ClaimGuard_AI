@@ -27,6 +27,7 @@ from api_app.security import SESSION_COOKIE, acting_admin, bearer_token, csrf_to
 from api_app.services import ApiProblem, DATASET_SPLITS, load_claim_file
 from audit.logger import AuditWriteError
 from db.connection import DatabaseUnavailable
+from rule_authoring.service import AuthoringSettings
 from rule_engine.engine_core import with_current_confidence
 
 
@@ -326,6 +327,16 @@ async def save_config(filename: str, request: Request, actor: str = Depends(acti
 @v1_router.get("/health", tags=["system"])
 def health(request: Request) -> dict[str, str]:
     return {"status": "ok", "service": "claimguard-api", "version": request.app.version}
+
+
+@v1_router.get("/support", tags=["system"])
+def support_contact(request: Request):
+    """Who to contact for help, for the Help menu: the technical contact the server is configured
+    with (CLAIMGUARD_TECH_CONTACT_EMAIL, the same address rule drafts are escalated to), or null."""
+    require_role(request, "auditor", "reviewer", "administrator")
+    authoring = getattr(request.app.state, "rule_authoring", None)
+    settings = authoring.settings if authoring is not None else AuthoringSettings.from_environment()
+    return {"contact_email": settings.technical_contact or None}
 
 
 @v1_router.get("/auth/me", tags=["authentication"])

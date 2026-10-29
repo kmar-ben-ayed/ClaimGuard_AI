@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { motion, useReducedMotion, AnimatePresence } from 'framer-motion';
 import { CATEGORY_LABEL, COPILOT_CONTEXT_EVENT, describePath, getCopilotHints, type CopilotHint } from '../api/learning';
 import { startTour } from '../api/onboarding';
+import { OPEN_BLOBBY_EVENT } from './HelpMenu';
 
 // Blobby: a small glowing companion parked at the side of the workspace that
 // offers page tips and shortcuts, and passes on what the system learned from
@@ -48,6 +49,12 @@ export default function BlobBuddy({ page, onSearch, onNavigate }: BlobBuddyProps
   const [mood, setMood] = useState<Mood>('idle');
   const [blink, setBlink] = useState(false);
   const [hints, setHints] = useState<CopilotHint[]>([]);
+  // The Help menu's "Tips for this page" opens Blobby (and brings it back if it was hidden).
+  useEffect(() => {
+    const show = () => { setEnabled(true); writeEnabled(true); setOpen(true); };
+    window.addEventListener(OPEN_BLOBBY_EVENT, show);
+    return () => window.removeEventListener(OPEN_BLOBBY_EVENT, show);
+  }, []);
   // The rules of the findings on the page (Claim review tells Blobby; ids only).
   const [ruleIds, setRuleIds] = useState<string[]>([]);
   useEffect(() => {

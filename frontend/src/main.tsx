@@ -8,6 +8,7 @@ import './styles/topbar.css'
 import './styles/atmosphere.css'
 import './styles/blobby.css'
 import './styles/tour.css'
+import './styles/help.css'
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>

@@ -13,6 +13,8 @@ import NotificationsMenu from './components/NotificationsMenu';
 import LiveStatus from './components/LiveStatus';
 import BlobBuddy from './components/BlobBuddy';
 import BlobbyTour from './components/BlobbyTour';
+import HelpMenu from './components/HelpMenu';
+import { MOD_LABEL } from './shortcuts';
 import { startTour } from './api/onboarding';
 import ShieldLoader from './components/ShieldLoader';
 import { useTheme, type ThemeMode } from './hooks/useTheme';
@@ -109,33 +111,11 @@ function TopBar({
   onNavigate: (p: Page) => void;
   onSearchOpen: () => void;
 }) {
-  const [helpOpen, setHelpOpen] = useState(false);
-  const [helpExpanded, setHelpExpanded] = useState<string | null>(null);
-  const helpRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const handler = (e: MouseEvent) => {
-      if (helpRef.current && !helpRef.current.contains(e.target as Node)) setHelpOpen(false);
-    };
-    document.addEventListener('mousedown', handler);
-    return () => document.removeEventListener('mousedown', handler);
-  }, []);
-
   const crumbs: Array<{ label: string; page: Page }> = (() => {
     if (page === 'claim-review') return [{ label: 'Claims', page: 'claims' }, { label: claimId || 'Review', page: 'claim-review' }];
     const label = BREADCRUMB_LABELS[page];
     return label ? [{ label, page }] : [{ label: 'Overview', page: 'dashboard' }];
   })();
-
-  const HOW_IT_WORKS = [
-    { num: '01', title: 'Claim ingestion', desc: 'CSV, JSON, or FHIR files are uploaded and normalized into structured records.' },
-    { num: '02', title: 'Deterministic validation', desc: 'Each claim is evaluated against the active rules; each returns pass, fail, unable to assess or not applicable.' },
-    { num: '03', title: 'Evidence inspection', desc: 'Rule findings link to exact evidence paths in the claim payload.' },
-    { num: '04', title: 'AI-assisted explanation', desc: 'The AI model provides an explanation for each finding, grounded in retrieved evidence.' },
-    { num: '05', title: 'Human review', desc: 'Reviewers confirm, override, or request information via the Review Queue.' },
-    { num: '06', title: 'Re-check', desc: 'Corrected claims are re-validated in a new run, preserving the prior findings.' },
-    { num: '07', title: 'Audit trail', desc: 'Every action is recorded with actor identity, timestamp, and hash-chain integrity.' },
-  ];
 
   return (
     <header
@@ -185,7 +165,7 @@ function TopBar({
           <path d="M9 9l2.5 2.5" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
         </svg>
         <span className="search-label" style={{ flex: 1, textAlign: 'left' }}>Search claims, rules, runs…</span>
-        <kbd>⌘K</kbd>
+        <kbd>{MOD_LABEL === '⌘' ? '⌘K' : 'Ctrl K'}</kbd>
       </button>
 
       {/* Right actions */}
@@ -193,115 +173,7 @@ function TopBar({
         <LiveStatus />
         <NotificationsMenu onOpenAudit={() => onNavigate('audit')} />
 
-        {/* Help */}
-        <div ref={helpRef} style={{ position: 'relative' }}>
-          <button
-            type="button"
-            className="topbar-icon-button"
-            aria-label="Help"
-            aria-expanded={helpOpen}
-            onClick={() => setHelpOpen(!helpOpen)}
-          >
-            <svg width="18" height="18" viewBox="0 0 18 18" fill="none">
-              <circle cx="9" cy="9" r="7" stroke="currentColor" strokeWidth="1.3" />
-              <path d="M7 7.5a2 2 0 014 0c0 1.5-2 2-2 3.5" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
-              <circle cx="9" cy="13" r=".75" fill="currentColor" />
-            </svg>
-          </button>
-
-          {helpOpen && (
-            <div
-              className="popover-panel"
-              style={{
-                position: 'absolute',
-                top: 'calc(100% + 8px)',
-                right: 0,
-                width: 300,
-                background: 'var(--card-bg)',
-                border: '1px solid var(--card-border)',
-                borderRadius: 12,
-                boxShadow: 'var(--card-shadow-md)',
-                zIndex: 1000,
-                overflow: 'hidden',
-              }}
-            >
-              <div style={{ padding: '14px 16px 10px' }}>
-                <div style={{ fontSize: '0.9375rem', fontWeight: 700, color: 'var(--text-primary)', marginBottom: 10 }}>Help</div>
-                {[
-                  { label: 'Help & Documentation', action: null },
-                  { label: 'Keyboard shortcuts', action: null },
-                  { label: 'Contact / Support', action: null },
-                ].map((item) => (
-                  <button
-                    key={item.label}
-                    style={{
-                      width: '100%',
-                      background: 'none',
-                      border: 'none',
-                      cursor: 'pointer',
-                      fontFamily: 'inherit',
-                      fontSize: '0.875rem',
-                      color: 'var(--text-primary)',
-                      padding: '8px 10px',
-                      textAlign: 'left',
-                      borderRadius: 7,
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 10,
-                      transition: 'background 0.1s ease',
-                    }}
-                    onMouseEnter={(e) => (e.currentTarget.style.background = 'var(--canvas-bg)')}
-                    onMouseLeave={(e) => (e.currentTarget.style.background = 'none')}
-                  >
-                    {item.label}
-                  </button>
-                ))}
-              </div>
-
-              <div style={{ borderTop: '1px solid var(--card-border)', padding: '10px 16px 14px' }}>
-                <button
-                  onClick={() => setHelpExpanded(helpExpanded === 'how' ? null : 'how')}
-                  style={{
-                    width: '100%',
-                    background: 'none',
-                    border: 'none',
-                    cursor: 'pointer',
-                    fontFamily: 'inherit',
-                    fontSize: '0.875rem',
-                    fontWeight: 600,
-                    color: 'var(--text-primary)',
-                    padding: '0 0 8px',
-                    textAlign: 'left',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                  }}
-                >
-                  How ClaimGuard works
-                  <svg width="12" height="12" viewBox="0 0 12 12" fill="none" style={{ transform: helpExpanded === 'how' ? 'rotate(180deg)' : 'none', transition: 'transform 0.2s' }}>
-                    <path d="M2 4l4 4 4-4" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" />
-                  </svg>
-                </button>
-                {helpExpanded === 'how' && (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                    {HOW_IT_WORKS.map((step) => (
-                      <div key={step.num} style={{ display: 'flex', gap: 10 }}>
-                        <div style={{ fontFamily: "var(--font-sans)", fontSize: '0.6875rem', fontWeight: 700, color: 'var(--accent)', marginTop: 2, flexShrink: 0 }}>
-                          {step.num}
-                        </div>
-                        <div>
-                          <div style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--text-primary)', marginBottom: 2 }}>{step.title}</div>
-                          <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', lineHeight: 1.5 }}>{step.desc}</div>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-        </div>
-
+        <HelpMenu />
       </div>
     </header>
   );

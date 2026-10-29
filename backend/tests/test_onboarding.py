@@ -96,5 +96,24 @@ class OnboardingTests(unittest.TestCase):
         self.assertEqual(self.client.get("/api/v1/me/onboarding", headers=reviewer).json()["last"]["tour_version"], 1)
 
 
+@pg_support.requires_postgres
+class SupportContactTests(unittest.TestCase):
+    """The Help menu's support contact comes from the server's configuration, never the page."""
+
+    setUp = OnboardingTests.setUp
+    account = OnboardingTests.account
+    bearer = staticmethod(OnboardingTests.bearer)
+
+    def test_support_contact_is_the_configured_technical_contact_or_none(self):
+        reviewer = self.account("reviewer@example.org", "reviewer")
+        authoring = self.client.app.state.rule_authoring
+        with mock.patch.object(authoring, "settings", mock.Mock(technical_contact="")):
+            self.assertEqual(self.client.get("/api/v1/support", headers=reviewer).json(), {"contact_email": None})
+        with mock.patch.object(authoring, "settings", mock.Mock(technical_contact="help@example.org")):
+            self.assertEqual(self.client.get("/api/v1/support", headers=reviewer).json(), {"contact_email": "help@example.org"})
+        self.client.cookies.clear()
+        self.assertEqual(self.client.get("/api/v1/support").status_code, 401)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -15,6 +15,7 @@ import { getAuditEvents, type BackendAuditEvent } from '../api/audit';
 import { listRules, type TrackRecord } from '../api/rules';
 import { invalidateReviewQueue, loadReviewQueue, onlyActive } from '../api/reviewQueue';
 import { announceCopilotContext } from '../api/learning';
+import { ariaShortcut, claimReviewCommand, shortcutHint, type ClaimReviewCommand } from '../shortcuts';
 import {
   exportFhirPayload,
   getDataset,
@@ -702,15 +703,16 @@ export default function ClaimReview({ claimId }: ClaimReviewProps) {
   }, [justSigned, loaded]);
 
   // Keyboard: the latest commands, read by one listener.
-  const commands = useRef<Record<string, (() => void) | undefined>>({});
+  const commands = useRef<Partial<Record<ClaimReviewCommand, () => void>>>({});
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.metaKey || event.ctrlKey || event.altKey || event.defaultPrevented) return;
       const target = event.target as HTMLElement | null;
       if (target?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]')) return;
       if (document.querySelector('.iv-modal-scrim')) return;
-      const key = event.key === 'R' && event.shiftKey ? 'rerun' : event.key.length === 1 ? event.key.toLowerCase() : event.key;
-      const command = commands.current[key];
+      // Which command a key means comes from the shared list the Help menu shows (shortcuts.ts).
+      const name = claimReviewCommand(event);
+      const command = name ? commands.current[name] : undefined;
       if (command) {
         event.preventDefault();
         command();
@@ -1042,16 +1044,16 @@ export default function ClaimReview({ claimId }: ClaimReviewProps) {
   const firstBlank = [...anchors.values()].find((path) => blankField(path) && isBlank(valueAt(claim, path)));
 
   commands.current = {
-    j: nextId ? () => openClaim(nextId, 'next') : undefined,
-    k: previousId ? () => openClaim(previousId, 'previous') : undefined,
-    a: canApprove ? () => void approve() : undefined,
-    i: canRequest ? () => startInformationRequest() : undefined,
-    x: canReject ? () => setReviewModal('reject') : undefined,
-    e: canEdit ? startOverride : undefined,
-    f: firstBlank ? () => startInlineEdit(firstBlank) : undefined,
-    n: notes[0] ? () => openNote(notes.find((finding) => !loaded.recorded.has(finding.ruleId))?.ruleId ?? notes[0].ruleId) : undefined,
+    next: nextId ? () => openClaim(nextId, 'next') : undefined,
+    previous: previousId ? () => openClaim(previousId, 'previous') : undefined,
+    approve: canApprove ? () => void approve() : undefined,
+    request: canRequest ? () => startInformationRequest() : undefined,
+    reject: canReject ? () => setReviewModal('reject') : undefined,
+    edit: canEdit ? startOverride : undefined,
+    fillBlank: firstBlank ? () => startInlineEdit(firstBlank) : undefined,
+    openNote: notes[0] ? () => openNote(notes.find((finding) => !loaded.recorded.has(finding.ruleId))?.ruleId ?? notes[0].ruleId) : undefined,
     rerun: canRerun ? () => void rerun() : undefined,
-    Escape: openId ? () => setOpenId(null) : undefined,
+    closeNote: openId ? () => setOpenId(null) : undefined,
   };
 
   // ── The invoice ──
@@ -1233,8 +1235,8 @@ export default function ClaimReview({ claimId }: ClaimReviewProps) {
         </div>
         {queue && queue.length > 0 && (
           <>
-            <button type="button" className="iv-btn" title="Shortcut: K" aria-keyshortcuts="K" disabled={!previousId} onClick={() => previousId && openClaim(previousId, 'previous')}>Previous <kbd>K</kbd></button>
-            <button type="button" className="iv-btn" title="Shortcut: J" aria-keyshortcuts="J" disabled={!nextId} onClick={() => nextId && openClaim(nextId, 'next')}>Next claim <kbd>J</kbd></button>
+            <button type="button" className="iv-btn" title={shortcutHint('previous')} aria-keyshortcuts={ariaShortcut('previous')} disabled={!previousId} onClick={() => previousId && openClaim(previousId, 'previous')}>Previous <kbd>K</kbd></button>
+            <button type="button" className="iv-btn" title={shortcutHint('next')} aria-keyshortcuts={ariaShortcut('next')} disabled={!nextId} onClick={() => nextId && openClaim(nextId, 'next')}>Next claim <kbd>J</kbd></button>
           </>
         )}
         {others.length > 0 && (
@@ -1247,7 +1249,7 @@ export default function ClaimReview({ claimId }: ClaimReviewProps) {
         )}
         <span className="iv-spacer" />
         {rerunError && <span className="iv-err" role="alert">{rerunError}</span>}
-        <button type="button" className="iv-btn" title="Shortcut: Shift+R" aria-keyshortcuts="Shift+R" onClick={() => void rerun()} disabled={!canRerun}>
+        <button type="button" className="iv-btn" title={shortcutHint('rerun')} aria-keyshortcuts={ariaShortcut('rerun')} onClick={() => void rerun()} disabled={!canRerun}>
           {rerunning ? 'Re-running…' : <>Re-run rules <kbd>⇧R</kbd></>}
         </button>
       </div>
@@ -1514,15 +1516,15 @@ export default function ClaimReview({ claimId }: ClaimReviewProps) {
             </button>
           ) : (
             <>
-              <button type="button" className="iv-dbtn" disabled={!canEdit} aria-keyshortcuts={claimDecided ? undefined : 'E'} title={workflowState === 'WAITING_FOR_INFORMATION' ? 'Record the physician response before editing the claim' : claimDecided ? undefined : 'Shortcut: E'} onClick={startOverride}>
+              <button type="button" className="iv-dbtn" disabled={!canEdit} aria-keyshortcuts={claimDecided ? undefined : ariaShortcut('edit')} title={workflowState === 'WAITING_FOR_INFORMATION' ? 'Record the physician response before editing the claim' : claimDecided ? undefined : shortcutHint('edit')} onClick={startOverride}>
                 {claimDecided ? 'Correct and reopen' : <>Edit claim <kbd>E</kbd></>}
               </button>
               {!claimDecided && (
                 <>
-                  <button type="button" className="iv-dbtn" title="Shortcut: I" aria-keyshortcuts="I" disabled={!canRequest} onClick={() => startInformationRequest()}>Request info <kbd>I</kbd></button>
-                  <button type="button" className="iv-dbtn is-danger" title="Shortcut: X" aria-keyshortcuts="X" disabled={!canReject} onClick={() => setReviewModal('reject')}>Reject <kbd>X</kbd></button>
+                  <button type="button" className="iv-dbtn" title={shortcutHint('request')} aria-keyshortcuts={ariaShortcut('request')} disabled={!canRequest} onClick={() => startInformationRequest()}>Request info <kbd>I</kbd></button>
+                  <button type="button" className="iv-dbtn is-danger" title={shortcutHint('reject')} aria-keyshortcuts={ariaShortcut('reject')} disabled={!canReject} onClick={() => setReviewModal('reject')}>Reject <kbd>X</kbd></button>
                   {canApprove
-                    ? <HoldButton className="iv-dbtn is-primary" shortcut="A" onConfirm={() => void approve()}><span>Hold to sign</span><kbd>A</kbd></HoldButton>
+                    ? <HoldButton className="iv-dbtn is-primary" shortcut={ariaShortcut('approve')} onConfirm={() => void approve()}><span>Hold to sign</span><kbd>A</kbd></HoldButton>
                     : <button type="button" className="iv-dbtn is-primary" disabled>{reviewBusy ? 'Saving…' : 'Sign'}</button>}
                 </>
               )}

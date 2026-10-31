@@ -199,7 +199,6 @@ def create_app(
         if provider is None:
             logger.warning("CLAIMGUARD_MASTER_KEY is not set: claims, notes and evidence are stored unencrypted")
         claim_schema = json.loads((backend_root / "schemas" / "claim.schema.json").read_text(encoding="utf-8"))
-        catalogue = json.loads((backend_root / "rules" / "rules.json").read_text(encoding="utf-8"))
 
         require_checkpoint_default = "true" if audit_log_path is None else "false"
         require_checkpoint = os.getenv("CLAIMGUARD_AUDIT_REQUIRE_CHECKPOINT", require_checkpoint_default).strip().lower() in {"1", "true", "yes"}
@@ -277,7 +276,7 @@ def create_app(
         )
         app.state.ingestion_service = IngestionService(claim_service, backend_root, ingestion_store)
         app.state.ingestion_service.workflow = app.state.review_workflow_service
-        app.state.explanation_service = ExplanationService(rules_config or {"rules": catalogue}, claim_service, audit_logger)
+        app.state.explanation_service = ExplanationService(claim_service, audit_logger)
         app.state.evidence_service = EvidenceService(evidence_store, claim_service, audit_logger)
         # Budgets and the sign-in throttle are counted in PostgreSQL, shared by every process (P4.3).
         app.state.rate_limiter = RateLimiter(url)
@@ -316,7 +315,6 @@ def create_app(
             """Make rule and reference-data changes visible without a restart."""
             fresh = load_rules()
             app.state.claim_service.rules_config = fresh
-            app.state.explanation_service.rules = {rule["rule_id"]: rule for rule in fresh["rules"]}
 
         app.state.reload_rules = reload_rules
 

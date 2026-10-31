@@ -1150,13 +1150,18 @@ def _endpoint_allowed(base_url: str | None) -> bool:
 
 
 class ExplanationService:
-    def __init__(self, rules_config: dict[str, Any], claims_service: ClaimService, audit_logger: AuditLogger):
-        self.rules = {rule["rule_id"]: rule for rule in rules_config["rules"]}
+    def __init__(self, claims_service: ClaimService, audit_logger: AuditLogger):
         self.claims_service = claims_service
         self.audit_logger = audit_logger
         # Tests put a scripted model here: (timeout_seconds) -> (provider, label). None: the
         # configured OpenAI-compatible endpoint, when there is one and it is allowed.
         self.provider_factory: Callable[[float], tuple[Any, str]] | None = None
+
+    @property
+    def rules(self) -> dict[str, dict[str, Any]]:
+        """The rules in force, read from the claim service so a reload, or the first load after
+        a start during a database outage, is seen here too."""
+        return {rule["rule_id"]: rule for rule in self.claims_service.rules_config["rules"]}
 
     def model_provider(self, timeout_seconds: float = EXPLANATION_TIMEOUT_SECONDS) -> tuple[Any, str]:
         """(provider, label) for the configured model, or (None, "engine") when there is none."""

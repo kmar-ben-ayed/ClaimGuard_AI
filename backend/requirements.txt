@@ -5,6 +5,8 @@ openai>=3.19,<4
 fastapi>=0.115,<1
 uvicorn[standard]>=0.30,<1
 httpx>=0.27,<1
+# Keep the HTTP transport above the fixed release for CVE-2026-97689.
+urllib3>=2.8,<3
 # Parses uploaded PDFs (untrusted input): 6.21.4 fixes the parser advisories found on 2026-10-24.
 pypdf>=6.21.4,<7
 # PostgreSQL storage (used when DATABASE_URL is set; SQLite otherwise).

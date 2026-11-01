@@ -70,6 +70,11 @@
   width: 52%;
   height: 52%;
 }
+/* The brand mark (BrandLogo) keeps its own proportions inside the logo button. */
+.dock-logo .cg-brand-mark svg {
+  width: 61%;
+  height: 61%;
+}
 /* No fill on hover: the item only grows (see Dock.tsx). */
 .dock-item:hover {
   color: #ffffff;
@@ -181,13 +186,33 @@
   box-shadow: 0 0 0 2px var(--dock-bg);
 }
 .dock-theme {
+  position: relative;
   display: flex;
   gap: 2px;
   padding: 3px;
   border-radius: 20px;
   background: rgba(255, 255, 255, 0.08);
 }
+/* The highlight slides between sun and moon instead of jumping. */
+.dock-theme-thumb {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: #f8fafc;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25), 0 0 12px rgba(251, 191, 36, 0.35);
+  transition: transform 420ms cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 420ms ease;
+  pointer-events: none;
+}
+.dock-theme.is-dark .dock-theme-thumb {
+  transform: translateX(30px);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25), 0 0 12px rgba(103, 232, 249, 0.4);
+}
 .dock-theme button {
+  position: relative;
+  z-index: 1;
   width: 28px;
   height: 28px;
   border: none;
@@ -203,11 +228,15 @@
 .dock-theme button svg {
   width: 16px;
   height: 16px;
+  transition: transform 500ms cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 .dock-theme button[aria-pressed='true'] {
-  background: #f8fafc;
   color: #0f172a;
 }
+/* The chosen icon turns as the thumb arrives: the sun spins, the moon swings. */
+.dock-theme:not(.is-dark) button:first-of-type svg { transform: rotate(90deg); color: #d97706; }
+.dock-theme.is-dark button:last-of-type svg { transform: rotate(-25deg); color: #0e7490; }
+.dock-theme button:not([aria-pressed='true']):hover svg { transform: scale(1.15); }
 
 /* Context and account menus */
 .dock-menu {
@@ -333,7 +362,9 @@
   .dock-item,
   .dock-scale,
   .dock-label,
-  .dock-theme button {
+  .dock-theme button,
+  .dock-theme-thumb,
+  .dock-theme button svg {
     transition: none;
   }
 }

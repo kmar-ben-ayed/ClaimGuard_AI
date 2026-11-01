@@ -7,6 +7,37 @@ type ViewTransitionDoc = Document & { startViewTransition?: (update: () => void)
 const prefersReducedMotion = () =>
   typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
+/** Applies a theme change with the circular reveal: where the browser supports view
+ * transitions, the new theme spreads out from `origin` (a click, or an element's centre).
+ * Elsewhere, and under prefers-reduced-motion, the change is simply applied. */
+export function revealTheme(apply: () => void, origin?: { clientX: number; clientY: number } | Element | null) {
+  const doc = document as ViewTransitionDoc;
+  if (!doc.startViewTransition || prefersReducedMotion()) {
+    apply();
+    return;
+  }
+  let x = window.innerWidth / 2;
+  let y = window.innerHeight / 2;
+  if (origin instanceof Element) {
+    const rect = origin.getBoundingClientRect();
+    x = rect.left + rect.width / 2;
+    y = rect.top + rect.height / 2;
+  } else if (origin && (origin.clientX || origin.clientY)) {
+    x = origin.clientX;
+    y = origin.clientY;
+  }
+  const radius = Math.hypot(Math.max(x, window.innerWidth - x), Math.max(y, window.innerHeight - y));
+  const transition = doc.startViewTransition(() => flushSync(apply));
+  transition.ready
+    .then(() => {
+      document.documentElement.animate(
+        { clipPath: [`circle(0px at ${x}px ${y}px)`, `circle(${radius}px at ${x}px ${y}px)`] },
+        { duration: 650, easing: 'cubic-bezier(0.4, 0, 0.2, 1)', pseudoElement: '::view-transition-new(root)' },
+      );
+    })
+    .catch(() => {});
+}
+
 /* Light / dark switch used on the public pages (landing, sign-in). The sun sets and the moon
    rises; where the browser supports view transitions, the new theme spreads out in a circle
    from the button. It drives the same saved setting as the workspace's own theme menu. */
@@ -19,26 +50,7 @@ export default function ThemeToggle({
   onToggle: () => void;
   className?: string;
 }) {
-  const toggle = (e: ReactMouseEvent<HTMLButtonElement>) => {
-    const doc = document as ViewTransitionDoc;
-    if (!doc.startViewTransition || prefersReducedMotion()) {
-      onToggle();
-      return;
-    }
-    const rect = e.currentTarget.getBoundingClientRect();
-    const x = e.clientX || rect.left + rect.width / 2;
-    const y = e.clientY || rect.top + rect.height / 2;
-    const radius = Math.hypot(Math.max(x, window.innerWidth - x), Math.max(y, window.innerHeight - y));
-    const transition = doc.startViewTransition(() => flushSync(onToggle));
-    transition.ready
-      .then(() => {
-        document.documentElement.animate(
-          { clipPath: [`circle(0px at ${x}px ${y}px)`, `circle(${radius}px at ${x}px ${y}px)`] },
-          { duration: 650, easing: 'cubic-bezier(0.4, 0, 0.2, 1)', pseudoElement: '::view-transition-new(root)' },
-        );
-      })
-      .catch(() => {});
-  };
+  const toggle = (e: ReactMouseEvent<HTMLButtonElement>) => revealTheme(onToggle, e);
 
   const label = theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode';
   return (

@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import BrandLogo from './BrandLogo';
+import { revealTheme } from './ThemeToggle';
 import '../styles/dock.css';
 
 // ── Dock navigation ────────────────────────────────────────────────────────
@@ -85,7 +87,7 @@ export default function Dock({
     <>
       <nav className="dock" aria-label="Workspace" onMouseLeave={() => setHovered(null)}>
         <button type="button" className="dock-logo" onClick={() => onNavigate('dashboard')} aria-label="ClaimGuard AI home">
-          <LogoMark />
+          <BrandLogo size={40} onDark showName={false} />
         </button>
 
         {groups.map((group, groupIndex) => (
@@ -144,11 +146,12 @@ export default function Dock({
             {initialsFrom(accountEmail)}
             <span className="dock-online" aria-hidden="true" />
           </button>
-          <div className="dock-theme" role="group" aria-label="Colour theme">
-            <button type="button" aria-pressed={!isDark} aria-label="Light theme" onClick={() => onSetTheme('light')}>
+          <div className={`dock-theme${isDark ? ' is-dark' : ''}`} role="group" aria-label="Colour theme">
+            <span className="dock-theme-thumb" aria-hidden="true" />
+            <button type="button" aria-pressed={!isDark} aria-label="Light theme" onClick={(e) => { if (isDark) revealTheme(() => onSetTheme('light'), e); }}>
               <SunIcon />
             </button>
-            <button type="button" aria-pressed={isDark} aria-label="Dark theme" onClick={() => onSetTheme('dark')}>
+            <button type="button" aria-pressed={isDark} aria-label="Dark theme" onClick={(e) => { if (!isDark) revealTheme(() => onSetTheme('dark'), e); }}>
               <MoonIcon />
             </button>
           </div>
@@ -293,9 +296,9 @@ function OverviewMenu({
       {optionsOpen && (
         <Menu label="Options" onClose={() => setOptionsOpen(false)} className="dock-menu dock-submenu">
           <MenuItem onSelect={run(onOpenProfile)}>Profile and preferences</MenuItem>
-          <MenuItem onSelect={run(() => onSetTheme('light'))}>Light theme</MenuItem>
-          <MenuItem onSelect={run(() => onSetTheme('dark'))}>Dark theme</MenuItem>
-          <MenuItem onSelect={run(() => onSetTheme('system'))}>Match system theme</MenuItem>
+          <MenuItem onSelect={run(() => revealTheme(() => onSetTheme('light'), document.querySelector('.dock-account')))}>Light theme</MenuItem>
+          <MenuItem onSelect={run(() => revealTheme(() => onSetTheme('dark'), document.querySelector('.dock-account')))}>Dark theme</MenuItem>
+          <MenuItem onSelect={run(() => revealTheme(() => onSetTheme('system'), document.querySelector('.dock-account')))}>Match system theme</MenuItem>
         </Menu>
       )}
       <div className="dock-menu-separator" role="separator" />
@@ -370,15 +373,6 @@ export const DockIcons = {
     </Icon>
   ),
 };
-
-function LogoMark() {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
-      <path d="M12 3 5 6v5c0 4.6 3 8.4 7 10 4-1.6 7-5.4 7-10V6z" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
-      <circle cx="12" cy="11.5" r="1.8" fill="currentColor" />
-    </svg>
-  );
-}
 
 function SunIcon() {
   return (

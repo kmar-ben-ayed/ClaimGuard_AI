@@ -3,8 +3,9 @@ import '../styles/brand-logo.css';
 
 /* The ClaimGuard lockup: a shield-and-check mark on a navy tile and a two-tone wordmark.
    Shared by the landing page and the sign-in page so the brand looks the same everywhere.
-   `onDark` keeps "Claim" white on dark surfaces (the sign-in brand panel) in either theme. */
-export default function BrandLogo({ size = 36, onDark = false }: { size?: number; onDark?: boolean }) {
+   `onDark` keeps "Claim" white on dark surfaces (the sign-in brand panel) in either theme;
+   `showName={false}` draws the mark alone (the workspace sidebar). */
+export default function BrandLogo({ size = 36, onDark = false, showName = true }: { size?: number; onDark?: boolean; showName?: boolean }) {
   const gradientId = `cg-brand-shield-${useId().replace(/:/g, '')}`;
   return (
     <span className={`cg-brand${onDark ? ' is-on-dark' : ''}`} style={{ ['--cg-brand-size' as string]: `${size}px` }}>
@@ -35,9 +36,11 @@ export default function BrandLogo({ size = 36, onDark = false }: { size?: number
           />
         </svg>
       </span>
-      <span className="cg-brand-name">
-        Claim<span className="cg-brand-accent">Guard</span>
-      </span>
+      {showName && (
+        <span className="cg-brand-name">
+          Claim<span className="cg-brand-accent">Guard</span>
+        </span>
+      )}
     </span>
   );
 }

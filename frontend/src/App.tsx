@@ -563,7 +563,7 @@ function AppRoutes() {
         element={
           isAuthenticated
             ? <Navigate to={requestedPath || '/app/dashboard'} replace />
-            : <LazyPage><Login onLogin={handleLogin} /></LazyPage>
+            : <LazyPage><Login onLogin={handleLogin} theme={effectiveTheme} onToggleTheme={() => setTheme(effectiveTheme === 'dark' ? 'light' : 'dark')} /></LazyPage>
         }
       />
       <Route

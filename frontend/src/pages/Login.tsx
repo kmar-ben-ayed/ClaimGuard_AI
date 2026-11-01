@@ -1,13 +1,19 @@
 import { useState } from 'react';
-import Sentinel from '../components/Sentinel';
+import BrandLogo from '../components/BrandLogo';
+import ThemeToggle from '../components/ThemeToggle';
+import '../styles/auth-brand.css';
+// TEMPORARY, for the competition judges: remove after judging (see components/SetupCommands.tsx).
+import SetupCommands, { ResetPasswordCommand } from '../components/SetupCommands';
 
 type LoginState = 'idle' | 'loading' | 'error' | 'forgot';
 
 interface LoginProps {
   onLogin: (email: string, password: string, remember: boolean, code?: string) => Promise<void> | void;
+  theme: 'light' | 'dark';
+  onToggleTheme: () => void;
 }
 
-export default function Login({ onLogin }: LoginProps) {
+export default function Login({ onLogin, theme, onToggleTheme }: LoginProps) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [remember, setRemember] = useState(false);
@@ -63,113 +69,90 @@ export default function Login({ onLogin }: LoginProps) {
         }}
         className="auth-brand"
       >
-        {/* Logo */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12, position: 'relative', zIndex: 1 }}>
-          <Sentinel state="idle" size={36} />
-          <div>
-            <div
-              style={{
-                fontSize: '1.25rem',
-                fontWeight: 800,
-                color: 'var(--sidebar-text-active)',
-                lineHeight: 1,
-              }}
-            >
-              ClaimGuard
-            </div>
-            <div
-              style={{
-                fontSize: '0.75rem',
-                fontWeight: 700,
-                color: 'var(--sidebar-accent)',
-                textTransform: 'uppercase',
-              }}
-            >
-              AI
-            </div>
-          </div>
+        {/* Ambient background: masked grid and two slowly drifting glows. */}
+        <div className="auth-bg" aria-hidden="true">
+          <span className="auth-bg-grid" />
+          <span className="auth-bg-glow is-a" />
+          <span className="auth-bg-glow is-b" />
         </div>
 
-        {/* Center content */}
-        <div
-          style={{
-            flex: 1,
-            display: 'flex',
-            flexDirection: 'column',
-            justifyContent: 'center',
-            alignItems: 'center',
-            gap: 40,
-            position: 'relative',
-            zIndex: 1,
-          }}
-        >
-          <div style={{ textAlign: 'center' }}>
-            <Sentinel state="idle" size={72} showLabel={false} />
-            <div
-              style={{
-                marginTop: 32,
-                fontSize: '1.75rem',
-                fontWeight: 700,
-                color: 'var(--text-primary)',
-                letterSpacing: '-0.03em',
-                lineHeight: 1.2,
-              }}
-            >
-              Evidence before
-              <br />
-              decisions.
-            </div>
-            <div
-              style={{
-                marginTop: 12,
-                fontSize: '0.9375rem',
-                color: 'rgba(148,163,184,0.8)',
-                lineHeight: 1.6,
-                maxWidth: 340,
-              }}
-            >
-              Deterministic checks surface the finding. Source evidence
-              explains why. A reviewer remains responsible for the decision.
-            </div>
+        {/* Logo */}
+        <div className="auth-brand-logo">
+          <BrandLogo size={38} />
+        </div>
+
+        {/* Centre: an animated shield being inspected, then the message. */}
+        <div className="auth-brand-center">
+          <div className="auth-visual" aria-hidden="true">
+            <span className="auth-pulse" />
+            <span className="auth-pulse is-late" />
+            <span className="auth-ring is-outer"><i /></span>
+            <span className="auth-ring is-inner"><i /></span>
+            <span className="auth-core">
+              <svg width="64" height="64" viewBox="0 0 24 24" fill="none">
+                <defs>
+                  <linearGradient id="auth-shield" x1="4" y1="2" x2="20" y2="22" gradientUnits="userSpaceOnUse">
+                    <stop offset="0" stopColor="#00f2fe" />
+                    <stop offset="1" stopColor="#4facfe" />
+                  </linearGradient>
+                </defs>
+                <path
+                  className="auth-shield-outline"
+                  pathLength={1}
+                  d="M12 2.5l7.5 2.8v6.1c0 4.6-3.1 8.4-7.5 9.6-4.4-1.2-7.5-5-7.5-9.6V5.3L12 2.5z"
+                  fill="url(#auth-shield)"
+                  fillOpacity="0.14"
+                  stroke="url(#auth-shield)"
+                  strokeWidth="1.4"
+                  strokeLinejoin="round"
+                />
+                <path
+                  className="auth-shield-check"
+                  pathLength={1}
+                  d="M8.4 12.1l2.5 2.5 4.8-5"
+                  stroke="#ffffff"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+              <span className="auth-scan" />
+            </span>
+            <span className="auth-tag is-pass">Pass</span>
+            <span className="auth-tag is-fail">Fail</span>
+            <span className="auth-tag is-uta">Unable to assess</span>
           </div>
 
-          {/* Feature bullets */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 14, width: '100%', maxWidth: 360 }}>
+          <div className="auth-copy">
+            <h2 className="auth-title">
+              Evidence before <span className="auth-title-accent">decisions.</span>
+            </h2>
+            <p className="auth-lede">
+              Deterministic checks surface the finding. Source evidence explains why. A reviewer
+              remains responsible for the decision.
+            </p>
+          </div>
+
+          <ul className="auth-points">
             {[
               '15 deterministic validation rules',
               'Evidence paths preserved for review',
               'Reviewer actions recorded to audit',
             ].map((label) => (
-              <div key={label} style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                <div
-                  style={{
-                    width: 20,
-                    height: 20,
-                    borderRadius: '50%',
-                    background: 'var(--sidebar-active-bg)',
-                    border: '1px solid var(--sidebar-border)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    flexShrink: 0,
-                  }}
-                >
+              <li key={label}>
+                <span className="auth-point-check" aria-hidden="true">
                   <svg width="10" height="10" viewBox="0 0 10 10" fill="none">
-                    <path d="M2 5l2.5 2.5 3.5-4" stroke="var(--sidebar-accent)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                    <path pathLength={1} d="M2 5l2.5 2.5 3.5-4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
                   </svg>
-                </div>
-                <span style={{ fontSize: '0.875rem', color: 'var(--sidebar-text)', fontWeight: 500 }}>{label}</span>
-              </div>
+                </span>
+                <span>{label}</span>
+              </li>
             ))}
-          </div>
+          </ul>
         </div>
 
         {/* Footer */}
-        <div style={{ position: 'relative', zIndex: 1 }}>
-          <p style={{ fontSize: '0.75rem', color: 'rgba(71,85,105,0.7)', letterSpacing: '0.02em' }}>
-            © 2026 ClaimGuard AI · Enterprise Edition
-          </p>
-        </div>
+        <p className="auth-brand-foot">© 2026 ClaimGuard AI · Enterprise Edition</p>
       </div>
 
       {/* Right — form panel */}
@@ -184,6 +167,10 @@ export default function Login({ onLogin }: LoginProps) {
         }}
         className="auth-form-panel"
       >
+        <ThemeToggle theme={theme} onToggle={onToggleTheme} className="auth-theme-toggle" />
+
+        {/* The sign-in card and the account help are two separate cards, stacked. */}
+        <div className="auth-stack">
         <div style={{ width: '100%', maxWidth: 420 }} className="auth-content">
           {loginState !== 'forgot' ? (
             <>
@@ -439,20 +426,6 @@ export default function Login({ onLogin }: LoginProps) {
                   )}
                 </button>
               </form>
-
-              <p
-                style={{
-                  marginTop: 32,
-                  fontSize: '0.8125rem',
-                  color: 'var(--text-tertiary)',
-                  textAlign: 'center',
-                  lineHeight: 1.5,
-                }}
-              >
-                Access is provisioned by your organization's administrator.
-                <br />
-                Contact IT for account setup.
-              </p>
             </>
           ) : (
             /* Access help view */
@@ -489,6 +462,9 @@ export default function Login({ onLogin }: LoginProps) {
               </div>
             </>
           )}
+        </div>
+        {/* TEMPORARY, for the competition judges: remove after judging. */}
+        {loginState !== 'forgot' ? <SetupCommands /> : <ResetPasswordCommand />}
         </div>
       </div>
     </div>

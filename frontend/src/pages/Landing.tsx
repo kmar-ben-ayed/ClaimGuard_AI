@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { flushSync } from 'react-dom';
-import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, ReactNode } from 'react';
+import type { PointerEvent as ReactPointerEvent, ReactNode } from 'react';
 import Sentinel from '../components/Sentinel';
+import BrandLogo from '../components/BrandLogo';
+import ThemeToggle from '../components/ThemeToggle';
 import type { SentinelState } from '../components/Sentinel';
 import '../styles/landing.css';
 
@@ -11,7 +12,6 @@ interface LandingProps {
   onToggleTheme: () => void;
 }
 
-type ViewTransitionDoc = Document & { startViewTransition?: (update: () => void) => { ready: Promise<void> } };
 
 /* This page is a showcase, shown before sign-in: it describes how ClaimGuard works and holds no
    data (no rule list, counts, versions or claims). The live rules are on Policy & Rules.
@@ -327,29 +327,6 @@ export default function Landing({ onEnterApp, theme, onToggleTheme }: LandingPro
     card.style.setProperty('--my', `${e.clientY - r.top}px`);
   };
 
-  /* Theme switch: where the browser supports view transitions, the new theme spreads out
-     in a circle from the button; otherwise it simply switches. */
-  const toggleTheme = (e: ReactMouseEvent<HTMLButtonElement>) => {
-    const doc = document as ViewTransitionDoc;
-    if (!doc.startViewTransition || prefersReducedMotion()) {
-      onToggleTheme();
-      return;
-    }
-    const rect = e.currentTarget.getBoundingClientRect();
-    const x = e.clientX || rect.left + rect.width / 2;
-    const y = e.clientY || rect.top + rect.height / 2;
-    const radius = Math.hypot(Math.max(x, window.innerWidth - x), Math.max(y, window.innerHeight - y));
-    const transition = doc.startViewTransition(() => flushSync(onToggleTheme));
-    transition.ready
-      .then(() => {
-        document.documentElement.animate(
-          { clipPath: [`circle(0px at ${x}px ${y}px)`, `circle(${radius}px at ${x}px ${y}px)`] },
-          { duration: 650, easing: 'cubic-bezier(0.4, 0, 0.2, 1)', pseudoElement: '::view-transition-new(root)' },
-        );
-      })
-      .catch(() => {});
-  };
-
   const scrollTo = (id: string) => {
     setActiveNav(id);
     const target = document.getElementById(id);
@@ -385,28 +362,7 @@ export default function Landing({ onEnterApp, theme, onToggleTheme }: LandingPro
       {/* ── Nav ──────────────────────────────────────────────────────────── */}
       <header className="landing-nav">
         <button type="button" className="landing-brand" onClick={() => scrollTo('top')} aria-label="ClaimGuard, back to top">
-          <span className="landing-brand-mark" aria-hidden="true">
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
-              <defs>
-                <linearGradient id="cg-brand-shield" x1="4" y1="2" x2="20" y2="22" gradientUnits="userSpaceOnUse">
-                  <stop offset="0" stopColor="#00f2fe" />
-                  <stop offset="1" stopColor="#4facfe" />
-                </linearGradient>
-              </defs>
-              <path
-                d="M12 2.5l7.5 2.8v6.1c0 4.6-3.1 8.4-7.5 9.6-4.4-1.2-7.5-5-7.5-9.6V5.3L12 2.5z"
-                fill="url(#cg-brand-shield)"
-                fillOpacity="0.16"
-                stroke="url(#cg-brand-shield)"
-                strokeWidth="1.8"
-                strokeLinejoin="round"
-              />
-              <path className="landing-brand-check" pathLength={1} d="M8.4 12.1l2.5 2.5 4.8-5" stroke="#ffffff" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
-          </span>
-          <span className="landing-brand-name">
-            Claim<span className="landing-brand-accent">Guard</span>
-          </span>
+          <BrandLogo />
         </button>
 
         <nav className="sc-pill-nav landing-pill-nav" aria-label="Page sections">
@@ -424,26 +380,7 @@ export default function Landing({ onEnterApp, theme, onToggleTheme }: LandingPro
         </nav>
 
         <div className="landing-nav-actions">
-          <button
-            type="button"
-            className={`landing-theme-toggle is-${theme}`}
-            onClick={toggleTheme}
-            aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-            title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-          >
-            {/* Sun */}
-            <svg className="landing-theme-sun" width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-              <circle cx="12" cy="12" r="4.2" stroke="currentColor" strokeWidth="1.8" />
-              <g stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
-                <path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M5.3 18.7l1.6-1.6M17.1 6.9l1.6-1.6" />
-              </g>
-            </svg>
-            {/* Moon */}
-            <svg className="landing-theme-moon" width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-              <path d="M20 14.5A8 8 0 019.5 4a8 8 0 1010.5 10.5z" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
-              <path d="M16.5 3.5l.5 1.3 1.3.5-1.3.5-.5 1.3-.5-1.3-1.3-.5 1.3-.5.5-1.3z" fill="currentColor" />
-            </svg>
-          </button>
+          <ThemeToggle theme={theme} onToggle={onToggleTheme} />
 
           {/* One clear action. "Sign in" and "Open Workspace" used to sit side by side and did the same thing. */}
           <button type="button" className="sc-cta landing-nav-cta" onClick={onEnterApp}>

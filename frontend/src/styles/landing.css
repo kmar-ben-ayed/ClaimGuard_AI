@@ -71,50 +71,6 @@
   font-family: inherit;
   text-align: left;
 }
-/* Brand lockup: a shield-and-check mark on a navy tile, and a two-tone wordmark. */
-.landing-brand-mark {
-  position: relative;
-  width: 36px;
-  height: 36px;
-  border-radius: 11px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  background: linear-gradient(145deg, #1e293b 0%, #0f172a 100%);
-  box-shadow:
-    inset 0 1px 0 rgba(255,255,255,0.10),
-    0 0 0 1px rgba(15,23,42,0.06),
-    0 6px 16px rgba(14,116,144,0.22);
-  transition: transform 0.2s ease, box-shadow 0.2s ease;
-}
-.landing-brand:hover .landing-brand-mark {
-  transform: rotate(-6deg) scale(1.04);
-  box-shadow:
-    inset 0 1px 0 rgba(255,255,255,0.12),
-    0 0 0 1px rgba(15,23,42,0.06),
-    0 8px 22px rgba(0,242,254,0.30);
-}
-[data-theme="dark"] .landing-brand-mark {
-  box-shadow:
-    inset 0 1px 0 rgba(255,255,255,0.10),
-    0 0 0 1px rgba(148,163,184,0.22),
-    0 6px 18px rgba(34,211,238,0.18);
-}
-.landing-brand-name {
-  font-family: var(--font-heading);
-  font-weight: 800;
-  font-size: 1.25rem;
-  letter-spacing: -0.035em;
-  line-height: 1;
-  color: var(--text-primary);
-}
-.landing-brand-accent {
-  background: linear-gradient(90deg, var(--accent), #4facfe);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-}
 
 .landing-pill-nav .sc-pill-link[aria-current='true'] {
   background: #ffffff;
@@ -135,45 +91,6 @@
 }
 .landing-nav-actions { display: flex; align-items: center; gap: 10px; }
 
-/* Theme toggle: the sun sets and the moon rises (and back). */
-.landing-theme-toggle {
-  position: relative;
-  width: 42px;
-  height: 42px;
-  flex-shrink: 0;
-  border-radius: 50%;
-  border: 1px solid var(--border);
-  background: var(--card-bg);
-  color: var(--text-primary);
-  cursor: pointer;
-  overflow: hidden;
-  box-shadow: 0 4px 14px rgba(15,23,42,0.08);
-  transition: border-color 0.2s ease, box-shadow 0.2s ease, transform 0.2s ease;
-}
-.landing-theme-toggle:hover {
-  border-color: color-mix(in srgb, var(--accent) 50%, var(--border));
-  box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 14%, transparent), 0 6px 18px rgba(15,23,42,0.1);
-}
-.landing-theme-toggle:active { transform: scale(0.92); }
-.landing-theme-toggle svg {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  margin: -9px 0 0 -9px;
-  transition: transform 0.55s cubic-bezier(0.34, 1.56, 0.64, 1), opacity 0.35s ease;
-}
-.landing-theme-sun { color: #f59e0b; }
-.landing-theme-moon { color: #67e8f9; }
-.landing-theme-toggle.is-light .landing-theme-sun { transform: translateY(26px) rotate(90deg); opacity: 0; }
-.landing-theme-toggle.is-light .landing-theme-moon { transform: none; opacity: 1; color: #0e7490; }
-.landing-theme-toggle.is-dark .landing-theme-sun { transform: none; opacity: 1; }
-.landing-theme-toggle.is-dark .landing-theme-moon { transform: translateY(-26px) rotate(-90deg); opacity: 0; }
-.landing-theme-toggle.is-light:hover .landing-theme-moon { transform: rotate(-18deg); }
-.landing-theme-toggle.is-dark:hover .landing-theme-sun { transform: rotate(45deg); }
-
-/* The circular theme reveal replaces the default cross-fade. */
-::view-transition-old(root),
-::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
 
 @media (max-width: 920px) { .landing-pill-nav { display: none !important; } }
 
@@ -638,15 +555,6 @@
    All of it is switched off under prefers-reduced-motion (end of file).
    ══════════════════════════════════════════════════════════════════════ */
 
-/* Logo: the check mark draws itself once on load. */
-.landing-brand-check {
-  stroke-dasharray: 1;
-  stroke-dashoffset: 1;
-  animation: landing-draw 0.7s 0.35s cubic-bezier(0.65, 0, 0.35, 1) forwards;
-}
-.landing-brand:hover .landing-brand-check { animation: landing-redraw 0.7s cubic-bezier(0.65, 0, 0.35, 1) forwards; }
-@keyframes landing-draw { to { stroke-dashoffset: 0; } }
-@keyframes landing-redraw { 0% { stroke-dashoffset: 1; } 100% { stroke-dashoffset: 0; } }
 
 /* Headline: the accent word shimmers slowly and an inspection beam sweeps across it. */
 .landing-title-accent {
@@ -859,8 +767,6 @@
 .landing-state:hover .sentinel { transform: translateY(-3px) rotate(-6deg); }
 
 @media (prefers-reduced-motion: reduce) {
-  .landing-theme-toggle svg { transition: none; }
-  .landing-brand-check { animation: none; stroke-dashoffset: 0; }
   .landing-title-accent,
   .landing-title-accent::after,
   .landing-triad li,

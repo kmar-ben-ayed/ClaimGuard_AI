@@ -13,6 +13,7 @@ import NotificationsMenu from './components/NotificationsMenu';
 import LiveStatus from './components/LiveStatus';
 import BlobBuddy from './components/BlobBuddy';
 import BlobbyTour from './components/BlobbyTour';
+import AppBackdrop from './components/AppBackdrop';
 import HelpMenu from './components/HelpMenu';
 import { MOD_LABEL } from './shortcuts';
 import { startTour } from './api/onboarding';
@@ -436,6 +437,7 @@ function WorkspaceLayout({
         className={currentPage === 'claim-review' ? 'workspace-shell claim-review-workspace' : 'workspace-shell'}
         style={{ height: '100vh', overflow: 'hidden', fontFamily: 'var(--font-sans)', background: 'var(--canvas-atmosphere)' }}
       >
+        <AppBackdrop />
         <Dock
           groups={DOCK_GROUPS.map(group => group.filter(item => canOpenPage(item.key))).filter(group => group.length > 0)}
           currentKey={currentPage === 'claim-review' ? 'claims' : currentPage}

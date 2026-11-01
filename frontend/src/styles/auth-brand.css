@@ -283,6 +283,8 @@
   8%, 26% { background: var(--ab-hi-bg); border-color: var(--ab-hi-border); color: var(--ab-text-hi); }
   34% { background: transparent; border-color: transparent; color: var(--ab-text); }
 }
+.auth-point-text { display: flex; flex-direction: column; gap: 2px; }
+.auth-point-sub { font-size: 0.75rem; font-weight: 500; color: var(--ab-point); opacity: 0.95; }
 .auth-point-check {
   width: 22px;
   height: 22px;

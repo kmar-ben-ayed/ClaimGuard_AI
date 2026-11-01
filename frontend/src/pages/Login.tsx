@@ -2,10 +2,8 @@ import { useState } from 'react';
 import BrandLogo from '../components/BrandLogo';
 import ThemeToggle from '../components/ThemeToggle';
 import '../styles/auth-brand.css';
-// TEMPORARY, for the competition judges: remove after judging (see components/SetupCommands.tsx).
-import SetupCommands, { ResetPasswordCommand } from '../components/SetupCommands';
 
-type LoginState = 'idle' | 'loading' | 'error' | 'forgot';
+type LoginState = 'idle' | 'loading' | 'error';
 
 interface LoginProps {
   onLogin: (email: string, password: string, remember: boolean, code?: string) => Promise<void> | void;
@@ -135,17 +133,20 @@ export default function Login({ onLogin, theme, onToggleTheme }: LoginProps) {
 
           <ul className="auth-points">
             {[
-              '15 deterministic validation rules',
-              'Evidence paths preserved for review',
-              'Reviewer actions recorded to audit',
-            ].map((label) => (
+              { label: 'Dynamic payer rules', sub: '15 built in, plus new ones written in plain English' },
+              { label: 'Evidence paths preserved for review' },
+              { label: 'Reviewer actions recorded to audit' },
+            ].map(({ label, sub }) => (
               <li key={label}>
                 <span className="auth-point-check" aria-hidden="true">
                   <svg width="10" height="10" viewBox="0 0 10 10" fill="none">
                     <path pathLength={1} d="M2 5l2.5 2.5 3.5-4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
                   </svg>
                 </span>
-                <span>{label}</span>
+                <span className="auth-point-text">
+                  {label}
+                  {sub && <span className="auth-point-sub">{sub}</span>}
+                </span>
               </li>
             ))}
           </ul>
@@ -169,11 +170,8 @@ export default function Login({ onLogin, theme, onToggleTheme }: LoginProps) {
       >
         <ThemeToggle theme={theme} onToggle={onToggleTheme} className="auth-theme-toggle" />
 
-        {/* The sign-in card and the account help are two separate cards, stacked. */}
-        <div className="auth-stack">
         <div style={{ width: '100%', maxWidth: 420 }} className="auth-content">
-          {loginState !== 'forgot' ? (
-            <>
+          <>
               <div style={{ marginBottom: 36 }}>
                 <h1
                   style={{
@@ -260,22 +258,6 @@ export default function Login({ onLogin, theme, onToggleTheme }: LoginProps) {
                     <label htmlFor="login-password" style={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--text-primary)' }}>
                       Password
                     </label>
-                    <button
-                      type="button"
-                      onClick={() => setLoginState('forgot')}
-                      style={{
-                        background: 'none',
-                        border: 'none',
-                        cursor: 'pointer',
-                        fontSize: '0.8125rem',
-                        color: 'var(--accent)',
-                        fontFamily: 'inherit',
-                        padding: 0,
-                        fontWeight: 500,
-                      }}
-                    >
-                      Need access?
-                    </button>
                   </div>
                   <div style={{ position: 'relative' }}>
                     <input
@@ -426,45 +408,7 @@ export default function Login({ onLogin, theme, onToggleTheme }: LoginProps) {
                   )}
                 </button>
               </form>
-            </>
-          ) : (
-            /* Access help view */
-            <>
-              <button
-                onClick={() => setLoginState('idle')}
-                style={{
-                  background: 'none',
-                  border: 'none',
-                  cursor: 'pointer',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 6,
-                  color: 'var(--text-secondary)',
-                  fontSize: '0.875rem',
-                  fontFamily: 'inherit',
-                  padding: 0,
-                  marginBottom: 28,
-                }}
-              >
-                <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
-                  <path d="M9 2L4 7l5 5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
-                Back to sign in
-              </button>
-
-              <div style={{ marginBottom: 28 }}>
-                <h1 style={{ fontSize: '1.5rem', fontWeight: 700, color: 'var(--text-primary)', letterSpacing: '-0.03em', marginBottom: 8 }}>
-                  Need access or a new password?
-                </h1>
-                <p style={{ fontSize: '0.9375rem', color: 'var(--text-secondary)' }}>
-                  Accounts and passwords are managed by your administrator. Ask them to create your account or set a new password in Admin, Users.
-                </p>
-              </div>
-            </>
-          )}
-        </div>
-        {/* TEMPORARY, for the competition judges: remove after judging. */}
-        {loginState !== 'forgot' ? <SetupCommands /> : <ResetPasswordCommand />}
+          </>
         </div>
       </div>
     </div>

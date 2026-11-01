@@ -53,6 +53,28 @@ export function describeAuditEvent(event: BackendAuditEvent): string {
   if (event.event_type === 'evidence_retrieval') return `Evidence searched${rule ? ` for ${rule}` : ''}`;
   if (event.event_type === 'evidence_document_added') return 'Supporting document added';
   if (event.event_type === 'evidence_document_removed') return 'Supporting document removed';
-  const kind = event.event_type.replaceAll('_', ' ');
+  const named = EVENT_NAMES[event.event_type];
+  if (named) return named;
+  // Anything else: the event type as a sentence, with acronyms kept upper case ("AI", not "Ai").
+  const words = event.event_type.split('_').map((word) => ACRONYMS[word] ?? word);
+  const kind = words.join(' ');
   return kind.charAt(0).toUpperCase() + kind.slice(1);
 }
+
+/** Plain names for system events a reviewer would otherwise read as raw identifiers. */
+const EVENT_NAMES: Record<string, string> = {
+  login_succeeded: 'Signed in',
+  logout: 'Signed out',
+  login_failed_summary: 'Failed sign-in attempts',
+  requests_refused: 'Requests refused',
+  ai_model_calls: 'AI model calls',
+  job_created: 'Upload started',
+  job_finished: 'Upload processed',
+  user_created: 'Account created',
+  user_password_reset: 'Password reset',
+  break_glass_used: 'Emergency access used',
+  audit_verified: 'Audit chain verified',
+  audit_epoch_closed_uncleanly: 'Audit period closed unexpectedly',
+  claim_decision: 'Claim decision recorded',
+};
+const ACRONYMS: Record<string, string> = { ai: 'AI', api: 'API', fhir: 'FHIR', csv: 'CSV', id: 'ID', llm: 'LLM' };

@@ -10,7 +10,7 @@ This list comes from the work and checks done so far; it is not the result of a 
 |---|---|---|
 | Field encryption is off: claims, notes and evidence are stored unencrypted | Backend log: `CLAIMGUARD_MASTER_KEY is not set` | Set `CLAIMGUARD_MASTER_KEY` in `backend/.env` ([DEPLOYMENT_SECURITY.md](DEPLOYMENT_SECURITY.md)) |
 | A restart of the computer or of Docker leaves the audit log's daily signing period closed uncleanly | Alert `audit_epoch_closed_uncleanly` at startup | Stop the stack with `docker compose stop` before shutting down |
-| The network block for uploaded PDFs is enforced in Python, not by a separate isolated worker | `evidence_rag` parsing | Run the parser in its own container with no network |
+| PDF parsing runs in a separate child process, but not in a separate container | `evidence_rag` parsing | Run the parser in its own container with no network |
 | Demo records are permanent: 22 demo reviews ("Demo Reviewer A/B"), the R011 suggestion and three corrected R012 totals | Analytics › Rule learning, System admin › Rules, the audit trail | Use a fresh database for a clean demo; the audit log is append-only by design |
 
 ## Learning from reviewer overrides ([LEARNING.md](LEARNING.md))
@@ -50,7 +50,7 @@ This list comes from the work and checks done so far; it is not the result of a 
 | Not seen on screen: the reviewed-claim stamp in dark mode and on a Rejected card, the Ingest FHIR tab and upload results | — | Check by eye |
 | Headings use Outfit, a free stand-in for velodoc.ai's paid Lufga | All headings | License Lufga if an exact match is wanted |
 | Unused packages are still installed: `three` and the old fonts (Geist, Newsreader, Manrope) | `frontend/package.json` | Remove them |
-| The frontend has no automated tests (the backend has 766) | — | Add component or end-to-end tests |
+| The frontend has no automated tests (the backend has 767) | — | Add component or end-to-end tests |
 
 ## Documentation and branches
 

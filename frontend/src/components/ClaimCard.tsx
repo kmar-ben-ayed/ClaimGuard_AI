@@ -5,11 +5,6 @@ import type { WorkflowState } from '../api/workflow';
 import StatusIcon from './StatusIcon';
 import '../styles/claim-card.css';
 
-// ── ClaimCard ──────────────────────────────────────────────────────────────
-// A claim summarised as a case-file sheet: a status strip, the provider, the
-// identifiers, the top three findings and the number of failed rules. The
-// whole card is one link.
-
 const STATUS_CLASS: Record<ClaimStatus, string> = {
   Failed: 'is-failed',
   'Unable to assess': 'is-unable',
@@ -17,7 +12,6 @@ const STATUS_CLASS: Record<ClaimStatus, string> = {
   Passed: 'is-passed',
 };
 
-// The strip's icon follows its colour: the same shapes the findings use.
 const STRIP_ICON: Record<string, CardRuleResult> = {
   'is-failed': 'FAIL',
   'is-unable': 'UNABLE',
@@ -27,8 +21,6 @@ const STRIP_ICON: Record<string, CardRuleResult> = {
 
 type DecisionIcon = 'approved' | 'rejected' | 'waiting' | 'received';
 
-// Once a reviewer has acted, the card says so in its own way: a solid strip and a stamp with
-// the decision, so a reviewed claim never looks like a rule result of the same colour.
 const DECISION: Partial<Record<WorkflowState, { word: string; className: string; icon: DecisionIcon }>> = {
   READY_TO_SUBMIT: { word: 'Approved', className: 'is-passed is-decided', icon: 'approved' },
   REJECTED: { word: 'Rejected', className: 'is-failed is-decided', icon: 'rejected' },

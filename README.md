@@ -543,7 +543,7 @@ Optional OCR for scanned PDFs: `pip install pytesseract pdf2image` (or `pymupdf`
 |---|---|
 | Dashboard / Analytics | Workload, workflow states, live detection metrics per split |
 | Ingest | Upload FHIR / CSV / JSONL as a background job with live progress, see accepted and rejected records |
-| Review Queue | Claims needing review, ordered by priority; updates live; explain all open findings |
+| Claims | Claims needing review, ordered by priority; updates live; explain all open findings |
 | Claim Review | Findings, AI explanation, evidence passages, documents, decisions and overrides |
 | Rules | Rule catalogue and plain-English rule authoring (admin) |
 | Audit Trail | Event list (new entries arrive live) and chain verification |

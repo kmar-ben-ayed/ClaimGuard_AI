@@ -272,7 +272,7 @@ Dependency and secret checks (CI runs them on every push):
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip_audit -r requirements.lock              # Python packages (Linux-only uvloop: run in the image if it fails)
-docker run --rm --user root --entrypoint sh claimguard-backend -c "pip install -q pip-audit && pip-audit -l"   # inside the built image
+docker run --rm --user root --entrypoint sh claimguard-backend -c "python -m ensurepip -q && python -m pip install -q pip-audit && pip-audit -l"   # inside the built image (it ships without pip)
 npm audit --omit=dev --audit-level=high                                   # from frontend\
 docker run --rm -v "${PWD}:/repo" zricethezav/gitleaks:v8.30.1 git --no-banner --redact /repo   # secrets in the git history (repo root)
 pip install pre-commit; pre-commit install                                # gitleaks before every commit (repo root)

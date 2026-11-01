@@ -3,6 +3,7 @@ import Sentinel from '../components/Sentinel';
 import { ApiError } from '../api/client';
 import { type IngestionResponse, type RejectedRecord } from '../api/ingestion';
 import { createIngestJob, getJob, listJobs, type Job } from '../api/jobs';
+import { listRules } from '../api/rules';
 import JobProgress from '../components/JobProgress';
 import type { BackendClaim } from '../api/claims';
 
@@ -20,7 +21,8 @@ const CSV_PACK_FILES = ['claims.csv', 'lines.csv', 'coverage.csv', 'authorizatio
 const PROCESSING_STEPS = [
   { label: 'Preparing claims', detail: 'Parsing records', done: true },
   { label: 'Normalizing data', detail: 'FHIR R4 mapping', done: true },
-  { label: 'Applying validation rules', detail: '15 rules · v1.0.0', done: false },
+  // The detail is the live count of active rules (see activeRuleCount), never a fixed number.
+  { key: 'rules', label: 'Applying validation rules', detail: 'Active rules', done: false },
   { label: 'Creating findings', detail: 'Extracting evidence', done: false },
 ];
 
@@ -138,6 +140,17 @@ export default function Ingest({ onNavigate }: IngestProps) {
   const [ingestionResult, setIngestionResult] = useState<IngestionResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [processingStep, setProcessingStep] = useState(0);
+  // How many rules run on an upload, from the rule catalogue (null until known, or when it
+  // cannot be read: the step then just says "Active rules").
+  const [activeRuleCount, setActiveRuleCount] = useState<number | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    listRules(controller.signal)
+      .then(rules => setActiveRuleCount(rules.filter(rule => rule.status === 'active').length))
+      .catch(() => setActiveRuleCount(null));
+    return () => controller.abort();
+  }, []);
   // The upload runs as a background job (docs/REALTIME.md, "Jobs"): followed live, and found
   // again after a page reload while it still runs.
   const [activeJob, setActiveJob] = useState<string | null>(null);
@@ -384,7 +397,11 @@ const selectFiles = useCallback((fileList?: FileList | File[] | null) => {
                     </div>
                     <div style={{ flex: 1 }}>
                       <div style={{ fontSize: '0.875rem', fontWeight: 600, color: isDone ? 'var(--status-pass-ink)' : isActive ? 'var(--text-primary)' : 'var(--text-tertiary)', transition: 'color 0.2s ease' }}>{s.label}</div>
-                      <div style={{ fontSize: '0.75rem', color: 'var(--text-tertiary)', marginTop: 1 }}>{s.detail}</div>
+                      <div style={{ fontSize: '0.75rem', color: 'var(--text-tertiary)', marginTop: 1 }}>
+                        {s.key === 'rules' && activeRuleCount !== null
+                          ? `${activeRuleCount} active ${activeRuleCount === 1 ? 'rule' : 'rules'}`
+                          : s.detail}
+                      </div>
                     </div>
                   </div>
                   {i < PROCESSING_STEPS.length - 1 && (

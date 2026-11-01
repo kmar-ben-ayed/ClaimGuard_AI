@@ -1,12 +1,17 @@
-import { useEffect, useState } from 'react';
-import type { ReactNode } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
+import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, ReactNode } from 'react';
 import Sentinel from '../components/Sentinel';
 import type { SentinelState } from '../components/Sentinel';
 import '../styles/landing.css';
 
 interface LandingProps {
   onEnterApp: () => void;
+  theme: 'light' | 'dark';
+  onToggleTheme: () => void;
 }
+
+type ViewTransitionDoc = Document & { startViewTransition?: (update: () => void) => { ready: Promise<void> } };
 
 /* This page is a showcase, shown before sign-in: it describes how ClaimGuard works and holds no
    data (no rule list, counts, versions or claims). The live rules are on Policy & Rules.
@@ -64,15 +69,6 @@ const TRIAD: { label: string; desc: string; tone: Tone; icon: (c: string) => Rea
   { label: 'Rules decide', desc: 'Deterministic engine', tone: 'review', icon: Icon.rules },
   { label: 'AI explains', desc: 'Grounded in evidence', tone: 'pass', icon: Icon.ai },
   { label: 'Humans approve', desc: 'Every decision audited', tone: 'uta', icon: Icon.human },
-];
-
-/* The bonus capabilities, in the README's words, so the first page shows what is beyond the core MVP. */
-const BONUS = [
-  { label: 'PDF & scanned evidence', desc: 'OCR and search over attachments' },
-  { label: 'Rules in plain English', desc: 'Drafted by AI, confirmed by a person' },
-  { label: 'Signed audit ledger', desc: 'Hash chain with an HMAC-signed head' },
-  { label: 'Live review queue', desc: 'Real-time jobs, presence and audit tail' },
-  { label: 'Learns from overrides', desc: 'Reviewer corrections tune rule confidence' },
 ];
 
 const FEATURES: { title: string; desc: string; tag: string; tone: Tone; icon: (c: string) => ReactNode }[] = [
@@ -145,7 +141,145 @@ function Chip({ tone, children }: { tone: Tone | 'review'; children: ReactNode }
   return <span className={`landing-chip is-${tone}`}>{children}</span>;
 }
 
-export default function Landing({ onEnterApp }: LandingProps) {
+const AI_TEXT =
+  'The procedure on line 1 requires prior authorization, but no authorization reference was submitted with the claim.';
+
+/* Phases of the live example: 0 scanning → 1 rule fails → 2 AI explains → 3 reviewer confirms → 4 sealed. */
+const PHASE_MS = [1700, 1300, 0, 1500, 3400];
+const TYPE_MS = 22;
+
+function stepState(step: number, phase: number) {
+  if (phase > step) return 'is-done';
+  if (phase === step) return 'is-active';
+  return 'is-pending';
+}
+
+/* The hero illustration plays itself: it shows the product's whole idea in about ten seconds,
+   then loops. It pauses while hovered (so it can be read), while off screen, and it stays on
+   its final frame for people who ask for reduced motion. */
+function HeroDemo() {
+  const reduced = prefersReducedMotion();
+  const [phase, setPhase] = useState(reduced ? 4 : 0);
+  const [typed, setTyped] = useState(reduced ? AI_TEXT.length : 0);
+  const [hovered, setHovered] = useState(false);
+  const [onScreen, setOnScreen] = useState(true);
+  const ref = useRef<HTMLElement>(null);
+  const paused = reduced || hovered || !onScreen;
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || !('IntersectionObserver' in window)) return;
+    const io = new IntersectionObserver(([e]) => setOnScreen(e.isIntersecting), { threshold: 0.2 });
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (paused) return;
+    if (phase === 2) {
+      if (typed < AI_TEXT.length) {
+        const t = window.setTimeout(() => setTyped(n => Math.min(AI_TEXT.length, n + 2)), TYPE_MS);
+        return () => window.clearTimeout(t);
+      }
+      const t = window.setTimeout(() => setPhase(3), 700);
+      return () => window.clearTimeout(t);
+    }
+    const t = window.setTimeout(() => {
+      if (phase === 4) {
+        setTyped(0);
+        setPhase(0);
+      } else {
+        setPhase(phase + 1);
+      }
+    }, PHASE_MS[phase]);
+    return () => window.clearTimeout(t);
+  }, [phase, typed, paused]);
+
+  const sealed = phase === 4;
+
+  return (
+    <figure
+      ref={ref}
+      className="landing-hero-visual"
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+    >
+      <div className={`sc-glass-card landing-demo phase-${phase}`}>
+        <div className="landing-demo-beam" aria-hidden="true" />
+        <div className="landing-demo-head">
+          <div className="landing-demo-id">
+            <Sentinel state={sealed ? 'pass' : phase === 0 ? 'scanning' : 'review'} size={40} />
+            <div>
+              <div className="landing-kicker">Example finding</div>
+              <div className="landing-demo-title">Claim CLM-0042 · line 1</div>
+            </div>
+          </div>
+          <span className="landing-demo-status" key={sealed ? 'sealed' : phase === 0 ? 'scan' : 'review'}>
+            {sealed ? <Chip tone="pass">Confirmed</Chip> : phase === 0 ? <Chip tone="na">Checking…</Chip> : <Chip tone="review">Needs review</Chip>}
+          </span>
+        </div>
+
+        <ol className="landing-demo-steps">
+          <li className={`landing-demo-step ${stepState(0, phase === 0 ? 0 : 1)}`}>
+            <span className="landing-demo-num" aria-hidden="true">1</span>
+            <div>
+              <div className="landing-demo-label">
+                <span>Rule: Authorization reference</span>
+                {phase === 0 ? <span className="landing-demo-wait" aria-hidden="true"><i /><i /><i /></span> : <span className="landing-pop"><Chip tone="fail">Fail</Chip></span>}
+              </div>
+              <div className="landing-code">
+                /lines/0/authorization_id <span className="is-op">=</span> <span className="is-null">null</span>
+              </div>
+            </div>
+          </li>
+          <li className={`landing-demo-step ${stepState(2, phase < 2 ? 1 : phase)}`}>
+            <span className="landing-demo-num" aria-hidden="true">2</span>
+            <div>
+              <div className="landing-demo-label">AI explanation · checked against evidence</div>
+              <blockquote className="landing-quote">
+                <span className="landing-quote-ghost" aria-hidden="true">{AI_TEXT}</span>
+                <span className="landing-quote-typed">
+                  {AI_TEXT.slice(0, typed)}
+                  {phase === 2 && <span className="landing-caret" aria-hidden="true" />}
+                </span>
+              </blockquote>
+            </div>
+          </li>
+          <li className={`landing-demo-step ${stepState(3, phase < 3 ? 2 : phase)}`}>
+            <span className="landing-demo-num" aria-hidden="true">3</span>
+            <div>
+              <div className="landing-demo-label">Reviewer decides</div>
+              <div className="landing-actions" aria-label="Reviewer actions (illustration)">
+                <span className={`landing-action${phase >= 3 ? ' is-primary' : ''}${phase === 3 ? ' is-pressing' : ''}`}>Confirm</span>
+                <span className="landing-action">Dismiss</span>
+                <span className="landing-action">Request info</span>
+              </div>
+            </div>
+          </li>
+        </ol>
+
+        <div className={`landing-demo-foot${sealed ? ' is-sealed' : ''}`}>
+          <svg width="14" height="14" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <rect x="3" y="8.5" width="14" height="9" rx="2" stroke="currentColor" strokeWidth="1.5" />
+            <path className="landing-lock-shackle" d="M6.5 8.5V6a3.5 3.5 0 017 0v2.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+          </svg>
+          {sealed ? (
+            <span className="landing-pop">
+              Recorded to the audit chain · <code>#a41f…9c</code>
+            </span>
+          ) : (
+            <span>Awaiting reviewer decision…</span>
+          )}
+        </div>
+      </div>
+      <figcaption className="landing-caption">
+        Illustration with synthetic data{reduced ? '' : hovered ? ' · paused' : ' · hover to pause'}
+      </figcaption>
+    </figure>
+  );
+}
+
+export default function Landing({ onEnterApp, theme, onToggleTheme }: LandingProps) {
   const [activeNav, setActiveNav] = useState('top');
 
   /* Scroll-spy: keep the pill nav in sync with what is on screen, not only with the last click. */
@@ -163,6 +297,59 @@ export default function Landing({ onEnterApp }: LandingProps) {
     return () => observer.disconnect();
   }, []);
 
+  /* Scroll reveal: sections rise in once as they enter the viewport. Skipped entirely
+     (content simply shown) when the user prefers reduced motion. */
+  const [revealReady, setRevealReady] = useState(false);
+  useEffect(() => {
+    if (prefersReducedMotion() || !('IntersectionObserver' in window)) return;
+    setRevealReady(true);
+    const els = document.querySelectorAll<HTMLElement>('.landing-shell [data-reveal]');
+    const io = new IntersectionObserver(
+      entries => entries.forEach(e => {
+        if (e.isIntersecting) {
+          e.target.classList.add('is-in');
+          io.unobserve(e.target);
+        }
+      }),
+      { rootMargin: '0px 0px -12% 0px', threshold: 0.12 },
+    );
+    els.forEach(el => io.observe(el));
+    return () => io.disconnect();
+  }, []);
+
+  /* Spotlight: cards marked .landing-spot glow softly under the pointer. */
+  const onPointerMove = (e: ReactPointerEvent) => {
+    if (e.pointerType !== 'mouse') return;
+    const card = (e.target as HTMLElement).closest<HTMLElement>('.landing-spot');
+    if (!card) return;
+    const r = card.getBoundingClientRect();
+    card.style.setProperty('--mx', `${e.clientX - r.left}px`);
+    card.style.setProperty('--my', `${e.clientY - r.top}px`);
+  };
+
+  /* Theme switch: where the browser supports view transitions, the new theme spreads out
+     in a circle from the button; otherwise it simply switches. */
+  const toggleTheme = (e: ReactMouseEvent<HTMLButtonElement>) => {
+    const doc = document as ViewTransitionDoc;
+    if (!doc.startViewTransition || prefersReducedMotion()) {
+      onToggleTheme();
+      return;
+    }
+    const rect = e.currentTarget.getBoundingClientRect();
+    const x = e.clientX || rect.left + rect.width / 2;
+    const y = e.clientY || rect.top + rect.height / 2;
+    const radius = Math.hypot(Math.max(x, window.innerWidth - x), Math.max(y, window.innerHeight - y));
+    const transition = doc.startViewTransition(() => flushSync(onToggleTheme));
+    transition.ready
+      .then(() => {
+        document.documentElement.animate(
+          { clipPath: [`circle(0px at ${x}px ${y}px)`, `circle(${radius}px at ${x}px ${y}px)`] },
+          { duration: 650, easing: 'cubic-bezier(0.4, 0, 0.2, 1)', pseudoElement: '::view-transition-new(root)' },
+        );
+      })
+      .catch(() => {});
+  };
+
   const scrollTo = (id: string) => {
     setActiveNav(id);
     const target = document.getElementById(id);
@@ -174,7 +361,7 @@ export default function Landing({ onEnterApp }: LandingProps) {
   };
 
   return (
-    <div className="landing-shell sc-canvas">
+    <div className={`landing-shell sc-canvas${revealReady ? ' has-reveal' : ''}`} onPointerMove={onPointerMove}>
       <a className="landing-skip" href="#top" onClick={e => { e.preventDefault(); scrollTo('top'); }}>
         Skip to content
       </a>
@@ -199,14 +386,26 @@ export default function Landing({ onEnterApp }: LandingProps) {
       <header className="landing-nav">
         <button type="button" className="landing-brand" onClick={() => scrollTo('top')} aria-label="ClaimGuard, back to top">
           <span className="landing-brand-mark" aria-hidden="true">
-            <span />
-            <span />
-            <span />
-            <span />
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
+              <defs>
+                <linearGradient id="cg-brand-shield" x1="4" y1="2" x2="20" y2="22" gradientUnits="userSpaceOnUse">
+                  <stop offset="0" stopColor="#00f2fe" />
+                  <stop offset="1" stopColor="#4facfe" />
+                </linearGradient>
+              </defs>
+              <path
+                d="M12 2.5l7.5 2.8v6.1c0 4.6-3.1 8.4-7.5 9.6-4.4-1.2-7.5-5-7.5-9.6V5.3L12 2.5z"
+                fill="url(#cg-brand-shield)"
+                fillOpacity="0.16"
+                stroke="url(#cg-brand-shield)"
+                strokeWidth="1.8"
+                strokeLinejoin="round"
+              />
+              <path className="landing-brand-check" pathLength={1} d="M8.4 12.1l2.5 2.5 4.8-5" stroke="#ffffff" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
           </span>
-          <span>
-            <span className="landing-brand-name">ClaimGuard</span>
-            <span className="landing-brand-sub">AI Analytics</span>
+          <span className="landing-brand-name">
+            Claim<span className="landing-brand-accent">Guard</span>
           </span>
         </button>
 
@@ -224,13 +423,36 @@ export default function Landing({ onEnterApp }: LandingProps) {
           ))}
         </nav>
 
-        {/* One clear action. "Sign in" and "Open Workspace" used to sit side by side and did the same thing. */}
-        <button type="button" className="sc-cta landing-nav-cta" onClick={onEnterApp}>
-          <span className="sc-cta-orb">
-            <ArrowIcon />
-          </span>
-          <span>Sign in</span>
-        </button>
+        <div className="landing-nav-actions">
+          <button
+            type="button"
+            className={`landing-theme-toggle is-${theme}`}
+            onClick={toggleTheme}
+            aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+            title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+          >
+            {/* Sun */}
+            <svg className="landing-theme-sun" width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <circle cx="12" cy="12" r="4.2" stroke="currentColor" strokeWidth="1.8" />
+              <g stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+                <path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M5.3 18.7l1.6-1.6M17.1 6.9l1.6-1.6" />
+              </g>
+            </svg>
+            {/* Moon */}
+            <svg className="landing-theme-moon" width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M20 14.5A8 8 0 019.5 4a8 8 0 1010.5 10.5z" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
+              <path d="M16.5 3.5l.5 1.3 1.3.5-1.3.5-.5 1.3-.5-1.3-1.3-.5 1.3-.5.5-1.3z" fill="currentColor" />
+            </svg>
+          </button>
+
+          {/* One clear action. "Sign in" and "Open Workspace" used to sit side by side and did the same thing. */}
+          <button type="button" className="sc-cta landing-nav-cta" onClick={onEnterApp}>
+            <span className="sc-cta-orb">
+              <ArrowIcon />
+            </span>
+            <span>Sign in</span>
+          </button>
+        </div>
       </header>
 
       <main>
@@ -241,7 +463,7 @@ export default function Landing({ onEnterApp }: LandingProps) {
               <span className="sc-eyebrow">Healthcare claim pre-validation</span>
 
               <h1 id="landing-title" className="sc-title-caps landing-title">
-                Make every claim finding <span className="landing-title-accent">inspectable.</span>
+                Make every claim finding <span className="landing-title-accent" data-text="inspectable.">inspectable.</span>
               </h1>
 
               <p className="landing-lede">
@@ -250,24 +472,9 @@ export default function Landing({ onEnterApp }: LandingProps) {
                 field, document or rule caused each finding, so a reviewer can see why and decide.
               </p>
 
-              <div className="landing-bonus">
-                <span className="landing-kicker">Also built in</span>
-                <ul aria-label="Additional capabilities">
-                  {BONUS.map(b => (
-                    <li key={b.label} title={b.desc}>
-                      <span className="landing-bonus-dot" aria-hidden="true" />
-                      <span>
-                        <strong>{b.label}</strong>
-                        <span className="landing-bonus-desc">{b.desc}</span>
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-
               <ul className="landing-triad" aria-label="How decisions are made">
                 {TRIAD.map(t => (
-                  <li key={t.label}>
+                  <li key={t.label} className="landing-spot">
                     <span className="landing-triad-head">
                       <span className="landing-triad-icon" style={{ background: TONE[t.tone].bg }}>
                         {t.icon(TONE[t.tone].hue)}
@@ -302,74 +509,14 @@ export default function Landing({ onEnterApp }: LandingProps) {
             </div>
 
             {/* One finding, end to end: rule result → evidence → AI explanation → reviewer → audit. */}
-            <figure className="landing-hero-visual">
-              <div className="sc-glass-card landing-demo">
-                <div className="landing-demo-head">
-                  <div className="landing-demo-id">
-                    <Sentinel state="review" size={40} />
-                    <div>
-                      <div className="landing-kicker">Example finding</div>
-                      <div className="landing-demo-title">Claim CLM-0042 · line 1</div>
-                    </div>
-                  </div>
-                  <Chip tone="review">Needs review</Chip>
-                </div>
-
-                <ol className="landing-demo-steps">
-                  <li className="landing-demo-step">
-                    <span className="landing-demo-num" aria-hidden="true">1</span>
-                    <div>
-                      <div className="landing-demo-label">
-                        <span>Rule: Authorization reference</span>
-                        <Chip tone="fail">Fail</Chip>
-                      </div>
-                      <div className="landing-code">
-                        /lines/0/authorization_id <span className="is-op">=</span> <span className="is-null">null</span>
-                      </div>
-                    </div>
-                  </li>
-                  <li className="landing-demo-step">
-                    <span className="landing-demo-num" aria-hidden="true">2</span>
-                    <div>
-                      <div className="landing-demo-label">AI explanation · checked against evidence</div>
-                      <blockquote className="landing-quote">
-                        The procedure on line 1 requires prior authorization, but no authorization
-                        reference was submitted with the claim.
-                      </blockquote>
-                    </div>
-                  </li>
-                  <li className="landing-demo-step">
-                    <span className="landing-demo-num" aria-hidden="true">3</span>
-                    <div>
-                      <div className="landing-demo-label">Reviewer decides</div>
-                      <div className="landing-actions" aria-label="Reviewer actions (illustration)">
-                        <span className="landing-action is-primary">Confirm</span>
-                        <span className="landing-action">Dismiss</span>
-                        <span className="landing-action">Request info</span>
-                      </div>
-                    </div>
-                  </li>
-                </ol>
-
-                <div className="landing-demo-foot">
-                  <svg width="14" height="14" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-                    <rect x="3" y="8.5" width="14" height="9" rx="2" stroke="currentColor" strokeWidth="1.5" />
-                    <path d="M6.5 8.5V6a3.5 3.5 0 017 0v2.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-                  </svg>
-                  <span>
-                    Recorded to the audit chain · <code>#a41f…9c</code>
-                  </span>
-                </div>
-              </div>
-              <figcaption className="landing-caption">Illustration with synthetic data</figcaption>
-            </figure>
+            <HeroDemo />
           </div>
         </section>
 
         {/* ── Principles ───────────────────────────────────────────────────── */}
         <section id="principles" className="landing-section" aria-labelledby="principles-title">
           <div className="landing-section-inner">
-            <div className="landing-section-head">
+            <div className="landing-section-head" data-reveal>
               <span className="sc-eyebrow">Core principles</span>
               <h2 id="principles-title" className="landing-h2">Built around trust, not black-box decisions.</h2>
               <p className="landing-section-lede">
@@ -377,9 +524,9 @@ export default function Landing({ onEnterApp }: LandingProps) {
               </p>
             </div>
 
-            <div className="landing-feature-grid">
+            <div className="landing-feature-grid" data-reveal data-stagger>
               {FEATURES.map(f => (
-                <article key={f.title} className="sc-glass-card landing-feature">
+                <article key={f.title} className="sc-glass-card landing-feature landing-spot">
                   <div className="landing-feature-icon" style={{ background: TONE[f.tone].bg }}>
                     {f.icon(TONE[f.tone].hue)}
                   </div>
@@ -404,12 +551,12 @@ export default function Landing({ onEnterApp }: LandingProps) {
         {/* ── Workflow ─────────────────────────────────────────────────────── */}
         <section id="workflow" className="landing-section" aria-labelledby="workflow-title">
           <div className="landing-section-inner">
-            <div className="landing-section-head">
+            <div className="landing-section-head" data-reveal>
               <span className="sc-eyebrow">Workflow</span>
               <h2 id="workflow-title" className="landing-h2">From claim to decision in four steps</h2>
             </div>
 
-            <ol className="landing-steps">
+            <ol className="landing-steps" data-reveal data-stagger>
               {WORKFLOW_STEPS.map((step, i) => (
                 <li key={step.label} className="landing-step">
                   <span className="landing-step-num" aria-hidden="true">{String(i + 1).padStart(2, '0')}</span>
@@ -425,7 +572,7 @@ export default function Landing({ onEnterApp }: LandingProps) {
         {/* ── Uncertainty ──────────────────────────────────────────────────── */}
         <section id="trust" className="landing-section" aria-labelledby="trust-title">
           <div className="landing-section-inner landing-split">
-            <div>
+            <div data-reveal>
               <span className="sc-eyebrow">Epistemic integrity</span>
               <h2 id="trust-title" className="landing-h2">Designed for uncertainty</h2>
               <p>
@@ -439,11 +586,11 @@ export default function Landing({ onEnterApp }: LandingProps) {
               </p>
             </div>
 
-            <div className="landing-state-grid">
+            <div className="landing-state-grid" data-reveal data-stagger>
               {UNCERTAINTY_STATES.map(s => (
                 <div
                   key={s.status}
-                  className="sc-glass-card landing-state"
+                  className="sc-glass-card landing-state landing-spot"
                   style={{ ['--state-hue' as string]: TONE[s.tone].hue }}
                 >
                   <Sentinel state={s.sentinel} size={40} />
@@ -458,7 +605,7 @@ export default function Landing({ onEnterApp }: LandingProps) {
         {/* ── Human oversight ──────────────────────────────────────────────── */}
         <section id="oversight" className="landing-section" aria-labelledby="oversight-title">
           <div className="landing-section-inner">
-            <div className="landing-section-head">
+            <div className="landing-section-head" data-reveal>
               <span className="sc-eyebrow">Human oversight</span>
               <h2 id="oversight-title" className="landing-h2">Human-in-the-loop by design</h2>
               <p className="landing-section-lede">
@@ -467,7 +614,7 @@ export default function Landing({ onEnterApp }: LandingProps) {
               </p>
             </div>
 
-            <figure className="sc-glass-card landing-review" style={{ margin: '0 auto' }}>
+            <figure className="sc-glass-card landing-review" style={{ margin: '0 auto' }} data-reveal>
               <div className="landing-review-head">
                 <div>
                   <div className="landing-review-title">Example claim review</div>
@@ -500,7 +647,7 @@ export default function Landing({ onEnterApp }: LandingProps) {
 
         {/* ── Closing CTA ──────────────────────────────────────────────────── */}
         <section className="landing-section" aria-labelledby="final-title">
-          <div className="sc-glass-card landing-final">
+          <div className="sc-glass-card landing-final landing-spot" data-reveal>
             <div>
               <h2 id="final-title" className="landing-h2">Ready to review claims?</h2>
               <p>Sign in with the account your administrator created to open the review workspace.</p>

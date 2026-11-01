@@ -496,7 +496,7 @@ function AppRoutes() {
   const [isAuthenticated, setIsAuthenticated] = useState(
     () => sessionStorage.getItem('claimguard-demo-authenticated') === 'true',
   );
-  const { mode: theme, setMode: setTheme } = useTheme();
+  const { mode: theme, setMode: setTheme, effectiveTheme } = useTheme();
   const navigatePage = (page: string, claimId?: string) => navigate(pagePath(page, claimId));
   const requestedPath = (location.state as { from?: { pathname?: string } } | null)?.from?.pathname;
 
@@ -552,7 +552,11 @@ function AppRoutes() {
 
   return (
     <Routes>
-      <Route path="/" element={<LazyPage><Landing onEnterApp={() => navigate('/login')} /></LazyPage>} />
+      <Route path="/" element={<LazyPage><Landing
+            onEnterApp={() => navigate('/login')}
+            theme={effectiveTheme}
+            onToggleTheme={() => setTheme(effectiveTheme === 'dark' ? 'light' : 'dark')}
+          /></LazyPage>} />
       <Route path="/accept-invitation" element={<LazyPage><AcceptInvitation onSignIn={() => navigate('/login')} /></LazyPage>} />
       <Route
         path="/login"

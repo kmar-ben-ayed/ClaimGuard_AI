@@ -1,6 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import ShieldLoader from '../components/ShieldLoader';
+import PageHeader from '../components/PageHeader';
+import ErrorState from '../components/ErrorState';
+import { friendlyError, isAbort } from '../api/errors';
 import { chronological, getIngestionRuns, type IngestionRun } from '../api/runs';
 import { listRules, type RuleSummary } from '../api/rules';
 import '../styles/runs.css';
@@ -69,20 +72,22 @@ export default function Runs() {
   const [runs, setRuns] = useState<IngestionRun[] | null>(null);
   const [rules, setRules] = useState<RuleSummary[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     const controller = new AbortController();
+    setError(null);
     Promise.all([getIngestionRuns(controller.signal), listRules(controller.signal).catch(() => [])])
       .then(([response, catalogue]) => {
         setRuns(response.runs);
         setRules(catalogue);
       })
       .catch((cause: unknown) => {
-        if (cause instanceof DOMException && cause.name === 'AbortError') return;
-        setError('The runs could not be loaded.');
+        if (isAbort(cause)) return;
+        setError(friendlyError(cause, 'The runs could not be loaded.'));
       });
     return () => controller.abort();
-  }, []);
+  }, [attempt]);
 
   // Newest first in the list; numbers follow the order the runs happened.
   const list = useMemo(() => {
@@ -94,17 +99,27 @@ export default function Runs() {
   const selected = list.find((item) => item.run.run_id === selectedId) ?? null;
   const openRun = (id: string | null) => setParams(id ? { run: id } : {});
 
+  const header = (
+    <PageHeader
+      eyebrow="Validation runs"
+      title="Runs"
+      description="Each time data is ingested, the claims are checked against the active rules. Newest run first."
+      actions={<button type="button" className="rn-primary" onClick={() => navigate('/app/ingest')}>Ingest data</button>}
+    />
+  );
+
   if (error) {
     return (
       <div className="page-shell rn-page">
-        <h1>Runs</h1>
-        <p className="rn-error" role="alert">{error}</p>
+        {header}
+        <ErrorState title="Runs unavailable" message={error} onRetry={() => setAttempt((n) => n + 1)} />
       </div>
     );
   }
   if (!runs) {
     return (
       <div className="page-shell rn-page">
+        {header}
         <ShieldLoader label="Loading ingestion runs…" />
       </div>
     );
@@ -125,13 +140,7 @@ export default function Runs() {
 
   return (
     <div className="page-shell rn-page">
-      <header className="rn-head">
-        <div>
-          <h1>Runs</h1>
-          <p>Each time data is ingested, the claims are checked against the active rules. Newest run first.</p>
-        </div>
-        <button type="button" className="rn-primary" onClick={() => navigate('/app/ingest')}>Ingest data</button>
-      </header>
+      {header}
 
       <dl className="rn-summary">
         <div><dt>Runs</dt><dd>{count(list.length)}</dd></div>
@@ -226,14 +235,11 @@ function RunDetail({ stats, rules, onBack }: { stats: RunStats; rules: RuleSumma
     <div className="page-shell rn-page">
       <button type="button" className="rn-back" onClick={onBack}>All runs</button>
 
-      <header className="rn-head">
-        <div>
-          <h1>Run {stats.number}</h1>
-          <p>
-            {run.source} upload · <span className="rn-id">{run.run_id}</span>
-          </p>
-        </div>
-      </header>
+      <PageHeader
+        eyebrow="Validation run"
+        title={`Run ${stats.number}`}
+        description={<>{run.source} upload · <span className="rn-id">{run.run_id}</span></>}
+      />
 
       <dl className="rn-summary">
         <div><dt>Records</dt><dd>{count(run.total_records)}</dd></div>

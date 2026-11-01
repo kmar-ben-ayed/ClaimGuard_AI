@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import ShieldLoader from '../components/ShieldLoader';
+import PageHeader from '../components/PageHeader';
+import ErrorState from '../components/ErrorState';
+import { friendlyError, isAbort } from '../api/errors';
 import { ApiError } from '../api/client';
 import { getAuditEvents, type BackendAuditEvent } from '../api/audit';
 import { getDataset, getIngestedClaims, type BackendClaim, type DatasetResponse, type RuleResult } from '../api/claims';
@@ -202,14 +205,17 @@ export default function Analytics({ onNavigate }: AnalyticsProps) {
   // Scoring re-runs the engine on the labelled claims (a few seconds), so it
   // loads on its own and never holds up the rest of the page.
   const [quality, setQuality] = useState<{ state: 'loading' | 'ready' | 'error'; report?: QualityReport }>({ state: 'loading' });
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     const controller = new AbortController();
+    setError(null);
+    setQuality({ state: 'loading' });
     loadAnalytics(controller.signal)
       .then(setLoaded)
       .catch((cause: unknown) => {
-        if (cause instanceof DOMException && cause.name === 'AbortError') return;
-        setError('Analytics could not be loaded.');
+        if (isAbort(cause)) return;
+        setError(friendlyError(cause, 'Analytics could not be loaded.'));
       });
     getQuality('development', controller.signal)
       .then((report) => setQuality({ state: 'ready', report }))
@@ -218,7 +224,7 @@ export default function Analytics({ onNavigate }: AnalyticsProps) {
         setQuality({ state: 'error' });
       });
     return () => controller.abort();
-  }, []);
+  }, [attempt]);
 
   const options = useMemo(() => {
     if (!loaded) return null;
@@ -344,17 +350,26 @@ export default function Analytics({ onNavigate }: AnalyticsProps) {
   const ruleTitle = (rule: string) => loaded?.ruleTitles.get(rule) ?? 'Untitled rule';
   const filtered = period !== ALL || policy !== ALL || provider !== ALL;
 
+  const header = (
+    <PageHeader
+      eyebrow="Insights"
+      title="Analytics"
+      description="Claim outcomes, rule findings and review work, counted from the ingested claims and the audit trail."
+    />
+  );
+
   if (error) {
     return (
       <div className="page-shell an-page">
-        <h1>Analytics</h1>
-        <p className="an-error" role="alert">{error}</p>
+        {header}
+        <ErrorState title="Analytics unavailable" message={error} onRetry={() => setAttempt((n) => n + 1)} />
       </div>
     );
   }
   if (!loaded || !view || !options) {
     return (
       <div className="page-shell an-page">
+        {header}
         <ShieldLoader label="Counting claims and rule results…" />
       </div>
     );
@@ -367,12 +382,7 @@ export default function Analytics({ onNavigate }: AnalyticsProps) {
 
   return (
     <div className="page-shell an-page">
-      <header className="an-head">
-        <div>
-          <h1>Analytics</h1>
-          <p>Claim outcomes, rule findings and review work, counted from the ingested claims and the audit trail.</p>
-        </div>
-      </header>
+      {header}
 
       <div className="an-filters" role="group" aria-label="Filter claims">
         <label>
@@ -689,12 +699,16 @@ const PROPOSAL_STEPS: Array<[string, string]> = [
  * dismissed, the revisions proposed from it, and the edits that usually fixed a finding. */
 function RuleLearning({ onNavigate }: { onNavigate: (page: string) => void }) {
   const [stats, setStats] = useState<LearningStats | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
-    getLearningStats(controller.signal).then(setStats).catch(() => setFailed(true));
+    setFailed(null);
+    getLearningStats(controller.signal).then(setStats).catch((cause: unknown) => {
+      if (!isAbort(cause)) setFailed(friendlyError(cause, 'Rule learning is unavailable right now.'));
+    });
     return () => controller.abort();
-  }, []);
+  }, [attempt]);
   const reviewed = (stats?.rules ?? []).filter((rule) => rule.reviewed > 0);
   const maxReviewed = Math.max(1, ...reviewed.map((rule) => rule.reviewed));
   const enough = stats?.settings.min_support ?? 5;
@@ -712,7 +726,7 @@ function RuleLearning({ onNavigate }: { onNavigate: (page: string) => void }) {
     >
       <div id="rule-learning" />
       {failed ? (
-        <Empty>Rule learning is unavailable right now.</Empty>
+        <ErrorState compact title="Rule learning unavailable" message={failed} onRetry={() => setAttempt((n) => n + 1)} />
       ) : !stats ? (
         <ShieldLoader label="Counting reviewer calls…" />
       ) : reviewed.length === 0 ? (

@@ -13,16 +13,16 @@ import { OPEN_BLOBBY_EVENT } from './HelpMenu';
 type Mood = 'idle' | 'happy' | 'alert' | 'sleepy';
 
 const TIPS: Record<string, { title: string; tips: string[] }> = {
-  dashboard: { title: 'Dashboard', tips: ['Cards show today at a glance. Click one to drill in.', 'The review count in the dock updates live.'] },
+  dashboard: { title: 'Overview', tips: ['Cards show today at a glance. Click one to drill in.', 'The review count in the dock updates live.'] },
   claims: { title: 'Claims', tips: ['Open a claim to see each rule finding.', 'The number on the Claims icon counts claims that need a reviewer.', 'Use search (Ctrl K) to jump straight to a claim id.'] },
   'claim-review': { title: 'Claim review', tips: ['Rules decide, AI explains, you approve.', 'Explanations arrive after the rule result; the status never changes because of them.', 'Dismissing a finding? Say what the rule should have said and why: repeated reasons can propose a better rule.'] },
   runs: { title: 'Runs', tips: ['Each run lists how many claims passed, failed or need review.'] },
   audit: { title: 'Audit trail', tips: ['Every decision is written here before it is applied.'] },
-  ingest: { title: 'Ingest', tips: ['Upload a file and watch the job progress live.'] },
-  rules: { title: 'Rules', tips: ['Draft a rule and watch it stream in stage by stage.', 'A drafted rule still needs approval before it runs.'] },
-  admin: { title: 'Admin', tips: ['Invite people and set their roles here.'] },
+  ingest: { title: 'Ingest data', tips: ['Upload a file and watch the job progress live.'] },
+  rules: { title: 'Policy & rules', tips: ['Draft a rule and watch it stream in stage by stage.', 'A drafted rule still needs approval before it runs.'] },
+  admin: { title: 'System admin', tips: ['Invite people and set their roles here.'] },
   analytics: { title: 'Analytics', tips: ['Hover a chart to see exact values.'] },
-  profile: { title: 'Profile', tips: ['Switch light or dark theme here.'] },
+  profile: { title: 'Profile & preferences', tips: ['Switch light or dark theme here.'] },
 };
 
 const STORAGE_KEY = 'claimguard-blobby';

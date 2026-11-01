@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useConfirm } from './ConfirmDialog';
+import { friendlyError } from '../api/errors';
 import { clearSession } from '../api/client';
 import { ROLE_SUMMARY } from '../api/permissions';
 import {
@@ -65,6 +67,7 @@ export default function UserManager() {
   const [newPassword, setNewPassword] = useState('');
   const [query, setQuery] = useState('');
   const [busy, setBusy] = useState(false);
+  const confirm = useConfirm();
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
@@ -74,7 +77,7 @@ export default function UserManager() {
         setUsers(list);
         setSelected(current => select ?? current);
       })
-      .catch(e => { setUsers([]); setError(e.message); });
+      .catch(e => { setUsers([]); setError(friendlyError(e, e.message)); });
     listInvitations()
       .then(list => setInvitations(list.filter(invitation => invitation.status === 'pending')))
       .catch(() => setInvitations([]));
@@ -107,7 +110,7 @@ export default function UserManager() {
     setNotice('');
     action()
       .then(() => { setNotice(done); load(select); })
-      .catch(e => setError(e.message))
+      .catch(e => setError(friendlyError(e, e.message)))
       .finally(() => setBusy(false));
   };
 
@@ -118,7 +121,7 @@ export default function UserManager() {
     setNotice('');
     createUser({ email, display_name, role, password })
       .then(user => { setNotice(`Account created. ${user.email} can sign in with the password you set.`); load(user.user_id); })
-      .catch(e => setError(e.message))
+      .catch(e => setError(friendlyError(e, e.message)))
       .finally(() => setBusy(false));
   };
 
@@ -128,7 +131,7 @@ export default function UserManager() {
       `Invitation created for ${email.trim()}. The email goes out within a minute; its link works once, for 24 hours.`, NEW_SELECTION_NONE);
   };
 
-  const save = () => {
+  const save = async () => {
     if (!current) return;
     const changes = {
       ...(draft.display_name !== current.display_name ? { display_name: draft.display_name } : {}),
@@ -138,34 +141,59 @@ export default function UserManager() {
     // A role change or deactivation ends that person's sessions on the server.
     const endsSessions = 'role' in changes || changes.active === false;
     if (endsSessions) {
-      const question = isMe(current)
-        ? `This is your own account. Saving signs you out here and everywhere${changes.active === false ? ', and you will not be able to sign in again' : ''}. Continue?`
-        : `Save changes to ${current.email}? They will be signed out everywhere.`;
-      if (!window.confirm(question)) return;
+      const ok = await confirm(isMe(current)
+        ? {
+          title: 'Change your own account?',
+          message: `Saving signs you out here and everywhere${changes.active === false ? ', and you will not be able to sign in again' : ''}.`,
+          confirmLabel: 'Save and sign out',
+          tone: 'danger',
+        }
+        : {
+          title: `Save changes to ${current.email}?`,
+          message: 'Their role or access changes, so they will be signed out everywhere.',
+          confirmLabel: 'Save changes',
+          tone: 'danger',
+        });
+      if (!ok) return;
     }
     if (endsSessions && isMe(current)) {
       setBusy(true);
-      updateUser(current.user_id, changes).then(signOutHere).catch(e => { setError(e.message); setBusy(false); });
+      updateUser(current.user_id, changes).then(signOutHere).catch(e => { setError(friendlyError(e, e.message)); setBusy(false); });
       return;
     }
     run(() => updateUser(current.user_id, changes), 'Saved.');
   };
 
-  const setPassword = () => {
+  const setPassword = async () => {
     if (!current) return;
     if (isMe(current)) {
-      if (!window.confirm('This is your own account. Setting a new password signs you out here and everywhere; you then sign in with the new password. Continue?')) return;
+      if (!(await confirm({
+        title: 'Set a new password for your own account?',
+        message: 'You will be signed out here and everywhere, then sign in with the new password.',
+        confirmLabel: 'Set password and sign out',
+        tone: 'danger',
+      }))) return;
       setBusy(true);
-      resetPassword(current.user_id, newPassword).then(signOutHere).catch(e => { setError(e.message); setBusy(false); });
+      resetPassword(current.user_id, newPassword).then(signOutHere).catch(e => { setError(friendlyError(e, e.message)); setBusy(false); });
       return;
     }
-    if (!window.confirm(`Set a new password for ${current.email}? They will be signed out everywhere.`)) return;
+    if (!(await confirm({
+      title: `Set a new password for ${current.email}?`,
+      message: 'They will be signed out everywhere and need the new password to sign in.',
+      confirmLabel: 'Set new password',
+      tone: 'danger',
+    }))) return;
     run(() => resetPassword(current.user_id, newPassword), `New password set. ${current.email} was signed out everywhere.`);
   };
 
-  const clearTwoStep = () => {
+  const clearTwoStep = async () => {
     if (!current) return;
-    if (!window.confirm(`Remove two-step sign-in for ${current.email}? They sign in with their password alone, then set it up again.`)) return;
+    if (!(await confirm({
+      title: `Remove two-step sign-in for ${current.email}?`,
+      message: 'They sign in with their password alone, then set two-step sign-in up again. They are signed out everywhere.',
+      confirmLabel: 'Remove two-step sign-in',
+      tone: 'danger',
+    }))) return;
     run(() => resetTwoStep(current.user_id), `Two-step sign-in removed for ${current.email}; they were signed out everywhere.`);
   };
 
@@ -243,8 +271,14 @@ export default function UserManager() {
             </div>
             <footer className="ad-bar is-footer">
               <button type="button" className="ad-btn" disabled={busy}
-                onClick={() => window.confirm(`Revoke the invitation for ${invitation.email}? The link stops working.`)
-                  && run(() => revokeInvitation(invitation.invitation_id), 'Invitation revoked.', NEW_SELECTION_NONE)}>Revoke</button>
+                onClick={async () => {
+                  if (await confirm({
+                    title: `Revoke the invitation for ${invitation.email}?`,
+                    message: 'The invitation link stops working. You can invite them again later.',
+                    confirmLabel: 'Revoke invitation',
+                    tone: 'danger',
+                  })) run(() => revokeInvitation(invitation.invitation_id), 'Invitation revoked.', NEW_SELECTION_NONE);
+                }}>Revoke</button>
               <button type="button" className="ad-btn is-primary" disabled={busy}
                 onClick={() => run(() => resendInvitation(invitation.invitation_id), `A new link was sent to ${invitation.email}.`)}>Resend</button>
             </footer>

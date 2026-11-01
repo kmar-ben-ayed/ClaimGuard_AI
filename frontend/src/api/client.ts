@@ -10,6 +10,20 @@ export class ApiError extends Error {
   }
 }
 
+/** Shown whenever the browser cannot reach the API at all (server stopped, offline, blocked). */
+export const NETWORK_MESSAGE = 'ClaimGuard cannot reach its server right now. Check that the app is running, then try again.';
+
+/** fetch, with a failure to connect turned into an ApiError (status 0, code "network_unavailable")
+ * so no screen ever shows the browser's raw "Failed to fetch". An abort passes through untouched. */
+async function send(input: string, init: RequestInit): Promise<Response> {
+  try {
+    return await fetch(input, init);
+  } catch (cause) {
+    if (cause instanceof DOMException && cause.name === 'AbortError') throw cause;
+    throw new ApiError(NETWORK_MESSAGE, 0, 'network_unavailable');
+  }
+}
+
 export const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000').replace(/\/$/, '');
 
 // The session lives in an HttpOnly cookie the server sets at sign-in (security plan P4.2):
@@ -52,7 +66,7 @@ export const SIGNED_OUT_EVENT = 'claimguard:signed-out';
 export async function apiFetch<T>(path: string, options: RequestInit = {}): Promise<T> {
   const method = (options.method || 'GET').toUpperCase();
   const csrf = method !== 'GET' && method !== 'HEAD' ? csrfToken() : '';
-  const response = await fetch(`${API_BASE_URL}${path}`, {
+  const response = await send(`${API_BASE_URL}${path}`, {
     ...options,
     credentials: 'include',
     headers: {
@@ -101,7 +115,7 @@ export async function apiFetch<T>(path: string, options: RequestInit = {}): Prom
 
 /** Who this browser is signed in as: by its session cookie, or by a break-glass token. */
 export async function authenticate(token?: string): Promise<{ actor: string; role: string; csrf_token?: string | null }> {
-  const response = await fetch(`${API_BASE_URL}/api/v1/auth/me`, {
+  const response = await send(`${API_BASE_URL}/api/v1/auth/me`, {
     credentials: 'include',
     headers: { Accept: 'application/json', ...(token?.trim() ? { Authorization: `Bearer ${token.trim()}` } : {}) },
   });

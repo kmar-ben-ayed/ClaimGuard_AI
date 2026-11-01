@@ -9,6 +9,7 @@ import './styles/atmosphere.css'
 import './styles/blobby.css'
 import './styles/tour.css'
 import './styles/help.css'
+import './styles/page-kit.css'
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>

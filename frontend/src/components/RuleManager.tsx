@@ -8,6 +8,9 @@
 
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import ShieldLoader from './ShieldLoader';
+import { useConfirm } from './ConfirmDialog';
+import ErrorState from './ErrorState';
+import { friendlyError } from '../api/errors';
 import { useRealtime, type RealtimeEvent, type RealtimeStatus } from '../hooks/useRealtime';
 import {
   OUTCOMES,
@@ -100,7 +103,7 @@ export default function RuleManager() {
   const administers = can('administer');
   const [proposals, setProposals] = useState<Proposal[] | null>(null);
   const refresh = useCallback(() => {
-    listRules().then(setRules).catch(e => setError(e.message));
+    listRules().then(setRules).catch(e => setError(friendlyError(e, e.message)));
     if (administers) getProposals().then(setProposals).catch(() => setProposals(null));
   }, [administers]);
   useEffect(refresh, [refresh]);
@@ -186,7 +189,7 @@ export default function RuleManager() {
       </aside>
 
       <div className="ad-editor" ref={editorRef}>
-        {error && <p className="ad-error" role="alert">{error}</p>}
+        {error && <ErrorState compact title="Rules unavailable" message={error} onRetry={() => { setError(null); refresh(); }} />}
         {waiting && !(selection.kind === 'draft' && selection.draftId === waiting.draftId) && (
           <div className="ad-callout is-review ad-notice" role="status">
             <span>{waiting.kind === 'choice' ? 'Drafting stopped on a rule: choose what happens next.' : 'A rule draft has a question for you.'}</span>
@@ -266,7 +269,7 @@ function ProposalsView({ proposals, onOpenDraft, onChanged }: {
       await work();
       onChanged();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'That did not work; try again.');
+      setError(friendlyError(cause, cause instanceof Error ? cause.message : 'That did not work; try again.'));
     } finally {
       setBusy(null);
     }
@@ -443,19 +446,25 @@ function RuleView({ ruleId, openDraftId, onRevise, onOpenDraft, onChanged }: {
   onChanged: () => void;
 }) {
   const [detail, setDetail] = useState<RuleDetail | null>(null);
+  const confirm = useConfirm();
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(() => {
-    getRule(ruleId).then(setDetail).catch(e => setError(e.message));
+    getRule(ruleId).then(setDetail).catch(e => setError(friendlyError(e, e.message)));
   }, [ruleId]);
   useEffect(load, [load]);
 
-  const deactivate = () => {
-    if (!window.confirm(`Stop running ${ruleId} immediately? Its history is kept and it can be drafted again.`)) return;
-    deactivateRule(ruleId).then(() => { load(); onChanged(); }).catch(e => setError(e.message));
+  const deactivate = async () => {
+    if (!(await confirm({
+      title: `Stop running ${ruleId}?`,
+      message: 'It stops checking claims immediately. Its history is kept, and it can be drafted again later.',
+      confirmLabel: 'Stop rule',
+      tone: 'danger',
+    }))) return;
+    deactivateRule(ruleId).then(() => { load(); onChanged(); }).catch(e => setError(friendlyError(e, e.message)));
   };
 
-  if (error) return <p className="ad-error" role="alert">{error}</p>;
+  if (error) return <ErrorState compact title="This rule could not be loaded" message={error} onRetry={() => { setError(null); load(); }} />;
   if (!detail) return <ShieldLoader label="Loading the rule…" inline />;
   const { rule, active } = detail;
 
@@ -529,7 +538,7 @@ function RuleForm({ ruleId, initial, onSubmitted }: { ruleId?: string; initial?:
     if (!ready) return;
     setBusy(true);
     setError(null);
-    submitDraft(rule, ruleId).then(onSubmitted).catch(e => setError(e.message)).finally(() => setBusy(false));
+    submitDraft(rule, ruleId).then(onSubmitted).catch(e => setError(friendlyError(e, e.message))).finally(() => setBusy(false));
   };
 
   return (
@@ -580,6 +589,7 @@ function RuleForm({ ruleId, initial, onSubmitted }: { ruleId?: string; initial?:
 
 function DraftView({ draftId, onChanged }: { draftId: string; onChanged: () => void }) {
   const [draft, setDraft] = useState<Draft | null>(null);
+  const confirm = useConfirm();
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [timeline, setTimeline] = useState<RealtimeEvent[]>([]);
@@ -594,7 +604,7 @@ function DraftView({ draftId, onChanged }: { draftId: string; onChanged: () => v
     const ticket = ++state.latest;
     getDraft(draftId)
       .then(next => { if (ticket === state.latest) setDraft(next); })
-      .catch(e => setError(e.message))
+      .catch(e => setError(friendlyError(e, e.message)))
       .finally(() => {
         state.inFlight = false;
         if (state.again) { state.again = false; load(); }
@@ -621,7 +631,7 @@ function DraftView({ draftId, onChanged }: { draftId: string; onChanged: () => v
     setError(null);
     return action()
       .then(updated => { setDraft(updated); onChanged(); })
-      .catch(e => setError(e.message))
+      .catch(e => setError(friendlyError(e, e.message)))
       .finally(() => setBusy(false));
   };
 
@@ -721,8 +731,14 @@ function DraftView({ draftId, onChanged }: { draftId: string; onChanged: () => v
 
       {!['active', 'rejected', 'cancelled'].includes(draft.state) && (
         <div className="ad-bar is-sticky">
-          <button type="button" className="ad-btn" disabled={busy} onClick={() => {
-            if (window.confirm('Cancel this draft? Nothing will be activated.')) act(() => cancelDraft(draft.draft_id));
+          <button type="button" className="ad-btn" disabled={busy} onClick={async () => {
+            if (await confirm({
+              title: 'Cancel this draft?',
+              message: 'Nothing will be activated, and the draft is closed.',
+              confirmLabel: 'Cancel draft',
+              cancelLabel: 'Keep drafting',
+              tone: 'danger',
+            })) act(() => cancelDraft(draft.draft_id));
           }}>Cancel draft</button>
           {draft.state === 'awaiting_confirmation' && (
             <button type="button" className="ad-btn is-primary" disabled={busy} onClick={() => act(() => confirmDraft(draft.draft_id))}>

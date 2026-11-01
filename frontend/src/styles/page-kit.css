@@ -1,0 +1,203 @@
+/* ══════════════════════════════════════════════════════════════════════
+   Page kit: the pieces every workspace page shares so they look like one
+   product: the page header, the error box, the confirmation dialog and
+   the "page not found" page.
+   ══════════════════════════════════════════════════════════════════════ */
+
+/* ── Page header (components/PageHeader.tsx) ─────────────────────────── */
+.cg-page-header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px 24px;
+  flex-wrap: wrap;
+  margin: 0 0 24px;
+}
+.cg-page-header-text { min-width: 0; flex: 1 1 360px; }
+.cg-page-eyebrow { margin-bottom: 10px; }
+/* Specific enough to beat the older per-page and global .page-shell h1 rules. */
+.cg-page-header h1.cg-page-title,
+.page-shell .cg-page-header h1.cg-page-title {
+  margin: 0;
+  font-family: var(--font-heading) !important;
+  font-size: clamp(1.625rem, 2.4vw, 2rem) !important;
+  font-weight: 800 !important;
+  line-height: 1.1 !important;
+  letter-spacing: -0.03em !important;
+  text-transform: none !important;
+  color: var(--text-primary) !important;
+}
+.cg-page-header p.cg-page-desc,
+.page-shell .cg-page-header p.cg-page-desc {
+  margin: 6px 0 0;
+  max-width: 680px;
+  font-size: 0.9375rem !important;
+  line-height: 1.55;
+  color: var(--text-secondary) !important;
+}
+.cg-page-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+
+/* ── Error box (components/ErrorState.tsx) ───────────────────────────── */
+.cg-error {
+  display: flex;
+  align-items: center;
+  gap: 14px 16px;
+  flex-wrap: wrap;
+  margin: 8px 0 24px;
+  padding: 18px 20px;
+  border-radius: var(--r-lg, 18px);
+  border: 1px solid var(--status-fail-border);
+  background: color-mix(in srgb, var(--status-fail-bg) 70%, var(--card-bg));
+  color: var(--text-primary);
+  animation: cg-error-in 0.3s ease-out;
+}
+.cg-error.is-compact { margin: 0; padding: 14px 16px; }
+@keyframes cg-error-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+.cg-error-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 42px;
+  height: 42px;
+  flex-shrink: 0;
+  border-radius: 12px;
+  color: var(--status-fail-ink);
+  background: color-mix(in srgb, var(--status-fail) 14%, transparent);
+}
+.cg-error-text { flex: 1 1 240px; min-width: 0; }
+.cg-error-text strong { display: block; font-size: 0.9375rem; font-weight: 700; color: var(--text-primary); }
+.cg-error-text p { margin: 3px 0 0; font-size: 0.875rem; line-height: 1.5; color: var(--text-secondary) !important; }
+.cg-error-retry {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 16px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--card-bg);
+  color: var(--text-primary);
+  font: 600 0.8125rem var(--font-sans);
+  cursor: pointer;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.cg-error-retry:hover { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent); }
+.cg-error-retry:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.cg-error-retry svg.is-spinning { animation: cg-spin 0.7s linear; }
+@keyframes cg-spin { to { transform: rotate(360deg); } }
+
+/* ── Confirmation dialog (components/ConfirmDialog.tsx) ──────────────── */
+.cg-confirm-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(15, 23, 42, 0.42);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  animation: cg-fade 0.18s ease-out;
+}
+@keyframes cg-fade { from { opacity: 0; } to { opacity: 1; } }
+.cg-confirm {
+  width: min(440px, 100%);
+  padding: 24px;
+  border-radius: 18px;
+  background: var(--card-bg);
+  border: 1px solid var(--card-border, var(--border));
+  box-shadow: 0 24px 60px rgba(15, 23, 42, 0.28);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  animation: cg-pop 0.22s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+[data-theme='dark'] .cg-confirm { background: #111a2b; }
+@keyframes cg-pop { from { opacity: 0; transform: translateY(8px) scale(0.96); } to { opacity: 1; transform: none; } }
+.cg-confirm-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  margin-bottom: 14px;
+  border-radius: 12px;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.cg-confirm.is-danger .cg-confirm-icon { color: var(--status-fail-ink); background: color-mix(in srgb, var(--status-fail) 14%, transparent); }
+.cg-confirm-title { margin: 0; font-family: var(--font-heading); font-size: 1.1875rem; font-weight: 800; line-height: 1.25; }
+.cg-confirm-message { margin-top: 8px; font-size: 0.9rem; line-height: 1.55; color: var(--text-secondary); overflow-wrap: anywhere; }
+.cg-confirm-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 22px; flex-wrap: wrap; }
+.cg-confirm-actions button {
+  padding: 10px 18px;
+  border-radius: 999px;
+  font: 600 0.875rem var(--font-sans);
+  cursor: pointer;
+  transition: filter 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
+}
+.cg-confirm-actions button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.cg-confirm-cancel { border: 1px solid var(--border); background: transparent; color: var(--text-primary); }
+.cg-confirm-cancel:hover { border-color: var(--text-tertiary); }
+.cg-confirm-ok { border: 1px solid transparent; background: var(--accent); color: var(--accent-contrast, #fff); }
+.cg-confirm.is-danger .cg-confirm-ok { background: var(--status-fail); color: #fff; }
+.cg-confirm-ok:hover { filter: brightness(1.08); }
+@media (max-width: 480px) {
+  .cg-confirm-actions button { flex: 1 1 auto; }
+}
+
+/* ── Page not found ───────────────────────────────────────────────────── */
+.cg-not-found {
+  min-height: calc(100vh - 140px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 40px 20px;
+  text-align: center;
+}
+.cg-not-found.is-public { min-height: 100vh; background: var(--canvas-bg); color: var(--text-primary); font-family: var(--font-sans); }
+.cg-not-found-inner { max-width: 460px; display: flex; flex-direction: column; align-items: center; }
+.cg-not-found-art { position: relative; width: 168px; height: 168px; display: flex; align-items: center; justify-content: center; margin-bottom: 8px; }
+.cg-not-found-art::before,
+.cg-not-found-art::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 1px dashed color-mix(in srgb, var(--accent) 40%, transparent);
+  animation: cg-spin 30s linear infinite;
+}
+.cg-not-found-art::after { inset: 26px; border-style: solid; border-color: color-mix(in srgb, var(--accent) 22%, transparent); animation-direction: reverse; animation-duration: 20s; }
+.cg-not-found-code {
+  font-family: var(--font-heading);
+  font-size: 0.8125rem;
+  font-weight: 800;
+  letter-spacing: 0.24em;
+  color: var(--accent);
+  margin: 6px 0 8px;
+}
+.cg-not-found h1 {
+  margin: 0;
+  font-family: var(--font-heading) !important;
+  font-size: clamp(1.75rem, 3vw, 2.25rem) !important;
+  font-weight: 800 !important;
+  letter-spacing: -0.03em !important;
+  text-transform: none !important;
+  color: var(--text-primary) !important;
+}
+.cg-not-found p { margin: 10px 0 0; font-size: 0.9375rem; line-height: 1.6; color: var(--text-secondary) !important; }
+.cg-not-found code { font-family: var(--font-mono); font-size: 0.85em; padding: 2px 6px; border-radius: 6px; background: color-mix(in srgb, var(--accent) 10%, transparent); color: var(--text-primary); overflow-wrap: anywhere; }
+.cg-not-found-actions { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; margin-top: 24px; }
+.cg-not-found-actions button {
+  padding: 11px 20px;
+  border-radius: 999px;
+  font: 600 0.875rem var(--font-sans);
+  cursor: pointer;
+}
+.cg-not-found-actions .is-primary { border: 0; background: var(--text-primary); color: var(--card-bg); }
+.cg-not-found-actions .is-secondary { border: 1px solid var(--border); background: var(--card-bg); color: var(--text-primary); }
+.cg-not-found-actions button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .cg-error, .cg-confirm, .cg-confirm-backdrop { animation: none; }
+  .cg-error-retry svg.is-spinning, .cg-not-found-art::before, .cg-not-found-art::after { animation: none; }
+}

@@ -2,6 +2,9 @@ import { useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import ClaimCard, { ClaimCardGrid } from '../components/ClaimCard';
 import ShieldLoader from '../components/ShieldLoader';
+import PageHeader from '../components/PageHeader';
+import ErrorState from '../components/ErrorState';
+import { friendlyError, isAbort } from '../api/errors';
 import { ApiError } from '../api/client';
 import { getDataset, getIngestedClaimsPage, type DatasetResponse } from '../api/claims';
 import { loadCardContext, toClaimCardData, type CardContext, type ClaimCardData, type ClaimStatus } from '../api/claimCards';
@@ -77,6 +80,7 @@ export default function Claims({ onNavigate }: ClaimsProps) {
   const [undoing, setUndoing] = useState(false);
   const [loaded, setLoaded] = useState<LoadedClaims | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const [filter, setFilter] = useState<Filter>('all');
   // Opens on the claims a reviewer still has to decide; the chip again shows every claim.
   const [workflowFilter, setWorkflowFilter] = useState<WorkflowState | null>('PENDING_REVIEW');
@@ -85,6 +89,7 @@ export default function Claims({ onNavigate }: ClaimsProps) {
 
   useEffect(() => {
     const controller = new AbortController();
+    setError(null);
     const loadRest = async (first: LoadedClaims) => {
       let cursor = first.nextCursor;
       while (cursor && !controller.signal.aborted) {
@@ -98,11 +103,11 @@ export default function Claims({ onNavigate }: ClaimsProps) {
     loadClaims(controller.signal)
       .then((first) => { setLoaded(first); return loadRest(first); })
       .catch((cause: unknown) => {
-        if (cause instanceof DOMException && cause.name === 'AbortError') return;
-        setError(cause instanceof ApiError ? cause.message : 'The claims service is unavailable.');
+        if (isAbort(cause)) return;
+        setError(friendlyError(cause, 'The claims service is unavailable.'));
       });
     return () => controller.abort();
-  }, []);
+  }, [attempt]);
 
   const cards = useMemo(() => loaded?.cards ?? [], [loaded]);
   const providers = useMemo(
@@ -150,21 +155,20 @@ export default function Claims({ onNavigate }: ClaimsProps) {
 
   return (
     <div className="claims-page">
-      <header className="claims-page-header">
-        <div>
-          <h1>Claims</h1>
-          <p>
-            {loaded
-              ? loaded.nextCursor
-                ? `${visible.length} of ${cards.length} claims loaded so far (${loaded.total} in all) from ${loaded.source}…`
-                : `${visible.length} of ${cards.length} claims from ${loaded.source}`
-              : error ? 'Claims could not be loaded' : 'Loading claims…'}
-          </p>
-        </div>
-        <button type="button" className="claims-page-primary" onClick={() => onNavigate('ingest')}>
-          Ingest claims
-        </button>
-      </header>
+      <PageHeader
+        eyebrow="Review queue"
+        title="Claims"
+        description={loaded
+          ? loaded.nextCursor
+            ? `${visible.length} of ${cards.length} claims loaded so far (${loaded.total} in all) from ${loaded.source}…`
+            : `${visible.length} of ${cards.length} claims from ${loaded.source}`
+          : error ? 'Claims could not be loaded' : 'Loading claims…'}
+        actions={(
+          <button type="button" className="claims-page-primary" onClick={() => onNavigate('ingest')}>
+            Ingest claims
+          </button>
+        )}
+      />
 
       {approvalNotice && (
         <div className="claim-approval-notice" role="status">
@@ -218,7 +222,7 @@ export default function Claims({ onNavigate }: ClaimsProps) {
       </div>
 
       {error ? (
-        <p className="claims-page-message" role="alert">{error}</p>
+        <ErrorState title="Claims unavailable" message={error} onRetry={() => setAttempt((n) => n + 1)} />
       ) : !loaded ? (
         <ShieldLoader label="Loading claims…" />
       ) : visible.length === 0 ? (

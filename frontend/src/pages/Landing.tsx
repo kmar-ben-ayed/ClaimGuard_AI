@@ -1,157 +1,351 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import type { PointerEvent as ReactPointerEvent, ReactNode } from 'react';
 import Sentinel from '../components/Sentinel';
+import BrandLogo from '../components/BrandLogo';
+import ThemeToggle from '../components/ThemeToggle';
 import type { SentinelState } from '../components/Sentinel';
+import '../styles/landing.css';
 
 interface LandingProps {
   onEnterApp: () => void;
+  theme: 'light' | 'dark';
+  onToggleTheme: () => void;
 }
 
-const WORKFLOW_STEPS = [
-  { id: 1, label: 'Claim received', detail: 'Structured claim data' },
-  { id: 2, label: 'Rules evaluated', detail: 'Deterministic outcomes' },
-  { id: 3, label: 'Evidence inspected', detail: 'Source paths preserved' },
-  { id: 4, label: 'Reviewer decides', detail: 'Action recorded to audit' },
-];
 
-const FEATURES = [
-  {
-    icon: (
-      <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
-        <rect x="2" y="3" width="16" height="14" rx="2" stroke="var(--accent-ink)" strokeWidth="1.5" />
-        <path d="M6 8h8M6 12h5" stroke="var(--accent-ink)" strokeWidth="1.5" strokeLinecap="round" />
-      </svg>
-    ),
-    title: 'Deterministic Rules',
-    desc: 'A rule engine that always returns the same result for the same input. No probabilistic decisions. The engine is authoritative.',
-    tag: 'AUTHORITATIVE',
-    tone: 'review' as const,
-  },
-  {
-    icon: (
-      <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
-        <circle cx="10" cy="10" r="7" stroke="var(--status-pass)" strokeWidth="1.5" />
-        <path d="M10 6v4l3 2" stroke="var(--status-pass)" strokeWidth="1.5" strokeLinecap="round" />
-      </svg>
-    ),
-    title: 'Grounded AI',
-    desc: 'AI explanations are anchored to deterministic findings and extracted evidence. The AI never decides — it explains.',
-    tag: 'EXPLAINABLE',
-    tone: 'pass' as const,
-  },
-  {
-    icon: (
-      <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
-        <circle cx="10" cy="7" r="3" stroke="var(--status-uta)" strokeWidth="1.5" />
-        <path d="M4 17c0-3.3 2.7-6 6-6s6 2.7 6 6" stroke="var(--status-uta)" strokeWidth="1.5" strokeLinecap="round" />
-      </svg>
-    ),
-    title: 'Human Oversight',
-    desc: 'Findings that need a person go to structured human review. Reviewers confirm, dismiss with a reason, or request information.',
-    tag: 'HUMAN-IN-LOOP',
-    tone: 'uta' as const,
-  },
-  {
-    icon: (
-      <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
-        <path d="M10 2l2 6h6l-5 3.6 2 6-5-3.6-5 3.6 2-6L2 8h6l2-6z" stroke="var(--accent-ink)" strokeWidth="1.5" strokeLinejoin="round" />
-      </svg>
-    ),
-    title: 'Auditability',
-    desc: 'Every system action and human decision is recorded in a cryptographically-chained audit log. Nothing is lost.',
-    tag: 'TRACEABLE',
-    tone: 'review' as const,
-  },
-];
+/* This page is a showcase, shown before sign-in: it describes how ClaimGuard works and holds no
+   data (no rule list, counts, versions or claims). The live rules are on Policy & rules.
+   Every example on it is an illustration built from synthetic values. */
 
-/* Pills used to derive their tint by appending an alpha pair to a hex string
-   (`${color}14`). That silently broke the moment the colours became tokens —
-   `var(--status-uta)14` is not a colour — so the pills lost their fill and
-   border entirely. Explicit tokens instead. */
-const TONE = {
+type Tone = 'pass' | 'fail' | 'uta' | 'review' | 'na';
+
+/* Explicit tokens per tone. Pills once derived their tint by appending an
+   alpha pair to a hex string, which broke as soon as colours became tokens. */
+const TONE: Record<Tone, { ink: string; bg: string; border: string; hue: string }> = {
   pass: { ink: 'var(--status-pass-ink)', bg: 'var(--status-pass-bg)', border: 'var(--status-pass-border)', hue: 'var(--status-pass)' },
   uta: { ink: 'var(--status-uta-ink)', bg: 'var(--status-uta-bg)', border: 'var(--status-uta-border)', hue: 'var(--status-uta)' },
   fail: { ink: 'var(--status-fail-ink)', bg: 'var(--status-fail-bg)', border: 'var(--status-fail-border)', hue: 'var(--status-fail)' },
   review: { ink: 'var(--accent-subtle-ink)', bg: 'var(--accent-subtle)', border: 'var(--status-review-border)', hue: 'var(--status-review)' },
-  na: { ink: 'var(--status-na-ink)', bg: 'var(--status-na-bg)', border: 'var(--status-na-border)', hue: 'var(--status-na)' },
-} as const;
+  na: { ink: 'var(--text-secondary)', bg: 'var(--status-na-bg)', border: 'var(--status-na-border)', hue: 'var(--text-tertiary)' },
+};
 
-/* This page is a showcase, shown before sign-in: it describes how ClaimGuard works and holds no
-   data (no rule list, counts, versions or claims). The live rules are on Policy & Rules. */
+const NAV_LINKS = [
+  { id: 'top', label: 'Overview' },
+  { id: 'principles', label: 'Principles' },
+  { id: 'workflow', label: 'Workflow' },
+  { id: 'trust', label: 'Uncertainty' },
+  { id: 'oversight', label: 'Oversight' },
+];
 
-/* An illustrative review, not a real claim: the kinds of checks and the four outcomes. */
-const EXAMPLE_CHECKS = [
-  { name: 'Required claim information', status: 'PASS', color: 'var(--status-pass-ink)', dot: 'var(--status-pass)' },
-  { name: 'Authorization reference', status: 'FAIL', color: 'var(--status-fail-ink)', dot: 'var(--status-fail)' },
-  { name: 'Authorization record', status: 'UNABLE TO ASSESS', color: 'var(--status-uta-ink)', dot: 'var(--status-uta)' },
-  { name: 'Supporting document', status: 'NOT APPLICABLE', color: 'var(--text-secondary)', dot: 'var(--text-tertiary)' },
+const Icon = {
+  rules: (color: string) => (
+    <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <rect x="2" y="3" width="16" height="14" rx="2" stroke={color} strokeWidth="1.5" />
+      <path d="M6 8h8M6 12h5" stroke={color} strokeWidth="1.5" strokeLinecap="round" />
+    </svg>
+  ),
+  ai: (color: string) => (
+    <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <path d="M4 5.5A2.5 2.5 0 016.5 3h7A2.5 2.5 0 0116 5.5v5a2.5 2.5 0 01-2.5 2.5H9l-3.5 3v-3A2.5 2.5 0 014 10.5v-5z" stroke={color} strokeWidth="1.5" strokeLinejoin="round" />
+      <path d="M7.5 7.5h5M7.5 10h3" stroke={color} strokeWidth="1.5" strokeLinecap="round" />
+    </svg>
+  ),
+  human: (color: string) => (
+    <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <circle cx="10" cy="7" r="3" stroke={color} strokeWidth="1.5" />
+      <path d="M4 17c0-3.3 2.7-6 6-6s6 2.7 6 6" stroke={color} strokeWidth="1.5" strokeLinecap="round" />
+    </svg>
+  ),
+  audit: (color: string) => (
+    <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <rect x="3" y="8.5" width="14" height="9" rx="2" stroke={color} strokeWidth="1.5" />
+      <path d="M6.5 8.5V6a3.5 3.5 0 017 0v2.5" stroke={color} strokeWidth="1.5" strokeLinecap="round" />
+      <path d="M10 12v2" stroke={color} strokeWidth="1.5" strokeLinecap="round" />
+    </svg>
+  ),
+};
+
+const TRIAD: { label: string; desc: string; tone: Tone; icon: (c: string) => ReactNode }[] = [
+  { label: 'Rules decide', desc: 'Deterministic engine', tone: 'review', icon: Icon.rules },
+  { label: 'AI explains', desc: 'Grounded in evidence', tone: 'pass', icon: Icon.ai },
+  { label: 'Humans approve', desc: 'Every decision audited', tone: 'uta', icon: Icon.human },
+];
+
+const FEATURES: { title: string; desc: string; tag: string; tone: Tone; icon: (c: string) => ReactNode }[] = [
+  {
+    title: 'Deterministic rules',
+    desc: 'Payer rules run as versioned data in one engine that always returns the same result for the same input. The engine is authoritative.',
+    tag: 'Authoritative',
+    tone: 'review',
+    icon: Icon.rules,
+  },
+  {
+    title: 'Grounded AI',
+    desc: 'Explanations are anchored to the rule result and the extracted evidence, then checked before they are shown. The AI never decides; it explains.',
+    tag: 'Explainable',
+    tone: 'pass',
+    icon: Icon.ai,
+  },
+  {
+    title: 'Human oversight',
+    desc: 'Uncertain or high-severity findings go to structured human review. Reviewers confirm, dismiss with a reason, or request information.',
+    tag: 'Human-in-the-loop',
+    tone: 'uta',
+    icon: Icon.human,
+  },
+  {
+    title: 'Auditability',
+    desc: 'Every system action and human decision lands in a hash-chained, tamper-evident audit log. Nothing is silently changed or lost.',
+    tag: 'Traceable',
+    tone: 'review',
+    icon: Icon.audit,
+  },
+];
+
+const WORKFLOW_STEPS = [
+  { who: 'Ingestion', label: 'Claim received', detail: 'FHIR, CSV or JSONL is normalised into one structured claim.' },
+  { who: 'Rule engine', label: 'Rules evaluated', detail: 'Each payer rule returns a deterministic outcome and severity.' },
+  { who: 'Evidence + AI', label: 'Evidence inspected', detail: 'Source paths are preserved and the AI explains what it found.' },
+  { who: 'Reviewer', label: 'Reviewer decides', detail: 'A person takes the decision, which is recorded to the audit log.' },
+];
+
+const UNCERTAINTY_STATES: { status: string; sentinel: SentinelState; tone: Tone; desc: string }[] = [
+  { status: 'Pass', sentinel: 'pass', tone: 'pass', desc: 'All evidence present. Rule requirements met.' },
+  { status: 'Fail', sentinel: 'fail', tone: 'fail', desc: 'Evidence confirms rule requirements are not met.' },
+  { status: 'Unable to assess', sentinel: 'uncertain', tone: 'uta', desc: 'Required evidence is absent. Assessment withheld.' },
+  { status: 'Not applicable', sentinel: 'idle', tone: 'na', desc: 'The rule does not apply to this claim type.' },
+];
+
+/* An illustrative review, not a real claim: one check for each of the four outcomes. */
+const EXAMPLE_CHECKS: { name: string; status: string; tone: Tone }[] = [
+  { name: 'Required claim information', status: 'Pass', tone: 'pass' },
+  { name: 'Authorization reference', status: 'Fail', tone: 'fail' },
+  { name: 'Authorization record', status: 'Unable to assess', tone: 'uta' },
+  { name: 'Supporting document', status: 'Not applicable', tone: 'na' },
 ];
 
 const REVIEW_ACTIONS = ['Confirm', 'Dismiss with reason', 'Request information', 'Correct and re-check'];
 
-const UNCERTAINTY_STATES = [
-  {
-    status: 'PASS',
-    sentinelState: 'pass' as SentinelState,
-    color: 'var(--status-pass-ink)',
-    dot: 'var(--status-pass)',
-    desc: 'All evidence present. Rule requirements met.',
-  },
-  {
-    status: 'FAIL',
-    sentinelState: 'fail' as SentinelState,
-    color: 'var(--status-fail-ink)',
-    dot: 'var(--status-fail)',
-    desc: 'Evidence confirms rule requirements are not met.',
-  },
-  {
-    status: 'UNABLE TO ASSESS',
-    sentinelState: 'uncertain' as SentinelState,
-    color: 'var(--status-uta-ink)',
-    dot: 'var(--status-uta)',
-    desc: 'Required evidence is absent. Assessment withheld.',
-  },
-  {
-    status: 'NOT APPLICABLE',
-    sentinelState: 'idle' as SentinelState,
-    color: 'var(--text-secondary)',
-    dot: 'var(--text-tertiary)',
-    desc: 'Rule does not apply to this claim type.',
-  },
-];
+const prefersReducedMotion = () =>
+  typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-const NAV_LINKS = [
-  { id: 'top', label: 'Home' },
-  { id: 'principles', label: 'Principles' },
-  { id: 'workflow', label: 'Workflow' },
-  { id: 'trust', label: 'Trust' },
-  { id: 'oversight', label: 'Oversight' },
-];
+function ArrowIcon({ size = 14 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path d="M3 8h10M9 4l4 4-4 4" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
 
-/* Reviewer avatars. Solid fills rather than gradients: white initials on the
-   bright end of a cyan gradient land around 1.3:1, which is unreadable. */
-const AVATARS = [
-  { initials: 'MA', fill: 'var(--accent)' },
-  { initials: 'JP', fill: 'var(--status-review-ink)' },
-  { initials: 'SC', fill: 'var(--status-pass-ink)' },
-];
+function Chip({ tone, children }: { tone: Tone | 'review'; children: ReactNode }) {
+  return <span className={`landing-chip is-${tone}`}>{children}</span>;
+}
 
-export default function Landing({ onEnterApp }: LandingProps) {
+const AI_TEXT =
+  'The procedure on line 1 requires prior authorization, but no authorization reference was submitted with the claim.';
+
+/* Phases of the live example: 0 scanning → 1 rule fails → 2 AI explains → 3 reviewer confirms → 4 sealed. */
+const PHASE_MS = [1700, 1300, 0, 1500, 3400];
+const TYPE_MS = 22;
+
+function stepState(step: number, phase: number) {
+  if (phase > step) return 'is-done';
+  if (phase === step) return 'is-active';
+  return 'is-pending';
+}
+
+/* The hero illustration plays itself: it shows the product's whole idea in about ten seconds,
+   then loops. It pauses while hovered (so it can be read), while off screen, and it stays on
+   its final frame for people who ask for reduced motion. */
+function HeroDemo() {
+  const reduced = prefersReducedMotion();
+  const [phase, setPhase] = useState(reduced ? 4 : 0);
+  const [typed, setTyped] = useState(reduced ? AI_TEXT.length : 0);
+  const [hovered, setHovered] = useState(false);
+  const [onScreen, setOnScreen] = useState(true);
+  const ref = useRef<HTMLElement>(null);
+  const paused = reduced || hovered || !onScreen;
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || !('IntersectionObserver' in window)) return;
+    const io = new IntersectionObserver(([e]) => setOnScreen(e.isIntersecting), { threshold: 0.2 });
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (paused) return;
+    if (phase === 2) {
+      if (typed < AI_TEXT.length) {
+        const t = window.setTimeout(() => setTyped(n => Math.min(AI_TEXT.length, n + 2)), TYPE_MS);
+        return () => window.clearTimeout(t);
+      }
+      const t = window.setTimeout(() => setPhase(3), 700);
+      return () => window.clearTimeout(t);
+    }
+    const t = window.setTimeout(() => {
+      if (phase === 4) {
+        setTyped(0);
+        setPhase(0);
+      } else {
+        setPhase(phase + 1);
+      }
+    }, PHASE_MS[phase]);
+    return () => window.clearTimeout(t);
+  }, [phase, typed, paused]);
+
+  const sealed = phase === 4;
+
+  return (
+    <figure
+      ref={ref}
+      className="landing-hero-visual"
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+    >
+      <div className={`sc-glass-card landing-demo phase-${phase}`}>
+        <div className="landing-demo-beam" aria-hidden="true" />
+        <div className="landing-demo-head">
+          <div className="landing-demo-id">
+            <Sentinel state={sealed ? 'pass' : phase === 0 ? 'scanning' : 'review'} size={40} />
+            <div>
+              <div className="landing-kicker">Example finding</div>
+              <div className="landing-demo-title">Claim CLM-0042 · line 1</div>
+            </div>
+          </div>
+          <span className="landing-demo-status" key={sealed ? 'sealed' : phase === 0 ? 'scan' : 'review'}>
+            {sealed ? <Chip tone="pass">Confirmed</Chip> : phase === 0 ? <Chip tone="na">Checking…</Chip> : <Chip tone="review">Needs review</Chip>}
+          </span>
+        </div>
+
+        <ol className="landing-demo-steps">
+          <li className={`landing-demo-step ${stepState(0, phase === 0 ? 0 : 1)}`}>
+            <span className="landing-demo-num" aria-hidden="true">1</span>
+            <div>
+              <div className="landing-demo-label">
+                <span>Rule: Authorization reference</span>
+                {phase === 0 ? <span className="landing-demo-wait" aria-hidden="true"><i /><i /><i /></span> : <span className="landing-pop"><Chip tone="fail">Fail</Chip></span>}
+              </div>
+              <div className="landing-code">
+                /lines/0/authorization_id <span className="is-op">=</span> <span className="is-null">null</span>
+              </div>
+            </div>
+          </li>
+          <li className={`landing-demo-step ${stepState(2, phase < 2 ? 1 : phase)}`}>
+            <span className="landing-demo-num" aria-hidden="true">2</span>
+            <div>
+              <div className="landing-demo-label">AI explanation · checked against evidence</div>
+              <blockquote className="landing-quote">
+                <span className="landing-quote-ghost" aria-hidden="true">{AI_TEXT}</span>
+                <span className="landing-quote-typed">
+                  {AI_TEXT.slice(0, typed)}
+                  {phase === 2 && <span className="landing-caret" aria-hidden="true" />}
+                </span>
+              </blockquote>
+            </div>
+          </li>
+          <li className={`landing-demo-step ${stepState(3, phase < 3 ? 2 : phase)}`}>
+            <span className="landing-demo-num" aria-hidden="true">3</span>
+            <div>
+              <div className="landing-demo-label">Reviewer decides</div>
+              <div className="landing-actions" aria-label="Reviewer actions (illustration)">
+                <span className={`landing-action${phase >= 3 ? ' is-primary' : ''}${phase === 3 ? ' is-pressing' : ''}`}>Confirm</span>
+                <span className="landing-action">Dismiss</span>
+                <span className="landing-action">Request info</span>
+              </div>
+            </div>
+          </li>
+        </ol>
+
+        <div className={`landing-demo-foot${sealed ? ' is-sealed' : ''}`}>
+          <svg width="14" height="14" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <rect x="3" y="8.5" width="14" height="9" rx="2" stroke="currentColor" strokeWidth="1.5" />
+            <path className="landing-lock-shackle" d="M6.5 8.5V6a3.5 3.5 0 017 0v2.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+          </svg>
+          {sealed ? (
+            <span className="landing-pop">
+              Recorded to the audit chain · <code>#a41f…9c</code>
+            </span>
+          ) : (
+            <span>Awaiting reviewer decision…</span>
+          )}
+        </div>
+      </div>
+      <figcaption className="landing-caption">
+        Illustration with synthetic data{reduced ? '' : hovered ? ' · paused' : ' · hover to pause'}
+      </figcaption>
+    </figure>
+  );
+}
+
+export default function Landing({ onEnterApp, theme, onToggleTheme }: LandingProps) {
   const [activeNav, setActiveNav] = useState('top');
-  const activeStep = 2;
+
+  /* Scroll-spy: keep the pill nav in sync with what is on screen, not only with the last click. */
+  useEffect(() => {
+    const sections = NAV_LINKS.map(l => document.getElementById(l.id)).filter((el): el is HTMLElement => !!el);
+    if (!('IntersectionObserver' in window) || sections.length === 0) return;
+    const observer = new IntersectionObserver(
+      entries => {
+        const visible = entries.filter(e => e.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
+        if (visible[0]) setActiveNav(visible[0].target.id);
+      },
+      { rootMargin: '-45% 0px -50% 0px' },
+    );
+    sections.forEach(s => observer.observe(s));
+    return () => observer.disconnect();
+  }, []);
+
+  /* Scroll reveal: sections rise in once as they enter the viewport. Skipped entirely
+     (content simply shown) when the user prefers reduced motion. */
+  const [revealReady, setRevealReady] = useState(false);
+  useEffect(() => {
+    if (prefersReducedMotion() || !('IntersectionObserver' in window)) return;
+    setRevealReady(true);
+    const els = document.querySelectorAll<HTMLElement>('.landing-shell [data-reveal]');
+    const io = new IntersectionObserver(
+      entries => entries.forEach(e => {
+        if (e.isIntersecting) {
+          e.target.classList.add('is-in');
+          io.unobserve(e.target);
+        }
+      }),
+      { rootMargin: '0px 0px -12% 0px', threshold: 0.12 },
+    );
+    els.forEach(el => io.observe(el));
+    return () => io.disconnect();
+  }, []);
+
+  /* Spotlight: cards marked .landing-spot glow softly under the pointer. */
+  const onPointerMove = (e: ReactPointerEvent) => {
+    if (e.pointerType !== 'mouse') return;
+    const card = (e.target as HTMLElement).closest<HTMLElement>('.landing-spot');
+    if (!card) return;
+    const r = card.getBoundingClientRect();
+    card.style.setProperty('--mx', `${e.clientX - r.left}px`);
+    card.style.setProperty('--my', `${e.clientY - r.top}px`);
+  };
 
   const scrollTo = (id: string) => {
     setActiveNav(id);
-    document.getElementById(id)?.scrollIntoView({ behavior: 'smooth' });
+    const target = document.getElementById(id);
+    if (!target) return;
+    target.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'start' });
+    // Move focus with the scroll so keyboard and screen-reader users land in the section too.
+    target.setAttribute('tabindex', '-1');
+    target.focus({ preventScroll: true });
   };
 
   return (
-    <div
-      className="landing-shell sc-canvas"
-      style={{ minHeight: '100vh', color: 'var(--text-primary)', fontFamily: 'var(--font-sans)' }}
-    >
-      {/* ── Ambient background: watermark + fluid ribbon ─────────────────── */}
+    <div className={`landing-shell sc-canvas${revealReady ? ' has-reveal' : ''}`} onPointerMove={onPointerMove}>
+      <a className="landing-skip" href="#top" onClick={e => { e.preventDefault(); scrollTo('top'); }}>
+        Skip to content
+      </a>
+
+      {/* Ambient background: fluid ribbon only. The old "FUTURE MEDICINE" watermark sat
+          behind the hero copy and lowered its contrast without saying anything about the product. */}
       <div className="sc-bg" aria-hidden="true">
-        <div className="sc-watermark">FUTURE MEDICINE</div>
         <svg className="sc-ribbon" viewBox="0 0 100 100" preserveAspectRatio="none">
           <path d="M0,80 Q30,40 50,70 T100,30 L100,100 L0,100 Z" fill="url(#cg-landing-ribbon)" />
           <defs>
@@ -163,981 +357,261 @@ export default function Landing({ onEnterApp }: LandingProps) {
           </defs>
         </svg>
       </div>
-
-      {/* Viewport frame */}
       <div className="sc-frame" aria-hidden="true" />
 
       {/* ── Nav ──────────────────────────────────────────────────────────── */}
-      <nav
-        className="landing-nav"
-        style={{
-          position: 'sticky',
-          top: 0,
-          zIndex: 50,
-          height: 68,
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: 16,
-          background: 'var(--topbar-bg)',
-          backdropFilter: 'blur(14px)',
-          WebkitBackdropFilter: 'blur(14px)',
-          borderBottom: '1px solid var(--border)',
-        }}
-      >
-        {/* Logo */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <div
-            style={{
-              width: 30,
-              height: 30,
-              borderRadius: 9,
-              background: 'var(--text-primary)',
-              padding: 5,
-              display: 'grid',
-              gridTemplateColumns: '1fr 1fr',
-              gap: 3,
-              boxShadow: '0 4px 12px rgba(15,23,42,0.18)',
-            }}
-          >
-            <span style={{ background: 'linear-gradient(135deg,#00f2fe,#4facfe)', borderRadius: 3 }} />
-            <span style={{ background: '#4facfe', borderRadius: 3 }} />
-            <span style={{ background: 'var(--status-pass)', borderRadius: 3 }} />
-            <span style={{ background: 'var(--card-bg)', borderRadius: 3 }} />
-          </div>
-          <div style={{ lineHeight: 1.05 }}>
-            <span style={{ fontWeight: 800, fontSize: '1rem', letterSpacing: '-0.03em', display: 'block' }}>
-              ClaimGuard
-            </span>
-            <span
-              style={{
-                fontSize: '0.5625rem',
-                letterSpacing: '0.2em',
-                textTransform: 'uppercase',
-                color: 'var(--text-secondary)',
-                fontWeight: 600,
-              }}
-            >
-              AI Analytics
-            </span>
-          </div>
-        </div>
+      <header className="landing-nav">
+        <button type="button" className="landing-brand" onClick={() => scrollTo('top')} aria-label="ClaimGuard, back to top">
+          <BrandLogo />
+        </button>
 
-        {/* Floating pill navigation */}
-        <div className="sc-pill-nav landing-pill-nav">
+        <nav className="sc-pill-nav landing-pill-nav" aria-label="Page sections">
           {NAV_LINKS.map(link => (
             <button
               key={link.id}
-              className={`sc-pill-link${activeNav === link.id ? ' active' : ''}`}
+              type="button"
+              className="sc-pill-link"
+              aria-current={activeNav === link.id ? 'true' : undefined}
               onClick={() => scrollTo(link.id)}
             >
               {link.label}
             </button>
           ))}
-        </div>
+        </nav>
 
-        {/* Actions */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <button
-            className="landing-nav-signin"
-            onClick={onEnterApp}
-            style={{
-              background: 'transparent',
-              border: '1px solid var(--border)',
-              borderRadius: 999,
-              padding: '8px 16px',
-              color: 'var(--text-secondary)',
-              fontSize: '0.8125rem',
-              cursor: 'pointer',
-              fontFamily: 'inherit',
-              fontWeight: 600,
-            }}
-          >
-            Sign in
-          </button>
-          <button className="sc-cta" onClick={onEnterApp}>
+        <div className="landing-nav-actions">
+          <ThemeToggle theme={theme} onToggle={onToggleTheme} />
+
+          {/* One clear action. "Sign in" and "Open Workspace" used to sit side by side and did the same thing. */}
+          <button type="button" className="sc-cta landing-nav-cta" onClick={onEnterApp}>
             <span className="sc-cta-orb">
-              <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
-                <path d="M4 12L12 4M12 4H6M12 4v6" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-              </svg>
+              <ArrowIcon />
             </span>
-            <span>Open Workspace</span>
-            <span className="sc-cta-chevrons">&gt;&gt;&gt;</span>
+            <span>Sign in</span>
           </button>
         </div>
-      </nav>
+      </header>
 
-      {/* ── Hero ─────────────────────────────────────────────────────────── */}
-      <section id="top" style={{ maxWidth: 1200, margin: '0 auto' }} className="landing-hero">
-        <div style={{ display: 'grid', alignItems: 'start' }} className="landing-hero-grid">
-          {/* Left: headline + copy + CTAs */}
-          <div style={{ animation: 'fade-in-up 0.6s ease-out both' }}>
-            <span className="sc-eyebrow" style={{ marginBottom: 26 }}>
-              <span className="sc-dot" />
-              Claims operations · Evidence-led review
-              <span className="sc-dot" />
-            </span>
+      <main>
+        {/* ── Hero ─────────────────────────────────────────────────────────── */}
+        <section id="top" className="landing-hero" aria-labelledby="landing-title">
+          <div className="landing-hero-grid">
+            <div className="landing-hero-copy">
+              <span className="sc-eyebrow">Healthcare claim pre-validation</span>
 
-            <h1
-              className="sc-title-caps"
-              style={{
-                fontSize: 'clamp(2.1rem, 4.4vw, 3.4rem)',
-                lineHeight: 1.08,
-                marginBottom: 24,
-                textShadow: '0 0 44px rgba(0,242,254,0.22)',
-              }}
-            >
-              Make every{' '}
-              <span className="sc-inline-pill" aria-hidden="true">
-                <span className="sc-avatar-stack">
-                  {AVATARS.map(a => (
-                    <span key={a.initials} className="sc-avatar-fallback" style={{ background: a.fill }}>
-                      {a.initials}
-                    </span>
-                  ))}
-                </span>
-                <span
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    width: 30,
-                    height: 30,
-                    borderRadius: '50%',
-                    background: 'linear-gradient(135deg, #00f2fe, #4facfe)',
-                    color: 'var(--text-primary)',
-                  }}
-                >
-                  <svg width="15" height="15" viewBox="0 0 20 20" fill="none">
-                    <path d="M10 2l6 2.2v5.3c0 3.6-2.5 6.6-6 7.5-3.5-.9-6-3.9-6-7.5V4.2L10 2z" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" />
-                    <path d="M7.2 10l1.9 1.9L13 8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-                  </svg>
-                </span>
-              </span>
-              claim finding inspectable.
-            </h1>
+              <h1 id="landing-title" className="sc-title-caps landing-title">
+                Make every claim finding <span className="landing-title-accent" data-text="inspectable.">inspectable.</span>
+              </h1>
 
-            <div
-              style={{
-                display: 'flex',
-                gap: 26,
-                alignItems: 'center',
-                flexWrap: 'wrap',
-                marginBottom: 30,
-              }}
-            >
-              <p
-                style={{
-                  fontSize: '1.0625rem',
-                  lineHeight: 1.7,
-                  color: 'var(--text-secondary)',
-                  maxWidth: 440,
-                  letterSpacing: '-0.01em',
-                  margin: 0,
-                }}
-              >
-                Rules determine the outcome. Source evidence shows why. AI helps explain the finding,
-                while the reviewer keeps the decision.
+              <p className="landing-lede">
+                ClaimGuard pre-validates healthcare claims before they are submitted. It reads FHIR, CSV
+                and JSONL claim packages, runs them against your payer rules, and shows exactly which
+                field, document or rule caused each finding, so a reviewer can see why and decide.
               </p>
 
-              {/* Rotating circular badge */}
-              <div
-                className="sc-spin-badge"
-                style={{ width: 116, height: 116, flexShrink: 0 }}
-                onClick={onEnterApp}
-                role="button"
-                tabIndex={0}
-                onKeyDown={e => e.key === 'Enter' && onEnterApp()}
-                aria-label="Open workspace"
-              >
-                <svg className="sc-spin-ring" viewBox="0 0 100 100">
-                  <defs>
-                    <path id="cg-spin-path" d="M 50,50 m -37,0 a 37,37 0 1,1 74,0 a 37,37 0 1,1 -74,0" />
-                  </defs>
-                  <text
-                    style={{
-                      fontSize: '8.5px',
-                      fontWeight: 700,
-                      letterSpacing: '2.6px',
-                      fill: 'var(--text-secondary)',
-                    }}
-                  >
-                    <textPath href="#cg-spin-path">
-                      DETERMINISTIC • EXPLAINABLE • AUDITABLE •
-                    </textPath>
-                  </text>
-                </svg>
-                <span
-                  style={{
-                    position: 'relative',
-                    zIndex: 1,
-                    width: 44,
-                    height: 44,
-                    borderRadius: '50%',
-                    background: 'var(--text-primary)',
-                    color: 'var(--card-bg)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    transition: 'transform 0.3s ease',
-                  }}
-                >
-                  <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-                    <path d="M12 4L4 12M4 12h6M4 12V6" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-                  </svg>
-                </span>
-              </div>
-            </div>
+              <ul className="landing-triad" aria-label="How decisions are made">
+                {TRIAD.map(t => (
+                  <li key={t.label} className="landing-spot">
+                    <span className="landing-triad-head">
+                      <span className="landing-triad-icon" style={{ background: TONE[t.tone].bg }}>
+                        {t.icon(TONE[t.tone].hue)}
+                      </span>
+                      {t.label}
+                    </span>
+                    <span className="landing-triad-desc">{t.desc}</span>
+                  </li>
+                ))}
+              </ul>
 
-            {/* Sub-CTA tag */}
-            <div
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 10,
-                background: 'color-mix(in srgb, var(--accent) 10%, transparent)',
-                border: '1px solid color-mix(in srgb, var(--accent) 24%, transparent)',
-                padding: '9px 16px 9px 10px',
-                borderRadius: 999,
-                marginBottom: 28,
-                maxWidth: '100%',
-              }}
-            >
-              <span
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  width: 22,
-                  height: 22,
-                  borderRadius: '50%',
-                  background: 'var(--accent)',
-                  color: 'var(--card-bg)',
-                  flexShrink: 0,
-                }}
-              >
-                <svg width="12" height="12" viewBox="0 0 16 16" fill="none">
+              <div className="landing-cta-row">
+                <button type="button" className="sc-cta" onClick={onEnterApp}>
+                  <span className="sc-cta-orb">
+                    <ArrowIcon />
+                  </span>
+                  <span>Open review workspace</span>
+                  <span className="sc-cta-chevrons" aria-hidden="true">&gt;&gt;&gt;</span>
+                </button>
+                <button type="button" className="landing-ghost-btn" onClick={() => scrollTo('workflow')}>
+                  See how it works
+                </button>
+              </div>
+
+              <p className="landing-disclaimer">
+                <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
                   <circle cx="8" cy="8" r="6.2" stroke="currentColor" strokeWidth="1.5" />
                   <path d="M8 7.2v3.4M8 5.2v.6" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
                 </svg>
-              </span>
-              <span style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--accent)' }}>
-                Every outcome linked to the evidence behind it
-              </span>
-            </div>
-
-            {/* CTAs */}
-            <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
-              <button className="sc-cta" onClick={onEnterApp}>
-                <span className="sc-cta-orb">
-                  <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
-                    <path d="M3 8h10M9 4l4 4-4 4" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-                  </svg>
-                </span>
-                <span>Open Review Workspace</span>
-                <span className="sc-cta-chevrons">&gt;&gt;&gt;</span>
-              </button>
-              <button
-                onClick={() => scrollTo('review-example')}
-                style={{
-                  background: 'var(--card-bg)',
-                  border: '1px solid var(--border)',
-                  borderRadius: 999,
-                  padding: '13px 24px',
-                  color: 'var(--text-primary)',
-                  fontSize: '0.875rem',
-                  cursor: 'pointer',
-                  fontFamily: 'inherit',
-                  fontWeight: 600,
-                  backdropFilter: 'blur(12px)',
-                }}
-              >
-                Explore how it works
-              </button>
-            </div>
-
-            {/* Trust indicators */}
-            <div
-              style={{
-                display: 'flex',
-                gap: 26,
-                marginTop: 34,
-                paddingTop: 22,
-                borderTop: '1px solid var(--border)',
-                flexWrap: 'wrap',
-              }}
-            >
-              {[
-                { label: 'Deterministic', icon: '◆', desc: 'Rule engine' },
-                { label: 'Grounded', icon: '◎', desc: 'AI explanations' },
-                { label: 'Auditable', icon: '▣', desc: 'Every decision' },
-              ].map(t => (
-                <div key={t.label} style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                    <span style={{ color: 'var(--accent)', fontSize: '0.625rem' }}>{t.icon}</span>
-                    <span style={{ fontSize: '0.8125rem', fontWeight: 700, color: 'var(--text-primary)', letterSpacing: '-0.01em' }}>
-                      {t.label}
-                    </span>
-                  </div>
-                  <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>{t.desc}</span>
-                </div>
-              ))}
-            </div>
-
-            {/* KPI glass cards */}
-            <div className="landing-kpi-grid" style={{ marginTop: 30 }}>
-              <div className="sc-glass-card" style={{ padding: 20 }}>
-                <div style={{ display: 'flex', alignItems: 'flex-start', gap: 14 }}>
-                  <div
-                    style={{
-                      width: 40,
-                      height: 40,
-                      borderRadius: 12,
-                      background: 'color-mix(in srgb, var(--accent) 12%, transparent)',
-                      color: 'var(--accent)',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      flexShrink: 0,
-                    }}
-                  >
-                    <svg width="18" height="18" viewBox="0 0 20 20" fill="none">
-                      <rect x="3" y="2" width="14" height="16" rx="2" stroke="currentColor" strokeWidth="1.5" />
-                      <path d="M6.5 7h7M6.5 10.5h7M6.5 14h4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-                    </svg>
-                  </div>
-                  <div>
-                    <div style={{ fontSize: '0.875rem', fontWeight: 800, letterSpacing: '-0.02em' }}>
-                      Rules as data
-                    </div>
-                    <p style={{ fontSize: '0.6875rem', color: 'var(--text-secondary)', margin: '4px 0 0', lineHeight: 1.5 }}>
-                      Payer rules run as versioned data in one authoritative engine, changed only with a person's confirmation.
-                    </p>
-                    <div style={{ marginTop: 10, display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                      <span className="sc-badge" style={{ fontSize: '0.5625rem', padding: '3px 9px' }}>
-                        VERSIONED
-                      </span>
-                      <span
-                        className="sc-badge"
-                        style={{
-                          fontSize: '0.625rem',
-                          padding: '3px 9px',
-                          color: 'var(--status-pass-ink)',
-                          background: 'var(--status-pass-bg)',
-                          borderColor: 'var(--status-pass-border)',
-                        }}
-                      >
-                        DETERMINISTIC
-                      </span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              <div className="sc-glass-card" style={{ padding: 20 }}>
-                <div style={{ display: 'flex', alignItems: 'flex-start', gap: 14 }}>
-                  <div
-                    style={{
-                      width: 40,
-                      height: 40,
-                      borderRadius: 12,
-                      background: 'var(--status-fail-bg)',
-                      color: 'var(--status-fail)',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      flexShrink: 0,
-                    }}
-                  >
-                    <svg width="18" height="18" viewBox="0 0 20 20" fill="none">
-                      <circle cx="10" cy="10" r="7.2" stroke="currentColor" strokeWidth="1.5" />
-                      <path d="M10 6.4v4.2M10 13.2v.4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-                    </svg>
-                  </div>
-                  <div>
-                    <div style={{ fontSize: '0.875rem', fontWeight: 800, letterSpacing: '-0.02em' }}>
-                      Explicit uncertainty
-                    </div>
-                    <p style={{ fontSize: '0.6875rem', color: 'var(--text-secondary)', margin: '4px 0 0', lineHeight: 1.5 }}>
-                      Pass, fail, unable to assess, not applicable — no forced binary answers.
-                    </p>
-                    <div style={{ marginTop: 10, display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                      <span
-                        className="sc-badge"
-                        style={{ fontSize: '0.625rem', padding: '3px 9px', color: 'var(--status-fail-ink)', background: 'var(--status-fail-bg)', borderColor: 'var(--status-fail-border)' }}
-                      >
-                        EVIDENCE-LINKED
-                      </span>
-                      <span
-                        className="sc-badge"
-                        style={{ fontSize: '0.5625rem', padding: '3px 9px', color: 'var(--status-uta-ink)', background: 'var(--status-uta-bg)', borderColor: 'var(--status-uta-border)' }}
-                      >
-                        AI TEXT CHECKED
-                      </span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* Right: claim review preview + stacked navigation */}
-          <div style={{ position: 'relative', display: 'flex', flexDirection: 'column', gap: 16 }}>
-            {/* Claim flow visualization */}
-            <div
-              id="review-example"
-              className="sc-glass-card"
-              style={{ padding: 24, width: '100%' }}
-            >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, paddingBottom: 18, borderBottom: '1px solid var(--border)' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                  <Sentinel state="review" size={40} />
-                  <div>
-                    <div style={{ fontSize: '0.6875rem', color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 3 }}>
-                      How a finding looks
-                    </div>
-                    <div style={{ fontSize: '0.875rem', fontWeight: 700, color: 'var(--text-primary)' }}>
-                      Example finding
-                    </div>
-                    <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginTop: 3 }}>
-                      Illustration · synthetic data only
-                    </div>
-                  </div>
-                </div>
-                <span
-                  style={{
-                    fontSize: '0.6875rem',
-                    fontWeight: 700,
-                    color: 'var(--status-review-ink)',
-                    background: 'var(--status-review-bg)',
-                    border: '1px solid var(--status-review-border)',
-                    borderRadius: 999,
-                    padding: '4px 10px',
-                    whiteSpace: 'nowrap',
-                  }}
-                >
-                  Needs review
-                </span>
-              </div>
-              <div style={{ padding: '18px 0' }}>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 8 }}>
-                  <div style={{ fontSize: '0.8125rem', fontWeight: 700, color: 'var(--text-primary)' }}>
-                    Authorization reference
-                  </div>
-                  <span
-                    style={{
-                      color: 'var(--status-fail-ink)',
-                      background: 'var(--status-fail-bg)',
-                      border: '1px solid var(--status-fail-border)',
-                      borderRadius: 6,
-                      padding: '3px 8px',
-                      fontFamily: 'var(--font-mono)',
-                      fontSize: '0.625rem',
-                      fontWeight: 700,
-                    }}
-                  >
-                    FAIL
-                  </span>
-                </div>
-                <p style={{ fontSize: '0.8125rem', color: 'var(--text-secondary)', lineHeight: 1.5, margin: '0 0 12px' }}>
-                  Required authorization reference is missing from the claim line.
-                </p>
-                <div
-                  style={{
-                    border: '1px solid var(--border)',
-                    borderRadius: 10,
-                    padding: '10px 12px',
-                    background: 'color-mix(in srgb, var(--canvas-bg) 70%, var(--card-bg))',
-                    fontFamily: 'var(--font-mono)',
-                    fontSize: '0.75rem',
-                    color: 'var(--accent)',
-                    overflowWrap: 'anywhere',
-                  }}
-                >
-                  /lines/0/authorization_id <span style={{ color: 'var(--text-tertiary)' }}>=</span>{' '}
-                  <span style={{ color: 'var(--status-fail-ink)' }}>null</span>
-                </div>
-              </div>
-              <div style={{ paddingTop: 14, borderTop: '1px solid var(--border)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-                <span style={{ color: 'var(--text-secondary)', fontSize: '0.75rem', lineHeight: 1.4 }}>
-                  Evidence-linked rule result · reviewer decision pending
-                </span>
-                <button
-                  onClick={onEnterApp}
-                  style={{
-                    flexShrink: 0,
-                    background: 'var(--text-primary)',
-                    color: 'var(--card-bg)',
-                    border: 0,
-                    borderRadius: 999,
-                    padding: '9px 16px',
-                    font: '700 0.75rem var(--font-sans)',
-                    cursor: 'pointer',
-                  }}
-                >
-                  Open workspace
-                </button>
-              </div>
-            </div>
-
-            {/* Stacked navigation */}
-            <div className="sc-glass-card" style={{ padding: 8 }}>
-              {[
-                { label: 'Claims', num: '01', dots: '• • •', active: false },
-                { label: 'Policy & Rules', num: '02', dots: '● ● •', active: true },
-                { label: 'Audit Trail', num: '03', dots: '• • •', active: false },
-              ].map(row => (
-                <button
-                  key={row.num}
-                  onClick={onEnterApp}
-                  style={{
-                    width: '100%',
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    gap: 12,
-                    padding: '13px 14px',
-                    borderRadius: 14,
-                    border: '1px solid transparent',
-                    background: row.active ? 'color-mix(in srgb, var(--accent) 8%, var(--card-bg))' : 'transparent',
-                    cursor: 'pointer',
-                    fontFamily: 'inherit',
-                    textAlign: 'left',
-                    transition: 'background 0.15s ease',
-                  }}
-                >
-                  <span
-                    style={{
-                      fontSize: '0.8125rem',
-                      fontWeight: row.active ? 800 : 600,
-                      color: 'var(--text-primary)',
-                      letterSpacing: '-0.01em',
-                    }}
-                  >
-                    {row.label}
-                    <span style={{ fontSize: '0.75rem', color: 'var(--text-tertiary)', fontWeight: 500, marginLeft: 6 }}>
-                      / {row.num}
-                    </span>
-                  </span>
-                  <span style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                    <span
-                      style={{
-                        fontSize: '0.625rem',
-                        fontFamily: 'var(--font-mono)',
-                        letterSpacing: '0.16em',
-                        color: row.active ? 'var(--accent)' : 'var(--text-tertiary)',
-                      }}
-                    >
-                      {row.dots}
-                    </span>
-                    <span
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        width: 28,
-                        height: 28,
-                        borderRadius: '50%',
-                        background: row.active ? 'var(--text-primary)' : 'var(--card-bg)',
-                        border: row.active ? '1px solid var(--text-primary)' : '1px solid var(--border)',
-                        color: row.active ? 'var(--card-bg)' : 'var(--text-primary)',
-                      }}
-                    >
-                      <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
-                        <path d="M3 8h10M9 4l4 4-4 4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-                      </svg>
-                    </span>
-                  </span>
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* ── Features section ─────────────────────────────────────────────── */}
-      <section id="principles" style={{ padding: '80px 48px', maxWidth: 1200, margin: '0 auto' }}>
-        <div style={{ textAlign: 'center', marginBottom: 56 }}>
-          <p style={{ fontSize: '0.75rem', fontWeight: 700, letterSpacing: '0.14em', color: 'var(--accent)', textTransform: 'uppercase', marginBottom: 12 }}>
-            Core principles
-          </p>
-          <h2 style={{ fontSize: '2.25rem', fontWeight: 800, letterSpacing: '-0.02em', color: 'var(--text-primary)', marginBottom: 16 }}>
-            Built around trust,
-            <br />
-            not black-box decisions.
-          </h2>
-          <p style={{ fontSize: '1rem', color: 'var(--text-secondary)', maxWidth: 480, margin: '0 auto', lineHeight: 1.7 }}>
-            Every finding is deterministic. Every explanation is grounded. Every decision is recorded.
-          </p>
-        </div>
-
-        <div style={{ display: 'grid', gap: 16 }} className="landing-feature-grid">
-          {FEATURES.map((f, i) => (
-            <div
-              key={f.title}
-              className="sc-glass-card"
-              style={{ padding: 24, transition: 'transform 0.2s ease, box-shadow 0.2s ease', cursor: 'default', animationDelay: `${i * 80}ms` }}
-              onMouseEnter={e => {
-                e.currentTarget.style.transform = 'translateY(-3px)';
-                e.currentTarget.style.boxShadow = '0 16px 36px rgba(15,23,42,0.10)';
-              }}
-              onMouseLeave={e => {
-                e.currentTarget.style.transform = 'translateY(0)';
-                e.currentTarget.style.boxShadow = '';
-              }}
-            >
-              <div
-                style={{
-                  width: 42,
-                  height: 42,
-                  borderRadius: 13,
-                  background: TONE[f.tone].bg,
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  marginBottom: 16,
-                }}
-              >
-                {f.icon}
-              </div>
-              <div
-                style={{
-                  display: 'inline-block',
-                  fontSize: '0.625rem',
-                  fontWeight: 800,
-                  letterSpacing: '0.1em',
-                  color: TONE[f.tone].ink,
-                  background: TONE[f.tone].bg,
-                  border: `1px solid ${TONE[f.tone].border}`,
-                  borderRadius: 999,
-                  padding: '3px 10px',
-                  marginBottom: 10,
-                  textTransform: 'uppercase',
-                  fontFamily: 'var(--font-sans)',
-                }}
-              >
-                {f.tag}
-              </div>
-              <h3 style={{ fontSize: '1rem', fontWeight: 700, color: 'var(--text-primary)', letterSpacing: '-0.01em', marginBottom: 8 }}>
-                {f.title}
-              </h3>
-              <p style={{ fontSize: '0.875rem', color: 'var(--text-secondary)', lineHeight: 1.65, margin: 0 }}>{f.desc}</p>
-            </div>
-          ))}
-        </div>
-      </section>
-
-      {/* ── Workflow section ─────────────────────────────────────────────── */}
-      <section id="workflow" style={{ padding: '80px 48px', borderTop: '1px solid var(--border)' }}>
-        <div style={{ maxWidth: 1200, margin: '0 auto' }}>
-          <div style={{ textAlign: 'center', marginBottom: 56 }}>
-            <p style={{ fontSize: '0.75rem', fontWeight: 700, letterSpacing: '0.14em', color: 'var(--accent)', textTransform: 'uppercase', marginBottom: 12 }}>
-              Workflow
-            </p>
-            <h2 style={{ fontSize: '2.25rem', fontWeight: 800, letterSpacing: '-0.02em', color: 'var(--text-primary)' }}>
-              From claim to decision
-            </h2>
-          </div>
-
-          <div style={{ display: 'grid', gap: 0, position: 'relative' }} className="landing-workflow-grid">
-            {/* Connecting line */}
-            <div
-              style={{
-                position: 'absolute',
-                top: 28,
-                bottom: 28,
-                left: 27,
-                width: 1,
-                background:
-                  'linear-gradient(180deg, transparent, color-mix(in srgb, var(--accent) 40%, transparent) 12%, color-mix(in srgb, var(--accent) 40%, transparent) 88%, transparent)',
-              }}
-            />
-
-            {WORKFLOW_STEPS.map((step, i) => (
-              <div
-                key={step.id}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 18,
-                  position: 'relative',
-                  zIndex: 1,
-                  padding: '11px 0',
-                }}
-              >
-                <div
-                  style={{
-                    width: 56,
-                    height: 56,
-                    borderRadius: '50%',
-                    background:
-                      i <= activeStep
-                        ? 'color-mix(in srgb, var(--accent) 12%, var(--card-bg))'
-                        : 'var(--card-bg)',
-                    border: `1.5px solid ${i <= activeStep ? 'color-mix(in srgb, var(--accent) 45%, transparent)' : 'var(--border)'}`,
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    flexShrink: 0,
-                    boxShadow: '0 6px 16px rgba(15,23,42,0.06)',
-                    transition: 'all 0.3s ease',
-                  }}
-                >
-                  <span
-                    style={{
-                      fontSize: '0.875rem',
-                      fontWeight: 800,
-                      color: i <= activeStep ? 'var(--accent)' : 'var(--text-tertiary)',
-                      fontFamily: 'var(--font-sans)',
-                    }}
-                  >
-                    {String(step.id).padStart(2, '0')}
-                  </span>
-                </div>
-                <div>
-                  <div
-                    style={{
-                      fontSize: '0.9375rem',
-                      fontWeight: 700,
-                      color: i <= activeStep ? 'var(--text-primary)' : 'var(--text-tertiary)',
-                      letterSpacing: '-0.01em',
-                      marginBottom: 2,
-                      transition: 'color 0.3s ease',
-                    }}
-                  >
-                    {step.label}
-                  </div>
-                  <div style={{ fontSize: '0.8125rem', color: 'var(--text-secondary)' }}>{step.detail}</div>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* ── Uncertainty section ──────────────────────────────────────────── */}
-      <section id="trust" style={{ padding: '80px 48px', borderTop: '1px solid var(--border)' }}>
-        <div style={{ maxWidth: 1200, margin: '0 auto' }}>
-          <div style={{ display: 'grid', gap: 48, alignItems: 'center' }} className="landing-uncertainty-grid">
-            <div>
-              <p style={{ fontSize: '0.75rem', fontWeight: 700, letterSpacing: '0.14em', color: 'var(--accent)', textTransform: 'uppercase', marginBottom: 12 }}>
-                Epistemic integrity
+                Synthetic data only. No clinical or payment decisions are made.
               </p>
-              <h2 style={{ fontSize: '2.25rem', fontWeight: 800, letterSpacing: '-0.02em', color: 'var(--text-primary)', marginBottom: 20 }}>
-                Designed for uncertainty
-              </h2>
-              <p style={{ fontSize: '1rem', color: 'var(--text-secondary)', lineHeight: 1.7, marginBottom: 24 }}>
-                Missing evidence must not become fabricated certainty. ClaimGuard AI distinguishes between
+            </div>
+
+            {/* One finding, end to end: rule result → evidence → AI explanation → reviewer → audit. */}
+            <HeroDemo />
+          </div>
+        </section>
+
+        {/* ── Principles ───────────────────────────────────────────────────── */}
+        <section id="principles" className="landing-section" aria-labelledby="principles-title">
+          <div className="landing-section-inner">
+            <div className="landing-section-head" data-reveal>
+              <span className="sc-eyebrow">Core principles</span>
+              <h2 id="principles-title" className="landing-h2">Built around trust, not black-box decisions.</h2>
+              <p className="landing-section-lede">
+                Every finding is deterministic. Every explanation is grounded. Every decision is recorded.
+              </p>
+            </div>
+
+            <div className="landing-feature-grid" data-reveal data-stagger>
+              {FEATURES.map(f => (
+                <article key={f.title} className="sc-glass-card landing-feature landing-spot">
+                  <div className="landing-feature-icon" style={{ background: TONE[f.tone].bg }}>
+                    {f.icon(TONE[f.tone].hue)}
+                  </div>
+                  <div>
+                    <h3>
+                      {f.title}
+                      <span
+                        className="landing-tag"
+                        style={{ color: TONE[f.tone].ink, background: TONE[f.tone].bg, borderColor: TONE[f.tone].border }}
+                      >
+                        {f.tag}
+                      </span>
+                    </h3>
+                    <p>{f.desc}</p>
+                  </div>
+                </article>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        {/* ── Workflow ─────────────────────────────────────────────────────── */}
+        <section id="workflow" className="landing-section" aria-labelledby="workflow-title">
+          <div className="landing-section-inner">
+            <div className="landing-section-head" data-reveal>
+              <span className="sc-eyebrow">Workflow</span>
+              <h2 id="workflow-title" className="landing-h2">From claim to decision in four steps</h2>
+            </div>
+
+            <ol className="landing-steps" data-reveal data-stagger>
+              {WORKFLOW_STEPS.map((step, i) => (
+                <li key={step.label} className="landing-step">
+                  <span className="landing-step-num" aria-hidden="true">{String(i + 1).padStart(2, '0')}</span>
+                  <span className="landing-step-who">{step.who}</span>
+                  <h3>{step.label}</h3>
+                  <p>{step.detail}</p>
+                </li>
+              ))}
+            </ol>
+          </div>
+        </section>
+
+        {/* ── Uncertainty ──────────────────────────────────────────────────── */}
+        <section id="trust" className="landing-section" aria-labelledby="trust-title">
+          <div className="landing-section-inner landing-split">
+            <div data-reveal>
+              <span className="sc-eyebrow">Epistemic integrity</span>
+              <h2 id="trust-title" className="landing-h2">Designed for uncertainty</h2>
+              <p>
+                Missing evidence must not become fabricated certainty. ClaimGuard distinguishes between
                 what it knows, what it can't determine, and what doesn't apply.
               </p>
-              <p style={{ fontSize: '0.9375rem', color: 'var(--text-secondary)', lineHeight: 1.7 }}>
-                When evidence is absent, the system returns{' '}
-                <strong style={{ color: 'var(--status-uta-ink)', fontFamily: 'var(--font-sans)', fontSize: '0.875rem' }}>
-                  UNABLE TO ASSESS
-                </strong>{' '}
-                rather than forcing a binary outcome. The AI cannot fill the gap: its text is checked against the evidence before it is shown.
+              <p>
+                When evidence is absent, the system returns <strong>Unable to assess</strong> rather than
+                forcing a binary outcome. The AI cannot fill the gap: its text is checked against the
+                evidence before it is shown.
               </p>
             </div>
 
-            <div style={{ display: 'grid', gap: 12 }} className="landing-state-grid">
+            <div className="landing-state-grid" data-reveal data-stagger>
               {UNCERTAINTY_STATES.map(s => (
                 <div
                   key={s.status}
-                  className="sc-glass-card"
-                  style={{
-                    padding: 20,
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 12,
-                    alignItems: 'center',
-                    textAlign: 'center',
-                    transition: 'all 0.2s ease',
-                    border: `1px solid color-mix(in srgb, ${s.dot} 26%, transparent)`,
-                  }}
+                  className="sc-glass-card landing-state landing-spot"
+                  style={{ ['--state-hue' as string]: TONE[s.tone].hue }}
                 >
-                  <Sentinel state={s.sentinelState} size={52} />
-                  <div>
-                    <div
-                      style={{
-                        fontFamily: 'var(--font-sans)',
-                        fontSize: '0.6875rem',
-                        fontWeight: 800,
-                        color: s.color,
-                        letterSpacing: '0.06em',
-                        marginBottom: 6,
-                        textTransform: 'uppercase',
-                      }}
-                    >
-                      {s.status}
-                    </div>
-                    <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', lineHeight: 1.5 }}>{s.desc}</div>
-                  </div>
+                  <Sentinel state={s.sentinel} size={40} />
+                  <Chip tone={s.tone}>{s.status}</Chip>
+                  <p>{s.desc}</p>
                 </div>
               ))}
             </div>
           </div>
-        </div>
-      </section>
+        </section>
 
-      {/* ── Human-in-the-loop section ────────────────────────────────────── */}
-      <section id="oversight" style={{ padding: '80px 48px', borderTop: '1px solid var(--border)' }}>
-        <div style={{ maxWidth: 1200, margin: '0 auto', textAlign: 'center' }}>
-          <p style={{ fontSize: '0.75rem', fontWeight: 700, letterSpacing: '0.14em', color: 'var(--status-uta-ink)', textTransform: 'uppercase', marginBottom: 12 }}>
-            Human oversight
-          </p>
-          <h2 style={{ fontSize: '2.25rem', fontWeight: 800, letterSpacing: '-0.02em', color: 'var(--text-primary)', marginBottom: 16 }}>
-            Human-in-the-loop by design
-          </h2>
-          <p style={{ fontSize: '1rem', color: 'var(--text-secondary)', maxWidth: 560, margin: '0 auto 48px', lineHeight: 1.7 }}>
-            Every claim requiring a decision goes through structured human review. Reviewers see exactly
-            what the system found, the evidence it found, and what the AI explained.
-          </p>
-
-          {/* Mini workspace preview */}
-          <div className="sc-glass-card" style={{ padding: 24, maxWidth: 800, margin: '0 auto', textAlign: 'left' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20, paddingBottom: 16, borderBottom: '1px solid var(--border)', gap: 12, flexWrap: 'wrap' }}>
-              <div>
-                <div style={{ fontSize: '0.875rem', color: 'var(--accent)', fontWeight: 700 }}>
-                  Example claim review
-                </div>
-                <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginTop: 2 }}>
-                  Illustration · one check for each outcome
-                </div>
-              </div>
-              <div
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 7,
-                  background: 'var(--status-review-bg)',
-                  border: '1px solid var(--status-review-border)',
-                  borderRadius: 999,
-                  padding: '5px 13px',
-                }}
-              >
-                <div style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--status-review)' }} />
-                <span style={{ fontSize: '0.6875rem', fontWeight: 700, color: 'var(--status-review-ink)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
-                  Needs Review
-                </span>
-              </div>
+        {/* ── Human oversight ──────────────────────────────────────────────── */}
+        <section id="oversight" className="landing-section" aria-labelledby="oversight-title">
+          <div className="landing-section-inner">
+            <div className="landing-section-head" data-reveal>
+              <span className="sc-eyebrow">Human oversight</span>
+              <h2 id="oversight-title" className="landing-h2">Human-in-the-loop by design</h2>
+              <p className="landing-section-lede">
+                Every claim that needs a decision goes through structured review. Reviewers see what the
+                system found, the evidence behind it, and what the AI explained.
+              </p>
             </div>
 
-            <div style={{ display: 'grid', gap: 12 }} className="landing-preview-grid">
-              {EXAMPLE_CHECKS.map(r => (
-                <div
-                  key={r.name}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 10,
-                    background: 'color-mix(in srgb, var(--canvas-bg) 60%, var(--card-bg))',
-                    border: '1px solid var(--border)',
-                    borderLeft: `3px solid ${r.dot}`,
-                    borderRadius: 12,
-                    padding: '11px 14px',
-                  }}
-                >
-                  <span style={{ width: 7, height: 7, borderRadius: '50%', background: r.dot, flexShrink: 0 }} />
-                  <span style={{ fontSize: '0.8125rem', color: 'var(--text-primary)', flex: 1 }}>{r.name}</span>
-                  <span
-                    style={{
-                      fontSize: '0.6rem',
-                      fontWeight: 800,
-                      color: r.color,
-                      letterSpacing: '0.06em',
-                      textTransform: 'uppercase',
-                      fontFamily: 'var(--font-sans)',
-                    }}
-                  >
-                    {r.status}
+            <figure className="sc-glass-card landing-review" style={{ margin: '0 auto' }} data-reveal>
+              <div className="landing-review-head">
+                <div>
+                  <div className="landing-review-title">Example claim review</div>
+                  <div className="landing-review-sub">Illustration · one check for each outcome</div>
+                </div>
+                <Chip tone="review">Needs review</Chip>
+              </div>
+
+              <ul className="landing-checks">
+                {EXAMPLE_CHECKS.map(c => (
+                  <li key={c.name} className="landing-check" style={{ ['--state-hue' as string]: TONE[c.tone].hue }}>
+                    <span>{c.name}</span>
+                    <Chip tone={c.tone}>{c.status}</Chip>
+                  </li>
+                ))}
+              </ul>
+
+              {/* Presentational: these used to be real buttons that silently jumped to sign-in. */}
+              <div className="landing-review-actions">
+                <span className="landing-kicker">Reviewer actions</span>
+                {REVIEW_ACTIONS.map((action, i) => (
+                  <span key={action} className={`landing-action${i === 0 ? ' is-primary' : ''}`}>
+                    {action}
                   </span>
-                </div>
-              ))}
-            </div>
-
-            <div style={{ display: 'flex', gap: 8, marginTop: 16, flexWrap: 'wrap' }}>
-              {REVIEW_ACTIONS.map((action, i) => (
-                <button
-                  key={action}
-                  onClick={onEnterApp}
-                  style={{
-                    background: i === 0 ? 'var(--text-primary)' : 'var(--card-bg)',
-                    border: `1px solid ${i === 0 ? 'var(--text-primary)' : 'var(--border)'}`,
-                    borderRadius: 999,
-                    padding: '8px 16px',
-                    fontSize: '0.8125rem',
-                    color: i === 0 ? 'var(--card-bg)' : 'var(--text-secondary)',
-                    cursor: 'pointer',
-                    fontFamily: 'inherit',
-                    fontWeight: 600,
-                  }}
-                >
-                  {action}
-                </button>
-              ))}
-            </div>
+                ))}
+              </div>
+            </figure>
           </div>
-        </div>
-      </section>
+        </section>
+
+        {/* ── Closing CTA ──────────────────────────────────────────────────── */}
+        <section className="landing-section" aria-labelledby="final-title">
+          <div className="sc-glass-card landing-final landing-spot" data-reveal>
+            <div>
+              <h2 id="final-title" className="landing-h2">Ready to review claims?</h2>
+              <p>Sign in with the account your administrator created to open the review workspace.</p>
+            </div>
+            <button type="button" className="sc-cta" onClick={onEnterApp}>
+              <span className="sc-cta-orb">
+                <ArrowIcon />
+              </span>
+              <span>Sign in to the workspace</span>
+            </button>
+          </div>
+        </section>
+      </main>
 
       {/* ── Footer ───────────────────────────────────────────────────────── */}
-      <footer
-        style={{
-          borderTop: '1px solid var(--border)',
-          padding: '32px 48px',
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          gap: 18,
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
-            <Sentinel state="idle" size={22} />
-            <span style={{ fontSize: '0.875rem', fontWeight: 700, color: 'var(--text-primary)' }}>ClaimGuard AI</span>
-          </div>
-        </div>
-
-        <button
-          onClick={() => scrollTo('principles')}
-          style={{
-            display: 'flex',
-            flexDirection: 'column',
-            alignItems: 'center',
-            gap: 6,
-            background: 'transparent',
-            border: 0,
-            cursor: 'pointer',
-            fontFamily: 'inherit',
-            transition: 'transform 0.3s ease',
-          }}
-        >
-          <span style={{ fontSize: '0.625rem', color: 'var(--text-tertiary)', fontWeight: 800, letterSpacing: '0.16em', textTransform: 'uppercase' }}>
-            Discover more
-          </span>
-          <span
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              width: 26,
-              height: 26,
-              borderRadius: '50%',
-              background: 'var(--card-bg)',
-              border: '1px solid var(--border)',
-              color: 'var(--text-secondary)',
-              animation: 'sc-bounce-down 1.6s ease-in-out infinite',
-            }}
-          >
-            <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
-              <path d="M4 6l4 4 4-4" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
-          </span>
-        </button>
-
-        <span style={{ fontSize: '0.75rem', color: 'var(--text-tertiary)', fontWeight: 600 }}>
-          Synthetic data only · no clinical or payment decisions
+      <footer className="landing-footer">
+        <span className="landing-footer-brand">
+          <Sentinel state="idle" size={22} />
+          ClaimGuard AI
         </span>
+        <span>Synthetic data only · no clinical or payment decisions</span>
+        <button type="button" className="landing-top-link" onClick={() => scrollTo('top')}>
+          Back to top
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M4 10l4-4 4 4" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </button>
       </footer>
     </div>
   );

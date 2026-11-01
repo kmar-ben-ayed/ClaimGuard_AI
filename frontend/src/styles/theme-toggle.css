@@ -1,0 +1,44 @@
+/* Light / dark switch (components/ThemeToggle.tsx), shared by the landing and sign-in pages. */
+/* Theme toggle: the sun sets and the moon rises (and back). */
+.cg-theme-toggle {
+  position: relative;
+  width: 42px;
+  height: 42px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: var(--card-bg);
+  color: var(--text-primary);
+  cursor: pointer;
+  overflow: hidden;
+  box-shadow: 0 4px 14px rgba(15,23,42,0.08);
+  transition: border-color 0.2s ease, box-shadow 0.2s ease, transform 0.2s ease;
+}
+.cg-theme-toggle:hover {
+  border-color: color-mix(in srgb, var(--accent) 50%, var(--border));
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 14%, transparent), 0 6px 18px rgba(15,23,42,0.1);
+}
+.cg-theme-toggle:active { transform: scale(0.92); }
+.cg-theme-toggle svg {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  margin: -9px 0 0 -9px;
+  transition: transform 0.55s cubic-bezier(0.34, 1.56, 0.64, 1), opacity 0.35s ease;
+}
+.cg-theme-sun { color: #f59e0b; }
+.cg-theme-moon { color: #67e8f9; }
+.cg-theme-toggle.is-light .cg-theme-sun { transform: translateY(26px) rotate(90deg); opacity: 0; }
+.cg-theme-toggle.is-light .cg-theme-moon { transform: none; opacity: 1; color: #0e7490; }
+.cg-theme-toggle.is-dark .cg-theme-sun { transform: none; opacity: 1; }
+.cg-theme-toggle.is-dark .cg-theme-moon { transform: translateY(-26px) rotate(-90deg); opacity: 0; }
+.cg-theme-toggle.is-light:hover .cg-theme-moon { transform: rotate(-18deg); }
+.cg-theme-toggle.is-dark:hover .cg-theme-sun { transform: rotate(45deg); }
+
+/* The circular theme reveal replaces the default cross-fade. */
+::view-transition-old(root),
+::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+
+@media (prefers-reduced-motion: reduce) {
+  .cg-theme-toggle svg { transition: none; }
+}

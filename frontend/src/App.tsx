@@ -17,6 +17,11 @@ import HelpMenu from './components/HelpMenu';
 import { MOD_LABEL } from './shortcuts';
 import { startTour } from './api/onboarding';
 import ShieldLoader from './components/ShieldLoader';
+import StatusShield from './components/StatusShield';
+import PageHeader from './components/PageHeader';
+import ErrorState from './components/ErrorState';
+import { ConfirmProvider } from './components/ConfirmDialog';
+import { friendlyError, isAbort } from './api/errors';
 import { useTheme, type ThemeMode } from './hooks/useTheme';
 import { getIngestedClaims } from './api/claims';
 
@@ -52,7 +57,8 @@ type Page =
   | 'rules'
   | 'admin'
   | 'analytics'
-  | 'profile';
+  | 'profile'
+  | 'not-found';
 
 // Dock items, top to bottom; a separator is drawn between groups.
 const DOCK_GROUPS: DockItem[][] = [
@@ -62,12 +68,12 @@ const DOCK_GROUPS: DockItem[][] = [
   ],
   [
     { key: 'runs', label: 'Runs', icon: DockIcons.play },
-    { key: 'audit', label: 'Audit Trail', icon: DockIcons.shield },
-    { key: 'ingest', label: 'Ingest Data', icon: DockIcons.cloud },
+    { key: 'audit', label: 'Audit trail', icon: DockIcons.shield },
+    { key: 'ingest', label: 'Ingest data', icon: DockIcons.cloud },
   ],
   [
-    { key: 'rules', label: 'Policy & Rules', icon: DockIcons.book },
-    { key: 'admin', label: 'System Admin', icon: DockIcons.gear },
+    { key: 'rules', label: 'Policy & rules', icon: DockIcons.book },
+    { key: 'admin', label: 'System admin', icon: DockIcons.gear },
     { key: 'analytics', label: 'Analytics', icon: DockIcons.chart },
   ],
 ];
@@ -84,6 +90,7 @@ const BREADCRUMB_ROOTS: Partial<Record<Page, string>> = {
   admin: 'Configure',
   analytics: 'Configure',
   profile: 'Account',
+  'not-found': 'Workspace',
 };
 
 const BREADCRUMB_LABELS: Partial<Record<Page, string>> = {
@@ -97,6 +104,7 @@ const BREADCRUMB_LABELS: Partial<Record<Page, string>> = {
   admin: 'System admin',
   analytics: 'Analytics',
   profile: 'Profile & preferences',
+  'not-found': 'Page not found',
 };
 
 // ── TopBar ─────────────────────────────────────────────────────────────────
@@ -199,20 +207,22 @@ function initialsOf(name: string): string {
   return (words.length === 1 ? words[0].slice(0, 2) : words[0][0] + words[1][0]).toUpperCase();
 }
 
-const profileCardStyle: React.CSSProperties = { background: 'var(--card-bg)', border: '1px solid var(--card-border)', borderRadius: 10, overflow: 'hidden', marginBottom: 20, boxShadow: 'var(--card-shadow)' };
+const profileCardStyle: React.CSSProperties = { maxWidth: 760, background: 'var(--card-bg)', border: '1px solid var(--card-border)', borderRadius: 10, overflow: 'hidden', marginBottom: 20, boxShadow: 'var(--card-shadow)' };
 const profileCardHeadStyle: React.CSSProperties = { padding: '16px 20px', borderBottom: '1px solid var(--card-border)', fontWeight: 600, fontSize: '0.875rem', color: 'var(--text-primary)' };
 
 function ProfilePage({ theme, onSetTheme }: { theme: ThemeMode; onSetTheme: (m: ThemeMode) => void }) {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [error, setError] = useState('');
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     const controller = new AbortController();
+    setError('');
     getProfile(controller.signal)
       .then(setProfile)
-      .catch(e => { if (!controller.signal.aborted) setError(e instanceof Error ? e.message : 'Could not load your profile.'); });
+      .catch(e => { if (!controller.signal.aborted && !isAbort(e)) setError(friendlyError(e, 'Your profile could not be loaded.')); });
     return () => controller.abort();
-  }, []);
+  }, [attempt]);
 
   const account = profile?.account ?? null;
   const name = account?.display_name || profile?.actor || '';
@@ -227,20 +237,19 @@ function ProfilePage({ theme, onSetTheme }: { theme: ThemeMode; onSetTheme: (m: 
   ] : [];
 
   return (
-    <div className="page-shell" style={{ maxWidth: 760 }}>
-      <h1 style={{ fontSize: '1.375rem', fontWeight: 700, color: 'var(--text-primary)', letterSpacing: '-0.025em', marginBottom: 4 }}>
-        Profile & Preferences
-      </h1>
-      <p style={{ fontSize: '0.875rem', color: 'var(--text-secondary)', marginBottom: 28 }}>
-        Your account as the server knows it, and how the app looks for you.
-      </p>
+    <div className="page-shell">
+      <PageHeader
+        eyebrow="Your account"
+        title="Profile & preferences"
+        description="Your account as the server knows it, and how the app looks for you."
+      />
 
       {/* Profile section */}
       <div style={profileCardStyle}>
-        <div style={profileCardHeadStyle}>Account Information</div>
+        <div style={profileCardHeadStyle}>Account information</div>
         <div style={{ padding: '20px' }}>
           {error ? (
-            <p role="alert" style={{ margin: 0, fontSize: '0.875rem', color: 'var(--status-fail-ink)' }}>{error}</p>
+            <ErrorState compact title="Profile unavailable" message={error} onRetry={() => setAttempt(n => n + 1)} />
           ) : !profile ? (
             <p style={{ margin: 0, fontSize: '0.875rem', color: 'var(--text-secondary)' }}>Loading your profile…</p>
           ) : (
@@ -270,7 +279,7 @@ function ProfilePage({ theme, onSetTheme }: { theme: ThemeMode; onSetTheme: (m: 
               </div>
               <p style={{ margin: '20px 0 0', fontSize: '0.8125rem', color: 'var(--text-tertiary)' }}>
                 {account
-                  ? 'Your name, role and password are managed by an administrator in System Admin, Users.'
+                  ? 'Your name, role and password are managed by an administrator in System admin, Users.'
                   : 'This session uses a server-configured access token, so there is no account to show.'}
               </p>
             </>
@@ -369,7 +378,8 @@ function pagePath(page: string, claimId?: string): string {
 function pageFromPath(pathname: string): Page {
   if (/^\/app\/claims\/[^/]+/.test(pathname)) return 'claim-review';
   const pathPage = pathname.split('/')[2] as Page | undefined;
-  return pathPage && PAGE_PATHS[pathPage] ? pathPage : 'dashboard';
+  if (!pathPage) return 'dashboard';
+  return PAGE_PATHS[pathPage] ? pathPage : 'not-found';
 }
 
 function ClaimReviewRoute({ onNavigate }: { onNavigate: (page: string, claimId?: string) => void }) {
@@ -473,19 +483,36 @@ function RoleRequired({ page, children }: { page: string; children: ReactNode })
   const who = PAGE_PERMISSION[page] === 'administer' ? 'administrators' : 'reviewers and administrators';
   return (
     <main className="page-shell">
-      <h1>Not available for your role</h1>
-      <p>This page is for {who}. Signed in as {currentRole() ?? 'an unknown role'}, you can read claims, findings and the audit trail.</p>
-      <p>Ask an administrator if you need more access.</p>
+      <PageHeader
+        eyebrow="Access"
+        title="Not available for your role"
+        description={<>This page is for {who}. Signed in as {currentRole() ?? 'an unknown role'}, you can read claims, findings and the audit trail. Ask an administrator if you need more access.</>}
+      />
     </main>
   );
 }
 
-function NotFound({ onHome }: { onHome: () => void }) {
+/** An address that matches no page: inside the workspace (with the sidebar) or on its own. */
+function NotFound({ onHome, homeLabel, standalone = false }: { onHome: () => void; homeLabel: string; standalone?: boolean }) {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const canGoBack = location.key !== 'default';
   return (
-    <main className="page-shell">
-      <h1>Page not found</h1>
-      <p>The address may be incorrect or the page may have moved.</p>
-      <button type="button" onClick={onHome}>Return to ClaimGuard</button>
+    <main className={`cg-not-found${standalone ? ' is-public' : ''}`}>
+      <div className="cg-not-found-inner">
+        <div className="cg-not-found-art" aria-hidden="true">
+          <StatusShield state="uncertain" size={88} />
+        </div>
+        <div className="cg-not-found-code">ERROR 404</div>
+        <h1>Page not found</h1>
+        <p>
+          Nothing lives at <code>{location.pathname}</code>. The address may be mistyped, or the page may have moved.
+        </p>
+        <div className="cg-not-found-actions">
+          <button type="button" className="is-primary" onClick={onHome}>{homeLabel}</button>
+          {canGoBack && <button type="button" className="is-secondary" onClick={() => navigate(-1)}>Go back</button>}
+        </div>
+      </div>
     </main>
   );
 }
@@ -496,7 +523,7 @@ function AppRoutes() {
   const [isAuthenticated, setIsAuthenticated] = useState(
     () => sessionStorage.getItem('claimguard-demo-authenticated') === 'true',
   );
-  const { mode: theme, setMode: setTheme } = useTheme();
+  const { mode: theme, setMode: setTheme, effectiveTheme } = useTheme();
   const navigatePage = (page: string, claimId?: string) => navigate(pagePath(page, claimId));
   const requestedPath = (location.state as { from?: { pathname?: string } } | null)?.from?.pathname;
 
@@ -552,14 +579,18 @@ function AppRoutes() {
 
   return (
     <Routes>
-      <Route path="/" element={<LazyPage><Landing onEnterApp={() => navigate('/login')} /></LazyPage>} />
+      <Route path="/" element={<LazyPage><Landing
+            onEnterApp={() => navigate('/login')}
+            theme={effectiveTheme}
+            onToggleTheme={() => setTheme(effectiveTheme === 'dark' ? 'light' : 'dark')}
+          /></LazyPage>} />
       <Route path="/accept-invitation" element={<LazyPage><AcceptInvitation onSignIn={() => navigate('/login')} /></LazyPage>} />
       <Route
         path="/login"
         element={
           isAuthenticated
             ? <Navigate to={requestedPath || '/app/dashboard'} replace />
-            : <LazyPage><Login onLogin={handleLogin} /></LazyPage>
+            : <LazyPage><Login onLogin={handleLogin} theme={effectiveTheme} onToggleTheme={() => setTheme(effectiveTheme === 'dark' ? 'light' : 'dark')} /></LazyPage>
         }
       />
       <Route
@@ -587,9 +618,9 @@ function AppRoutes() {
         <Route path="admin" element={<RoleRequired page="admin"><LazyPage><AdminPanel /></LazyPage></RoleRequired>} />
         <Route path="analytics" element={<LazyPage><Analytics onNavigate={navigatePage} /></LazyPage>} />
         <Route path="profile" element={<ProfilePage theme={theme} onSetTheme={setTheme} />} />
-        <Route path="*" element={<NotFound onHome={() => navigate('/app/dashboard')} />} />
+        <Route path="*" element={<NotFound onHome={() => navigate('/app/dashboard')} homeLabel="Go to the overview" />} />
       </Route>
-      <Route path="*" element={<NotFound onHome={() => navigate('/')} />} />
+      <Route path="*" element={<NotFound onHome={() => navigate('/')} homeLabel="Go to the home page" standalone />} />
     </Routes>
   );
 }
@@ -599,7 +630,9 @@ export default function App() {
   return (
     <BrowserRouter basename={basename}>
       <ClaimGuardCursor />
-      <AppRoutes />
+      <ConfirmProvider>
+        <AppRoutes />
+      </ConfirmProvider>
     </BrowserRouter>
   );
 }

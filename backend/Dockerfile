@@ -1,6 +1,6 @@
 # ClaimGuard API. Built and started by the docker-compose.yml at the repository root.
 # Pinned by digest (security plan Phase 6): a rebuild uses exactly these bytes.
-FROM python:3.12-slim@sha256:a0f57064cbdcd6285fa45f51237ab0b35ea8ebaed06a1f5973e89e19dfb86704
+FROM python:3.15-slim@sha256:94d3426f1def7db4a106a232ac121bfd975393e5dfd40a619b955fae45fe7913
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \

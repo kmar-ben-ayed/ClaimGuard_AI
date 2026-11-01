@@ -34,12 +34,13 @@ new rules cannot be drafted on the **Rules** page. To use a real model, put your
 notepad backend\.env
 ```
 
-If Notepad asks to create the file, answer yes. Add these three lines with your own key, save and close:
+If Notepad asks to create the file, answer yes. Add these four lines with your own key, save and close:
 
 ```
 OPENAI_API_KEY=<your key>
 OPENAI_BASE_URL=https://integrate.api.nvidia.com/v1
-OPENAI_MODEL=meta/llama-3.2-11b-vision-instruct
+OPENAI_MODEL=nvidia/nemotron-3.5-lightning-30b-a3b
+OPENAI_THINKING=off
 ```
 
 Rule drafting uses its own model, set by two more optional lines. Their defaults are the tested
@@ -63,7 +64,7 @@ docker compose up --build
 
 To check it worked, open a claim and click a failed finding so its explanation loads, then open
 **Audit Trail**: the `AI_EXPLANATION` event names your model (for example
-`meta/llama-3.2-11b-vision-instruct explanation recorded`) instead of the fallback.
+`nvidia/nemotron-3.5-lightning-30b-a3b explanation recorded`) instead of the fallback.
 
 Run the backend test suite (about 5 minutes, expect every test to pass):
 

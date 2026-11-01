@@ -28,7 +28,8 @@ Run the test suite with `docker compose --profile test run --rm tests`.
 ```
 OPENAI_API_KEY=<your key>
 OPENAI_BASE_URL=https://integrate.api.nvidia.com/v1
-OPENAI_MODEL=meta/llama-3.2-11b-vision-instruct
+OPENAI_MODEL=nvidia/nemotron-3.5-lightning-30b-a3b
+OPENAI_THINKING=off
 ```
 
 then run `docker compose up --build` again. Rule drafting defaults to the tested setup (`RULE_DRAFTER_MODEL=nvidia/nemotron-3-super-120b-a12b`, `RULE_FULL_LANGUAGE_FALLBACK=false`). Any OpenAI-compatible endpoint works; with a provider other than NVIDIA, also set `RULE_DRAFTER_MODEL` to one of its models. Details: [docs/RUNNING.md](docs/RUNNING.md).

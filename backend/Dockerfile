@@ -12,9 +12,13 @@ COPY requirements.txt requirements.lock requirements-dev.txt ./
 # (docker-compose.yml builds it with INSTALL_DEV=true), never in the one that serves the app.
 ARG INSTALL_DEV=false
 # The base image's own pip has known advisories (pip-audit); the fixed release replaces it first.
+# pip is removed once the packages are in: it bundles its own older copies of certifi, msgpack,
+# urllib3 and setuptools (pip/_vendor), which the image scan flags, and the running app never
+# installs anything. The app's own, patched copies come from requirements.lock.
 RUN pip install --no-cache-dir --root-user-action=ignore "pip==26.2" \
  && pip install --no-cache-dir --require-hashes -r requirements.lock \
- && if [ "$INSTALL_DEV" = "true" ]; then pip install --no-cache-dir -r requirements-dev.txt; fi
+ && if [ "$INSTALL_DEV" = "true" ]; then pip install --no-cache-dir -r requirements-dev.txt; fi \
+ && pip uninstall -y --root-user-action=ignore pip
 
 # pg_dump for the `backup` service only (docker-compose.yml builds it with INSTALL_PG_CLIENT=true).
 ARG INSTALL_PG_CLIENT=false

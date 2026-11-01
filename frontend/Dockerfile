@@ -1,6 +1,6 @@
 # ClaimGuard web app: built with Vite, served by an unprivileged nginx. Built by the root docker-compose.yml.
 # Base images are pinned by digest (security plan Phase 6): a rebuild uses exactly these bytes.
-FROM node:22-alpine@sha256:fe4f6d74e20370acb04ad889077d14d0f64a9c8ea6a42bc60cddf1e844699914 AS build
+FROM node:26-alpine@sha256:c6ad9e9c1d80f6eb607c26b4b0a132ff7a2344fad1c78ea3baa2a7d4c8de6d94 AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund

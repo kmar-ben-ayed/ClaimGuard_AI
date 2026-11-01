@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { describeAuditEvent, getAuditEvents, verifyAudit, type BackendAuditEvent } from '../api/audit';
 import ShieldLoader from '../components/ShieldLoader';
+import PageHeader from '../components/PageHeader';
+import ErrorState from '../components/ErrorState';
+import { friendlyError, isAbort } from '../api/errors';
 import { useRealtime, type RealtimeEvent } from '../hooks/useRealtime';
 import '../styles/audit-trail.css';
 
@@ -83,6 +86,7 @@ export default function AuditTrail() {
   const [events, setEvents] = useState<AuditEvent[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const [expandedEvent, setExpandedEvent] = useState<string | null>(null);
   const [filterClaim, setFilterClaim] = useState('');
   const [filterActor, setFilterActor] = useState('');
@@ -140,7 +144,7 @@ export default function AuditTrail() {
     Promise.allSettled([getAuditEvents(500, controller.signal), verifyAudit(controller.signal)])
       .then(([auditResult, verificationResult]) => {
         if (auditResult.status === 'fulfilled') setEvents(auditResult.value.events.map(toAuditEvent));
-        else if (!(auditResult.reason instanceof DOMException && auditResult.reason.name === 'AbortError')) setLoadError('The audit history could not be loaded.');
+        else if (!isAbort(auditResult.reason)) setLoadError(friendlyError(auditResult.reason, 'The audit history could not be loaded.'));
         if (verificationResult.status === 'fulfilled') {
           setVerification(verificationResult.value.status);
           setBrokenIndex(verificationResult.value.first_broken_index);
@@ -149,7 +153,7 @@ export default function AuditTrail() {
       });
 
     return () => controller.abort();
-  }, []);
+  }, [attempt]);
 
   const handleVerify = async () => {
     setVerifying(true);
@@ -176,18 +180,12 @@ export default function AuditTrail() {
 
   return (
     <div className="page-shell">
-      {/* Header */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 28 }}>
-        <div>
-          <span className="sc-eyebrow"> Tamper-evident log</span>
-          <h1 style={{ fontSize: '1.5rem', fontWeight: 700, letterSpacing: '-0.03em', color: 'var(--text-primary)', margin: '12px 0 4px' }}>
-            Audit Trail
-          </h1>
-          <p style={{ fontSize: '0.9rem', color: 'var(--text-secondary)' }}>
-            Trace system and reviewer actions across every claim.
-          </p>
-        </div>
-        <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+      <PageHeader
+        eyebrow="Tamper-evident log"
+        title="Audit trail"
+        description="Trace system and reviewer actions across every claim."
+        actions={(
+        <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
           {/* Chain integrity indicator */}
           {verification === 'verified' && !verifying && (
             <div className="chain-verified">
@@ -262,7 +260,8 @@ export default function AuditTrail() {
             Export
           </button>
         </div>
-      </div>
+        )}
+      />
 
       {/* Filters */}
       <div style={{ display: 'flex', gap: 10, marginBottom: 20, alignItems: 'center' }}>
@@ -554,12 +553,16 @@ export default function AuditTrail() {
 
       {loading && <ShieldLoader label="Loading audit history…" />}
 
-      {filtered.length === 0 && !loading && (
+      {loadError && !loading && (
+        <ErrorState title="Audit trail unavailable" message={loadError} onRetry={() => setAttempt(n => n + 1)} />
+      )}
+
+      {filtered.length === 0 && !loading && !loadError && (
         <div style={{ textAlign: 'center', padding: '64px 24px' }}>
           <div style={{ fontSize: '0.9375rem', fontWeight: 600, color: 'var(--text-primary)', marginBottom: 8 }}>
-            {loadError ? 'Unable to load the audit trail' : 'No audit events found'}
+            No audit events found
           </div>
-          <div style={{ fontSize: '0.875rem', color: 'var(--text-tertiary)' }}>{loadError ?? 'Try adjusting your filters'}</div>
+          <div style={{ fontSize: '0.875rem', color: 'var(--text-tertiary)' }}>Try adjusting your filters</div>
         </div>
       )}
     </div>

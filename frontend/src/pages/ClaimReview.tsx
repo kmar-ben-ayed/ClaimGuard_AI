@@ -3,6 +3,8 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import StatusIcon from '../components/StatusIcon';
 import ShieldLoader from '../components/ShieldLoader';
+import ErrorState from '../components/ErrorState';
+import { friendlyError, isAbort } from '../api/errors';
 import StatusShield, { SHIELD_FOR_STATUS, type ShieldState } from '../components/StatusShield';
 import DocumentsPanel from '../components/DocumentsPanel';
 import FindingNote, { noteKind } from '../components/FindingNote';
@@ -442,7 +444,8 @@ export default function ClaimReview({ claimId }: ClaimReviewProps) {
   const [claimNavigationDirection, setClaimNavigationDirection] = useState<'next' | 'previous' | null>(null);
   const [fhirStatus, setFhirStatus] = useState('');
   const [loaded, setLoaded] = useState<Loaded | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<{ notFound: boolean; message: string } | null>(null);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [rerunning, setRerunning] = useState(false);
   const [rerunError, setRerunError] = useState<string | null>(null);
   const [fhirOpen, setFhirOpen] = useState(false);
@@ -533,18 +536,18 @@ export default function ClaimReview({ claimId }: ClaimReviewProps) {
         timer = window.setTimeout(() => setScanning(false), Math.max(0, scanFor - (performance.now() - openedAt)));
       })
       .catch((cause: unknown) => {
-        if (cause instanceof DOMException && cause.name === 'AbortError') return;
+        if (isAbort(cause)) return;
         setScanning(false);
         setLoadError(cause instanceof Error && cause.message === 'not-found'
-          ? 'This claim was not found in the latest ingested batch or the development dataset.'
-          : 'The claim could not be loaded.');
+          ? { notFound: true, message: 'This claim was not found in the latest ingested batch or the development dataset.' }
+          : { notFound: false, message: friendlyError(cause, 'The claim could not be loaded.') });
       });
     return () => {
       controller.abort();
       window.clearTimeout(timer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [claimId]);
+  }, [claimId, loadAttempt]);
 
   // The review queue, for previous / next.
   useEffect(() => {
@@ -729,7 +732,11 @@ export default function ClaimReview({ claimId }: ClaimReviewProps) {
     return (
       <div className="review-page">
         <button type="button" className="text-link" onClick={goBack}>Back</button>
-        <p className="review-message" role="alert">{loadError}</p>
+        <ErrorState
+          title={loadError.notFound ? 'Claim not found' : 'This claim could not be loaded'}
+          message={loadError.message}
+          onRetry={loadError.notFound ? undefined : () => setLoadAttempt((n) => n + 1)}
+        />
       </div>
     );
   }

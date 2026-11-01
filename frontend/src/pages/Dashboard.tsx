@@ -1,6 +1,9 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import ClaimOrbit, { type OrbitClaim } from '../components/ClaimOrbit';
+import PageHeader from '../components/PageHeader';
+import ErrorState from '../components/ErrorState';
+import { friendlyError, isAbort } from '../api/errors';
 import { ApiError } from '../api/client';
 import { describeAuditEvent, getAuditEvents, type BackendAuditEvent } from '../api/audit';
 import { getDataset, getIngestedClaims, type DatasetResponse, type RuleResult } from '../api/claims';
@@ -129,6 +132,7 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
   const now = useMemo(() => new Date(), []);
   const actor = sessionStorage.getItem('claimguard-demo-actor') || '';
   const firstName = personName(actor)?.split(' ')[0] ?? '';
+  const reload = useRef<() => void>(() => {});
 
   // Load now, then refresh on a timer (only while the tab is visible).
   useEffect(() => {
@@ -142,10 +146,11 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
           setError(null);
         })
         .catch((cause: unknown) => {
-          if (cause instanceof DOMException && cause.name === 'AbortError') return;
-          setError('The overview could not be loaded.');
+          if (isAbort(cause)) return;
+          setError(friendlyError(cause, 'The overview could not be loaded.'));
         });
     };
+    reload.current = load;
     load();
     const timer = window.setInterval(() => {
       if (!document.hidden) load();
@@ -248,14 +253,14 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
 
   return (
     <div className="ov-page">
-      <header className="ov-top">
-        <div>
-          <div className="ov-eyebrow">{now.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })}</div>
-          <h1>{greeting(now)}{firstName ? `, ${firstName}` : ''}.</h1>
-          {error && <p className="ov-error" role="alert">{error}</p>}
-        </div>
-        <button type="button" className="ov-btn is-ghost is-small" onClick={() => onNavigate('ingest')}>Ingest data</button>
-      </header>
+      <PageHeader
+        className="ov-top"
+        eyebrow={now.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })}
+        title={`${greeting(now)}${firstName ? `, ${firstName}` : ''}.`}
+        description="Today's claims, rule findings and the review work waiting for you."
+        actions={<button type="button" className="ov-btn is-ghost is-small" onClick={() => onNavigate('ingest')}>Ingest data</button>}
+      />
+      {error && <ErrorState title="Overview unavailable" message={error} onRetry={() => reload.current()} />}
 
       {/* The day's figures in one slim strip, each with its own small planet. */}
       <dl className="ov-strip">

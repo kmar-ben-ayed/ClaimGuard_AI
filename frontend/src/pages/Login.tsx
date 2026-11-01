@@ -19,7 +19,7 @@ export default function Login({ onLogin, theme, onToggleTheme }: LoginProps) {
   const [loginState, setLoginState] = useState<LoginState>('idle');
   // Set when the server could not check the password at all (its database is down), so the
   // page does not wrongly say the password was incorrect.
-  const [unavailable, setUnavailable] = useState(false);
+  const [unavailable, setUnavailable] = useState<'database' | 'network' | null>(null);
   // Two-step sign-in: asked for only once the server says this account uses it.
   const [needsCode, setNeedsCode] = useState(false);
   const [code, setCode] = useState('');
@@ -39,7 +39,7 @@ export default function Login({ onLogin, theme, onToggleTheme }: LoginProps) {
         return;
       }
       setCodeWrong(reason === 'two_step_failed');
-      setUnavailable(reason === 'database_unavailable');
+      setUnavailable(reason === 'database_unavailable' ? 'database' : reason === 'network_unavailable' ? 'network' : null);
       setLoginState('error');
     }
   };
@@ -210,7 +210,9 @@ export default function Login({ onLogin, theme, onToggleTheme }: LoginProps) {
                     <path d="M8 5v3.5M8 10.5v.5" stroke="var(--status-fail)" strokeWidth="1.3" strokeLinecap="round" />
                   </svg>
                   <span style={{ fontSize: '0.875rem', color: 'var(--status-fail-ink)', fontWeight: 500 }}>
-                    {unavailable
+                    {unavailable === 'network'
+                      ? 'ClaimGuard cannot reach its server right now. Check that the app is running, then try again.'
+                      : unavailable === 'database'
                       ? 'Sign-in is paused because the database is unavailable. Try again in a moment.'
                       : codeWrong
                         ? 'That code is not right, or it was already used. Wait for the next code and try again.'

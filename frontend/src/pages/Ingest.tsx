@@ -1,6 +1,8 @@
 import { useState, useRef, useCallback, useEffect } from 'react';
 import Sentinel from '../components/Sentinel';
-import { ApiError } from '../api/client';
+import PageHeader from '../components/PageHeader';
+import ErrorState from '../components/ErrorState';
+import { friendlyError } from '../api/errors';
 import { type IngestionResponse, type RejectedRecord } from '../api/ingestion';
 import { createIngestJob, getJob, listJobs, type Job } from '../api/jobs';
 import { listRules } from '../api/rules';
@@ -239,7 +241,7 @@ const selectFiles = useCallback((fileList?: FileList | File[] | null) => {
       setActiveJob(job.job_id);
     } catch (cause: unknown) {
       setStep('selected');
-      setError(cause instanceof ApiError ? cause.message : 'The backend could not process this input.');
+      setError(friendlyError(cause, 'The backend could not process this input.'));
     }
   };
 
@@ -266,7 +268,7 @@ const selectFiles = useCallback((fileList?: FileList | File[] | null) => {
       .catch((cause: unknown) => {
         setActiveJob(null);
         setStep('selected');
-        setError(cause instanceof Error ? cause.message : 'The result could not be read.');
+        setError(friendlyError(cause, cause instanceof Error ? cause.message : 'The result could not be read.'));
       });
   };
 
@@ -302,25 +304,21 @@ const selectFiles = useCallback((fileList?: FileList | File[] | null) => {
 
   return (
     <div className="page-shell">
-      {/* Header */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 28 }}>
-        <div>
-          <h1 style={{ fontSize: '1.5rem', fontWeight: 700, letterSpacing: '-0.03em', color: 'var(--text-primary)', marginBottom: 4 }}>Ingest Data</h1>
-          <p style={{ fontSize: '0.9rem', color: 'var(--text-secondary)' }}>Import claim data into ClaimGuard for validation and review.</p>
-        </div>
-        <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-          <span style={{ fontSize: '0.75rem', color: 'var(--text-tertiary)', marginRight: 4 }}>Supported formats:</span>
-          {['CSV', 'JSONL', 'JSON', 'FHIR'].map(f => (
-            <span key={f} style={{ fontFamily: "var(--font-sans)", fontSize: '0.6875rem', fontWeight: 700, color: 'var(--accent)', background: 'var(--accent-subtle)', border: '1px solid var(--status-pass-border)', borderRadius: 4, padding: '3px 9px' }}>{f}</span>
-          ))}
-        </div>
-      </div>
+      <PageHeader
+        eyebrow="Data intake"
+        title="Ingest data"
+        description="Import claim data into ClaimGuard for validation and review."
+        actions={(
+          <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+            <span style={{ fontSize: '0.75rem', color: 'var(--text-tertiary)', marginRight: 4 }}>Supported formats:</span>
+            {['CSV', 'JSONL', 'JSON', 'FHIR'].map(f => (
+              <span key={f} style={{ fontFamily: "var(--font-sans)", fontSize: '0.6875rem', fontWeight: 700, color: 'var(--accent)', background: 'var(--accent-subtle)', border: '1px solid var(--status-pass-border)', borderRadius: 4, padding: '3px 9px' }}>{f}</span>
+            ))}
+          </div>
+        )}
+      />
 
-      {error && (
-        <div style={{ background: 'var(--status-fail-bg)', border: '1px solid var(--status-fail-border)', borderRadius: 8, padding: '12px 16px', marginBottom: 16, color: 'var(--status-fail-ink)', fontSize: '0.8125rem' }}>
-          <strong>Ingestion failed:</strong> {error}
-        </div>
-      )}
+      {error && <ErrorState title="Ingestion failed" message={error} />}
 
       {/* COMPLETE STATE */}
       {step === 'complete' && (

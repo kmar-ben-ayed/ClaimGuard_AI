@@ -14,7 +14,7 @@ interface LandingProps {
 
 
 /* This page is a showcase, shown before sign-in: it describes how ClaimGuard works and holds no
-   data (no rule list, counts, versions or claims). The live rules are on Policy & Rules.
+   data (no rule list, counts, versions or claims). The live rules are on Policy & rules.
    Every example on it is an illustration built from synthetic values. */
 
 type Tone = 'pass' | 'fail' | 'uta' | 'review' | 'na';

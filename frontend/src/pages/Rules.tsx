@@ -1,6 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { getConfig, type ConfigPolicy, type ConfigRule } from '../api/config';
 import ShieldLoader from '../components/ShieldLoader';
+import PageHeader from '../components/PageHeader';
+import ErrorState from '../components/ErrorState';
+import { friendlyError } from '../api/errors';
 
 interface RulesProps {
   onNavigate?: (page: string) => void;
@@ -141,9 +144,12 @@ export default function Rules({ onNavigate }: RulesProps) {
   const [compareMode, setCompareMode] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     const controller = new AbortController();
+    setLoading(true);
+    setError(null);
     Promise.all([
       getConfig<ConfigRule[]>('rules.json', controller.signal),
       getConfig<Record<string, ConfigPolicy>>('policies.json', controller.signal),
@@ -151,12 +157,12 @@ export default function Rules({ onNavigate }: RulesProps) {
       setRules(configuredRules.map(toRule));
       setPolicies(Object.values(configuredPolicies).map(toPolicy));
     }).catch((reason: unknown) => {
-      if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : 'Unable to load policy configuration.');
+      if (!controller.signal.aborted) setError(friendlyError(reason, 'The policy configuration could not be loaded.'));
     }).finally(() => {
       if (!controller.signal.aborted) setLoading(false);
     });
     return () => controller.abort();
-  }, []);
+  }, [attempt]);
 
   const filtered = useMemo(() => rules.filter(rule => {
     const query = search.toLowerCase();
@@ -169,12 +175,29 @@ export default function Rules({ onNavigate }: RulesProps) {
   // Compare mode shows only the fields that differ; otherwise every field, differences marked.
   const shownFields = compareMode ? POLICY_FIELDS.filter(field => diff.fields.has(field.key)) : POLICY_FIELDS;
 
-  if (loading) return <div className="page-shell"><ShieldLoader label="Loading policy configuration…" /></div>;
-  if (error) return <div className="page-shell"><p style={{ color: 'var(--status-fail-ink)' }}>Unable to load policy configuration: {error}</p></div>;
+  const header = (
+    <PageHeader
+      eyebrow="Policy library"
+      title="Policy & rules"
+      description="Review the policies, validation rules, versions and evidence requirements used by ClaimGuard."
+      actions={error || loading ? undefined : <div className="rules-header-meta"><div><span>Policies</span><strong>{policies.length}</strong></div><div><span>Configured rules</span><strong>{rules.length}</strong></div></div>}
+    />
+  );
+
+  if (loading) return <div className="page-shell rules-page">{header}<ShieldLoader label="Loading policy configuration…" /></div>;
+
+  if (error) {
+    return (
+      <div className="page-shell rules-page">
+        {header}
+        <ErrorState title="Policy configuration unavailable" message={error} onRetry={() => setAttempt(n => n + 1)} />
+      </div>
+    );
+  }
 
   return (
     <div className="page-shell rules-page">
-      <div className="rules-page-header" style={{ marginBottom: 28, display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 20 }}><div><span className="sc-eyebrow">Policy library</span><h1 style={{ fontSize: '1.5rem', margin: '12px 0 4px' }}>Policy &amp; Rules</h1><p>Review the policies, validation rules, versions, and evidence requirements used by ClaimGuard.</p></div><div className="rules-header-meta"><div><span>Policies</span><strong>{policies.length}</strong></div><div><span>Configured rules</span><strong>{rules.length}</strong></div></div></div>
+      {header}
       <div className="rules-panel" style={{ background: 'var(--card-bg)', border: '1px solid var(--border)', borderRadius: 10, overflow: 'hidden', marginBottom: 24 }}>
         <div className="rules-panel-heading" style={{ padding: '16px 20px', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}><div><h2>Policy Matrix</h2><p>Policy-specific constraints applied during claim validation.</p></div><button onClick={() => setCompareMode(value => !value)} disabled={policies.length < 2} aria-pressed={compareMode}>{compareMode ? 'Show all fields' : 'Show differences only'}</button></div>
         {policies.length > 1 && (

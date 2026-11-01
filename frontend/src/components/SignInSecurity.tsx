@@ -1,4 +1,5 @@
 import { useEffect, useState, type CSSProperties, type FormEvent } from 'react';
+import { useConfirm } from './ConfirmDialog';
 import {
   ApiError, clearSession, confirmTwoStep, disableTwoStep, listSessions, revokeAllSessions, startTwoStep,
   type SessionInfo,
@@ -31,6 +32,7 @@ export default function SignInSecurity({ twoStepEnabled }: { twoStepEnabled: boo
   const [recovery, setRecovery] = useState<string[] | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const askConfirm = useConfirm();
   const [sessions, setSessions] = useState<SessionInfo[] | null>(null);
 
   useEffect(() => {
@@ -66,8 +68,13 @@ export default function SignInSecurity({ twoStepEnabled }: { twoStepEnabled: boo
     e.preventDefault();
     void run(async () => { await disableTwoStep(code.trim()); setEnabled(false); setRecovery(null); setCode(''); });
   };
-  const signOutEverywhere = () => {
-    if (!window.confirm('Sign out on every device, this one included?')) return;
+  const signOutEverywhere = async () => {
+    if (!(await askConfirm({
+      title: 'Sign out on every device?',
+      message: 'This ends every session for your account, this one included. You will need to sign in again.',
+      confirmLabel: 'Sign out everywhere',
+      tone: 'danger',
+    }))) return;
     void run(async () => {
       await revokeAllSessions();
       clearSession();

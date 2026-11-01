@@ -2,6 +2,10 @@
 import { apiFetch } from "../api/client";
 import RuleManager from "../components/RuleManager";
 import UserManager from "../components/UserManager";
+import PageHeader from "../components/PageHeader";
+import ErrorState from "../components/ErrorState";
+import { useConfirm } from "../components/ConfirmDialog";
+import { friendlyError } from "../api/errors";
 import "../styles/admin.css";
 
 const ICON_PATHS: Record<string, React.ReactNode> = {
@@ -366,6 +370,8 @@ export default function AdminPanel() {
   const listRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<HTMLDivElement>(null);
   const [revealSelected, setRevealSelected] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const confirm = useConfirm();
 
   const showToast = (type: "success" | "error", msg: string) => {
     // A new toast replaces the current one and restarts its timers (an older timer
@@ -383,6 +389,7 @@ export default function AdminPanel() {
   const loadData = useCallback(() => {
     if (activeFile === "rules.json" || activeFile === "users") return; // rules and users have their own managers
     setData(null);
+    setLoadError(null);
     apiFetch<any>(`${API}/${activeFile}`)
       .then(json => {
         let arr: any[] = [];
@@ -395,7 +402,7 @@ export default function AdminPanel() {
         setSelectedIndex(arr.length > 0 ? 0 : null);
         setDirty(false);
       })
-      .catch(e => { setData([]); showToast("error", e.message); });
+      .catch(e => { setData([]); setLoadError(friendlyError(e, "This list could not be loaded.")); });
   }, [activeFile]);
 
   useEffect(() => { loadData(); setQuery(""); }, [loadData]);
@@ -441,12 +448,18 @@ export default function AdminPanel() {
       body: JSON.stringify(buildPayload()),
     })
       .then(response => { showToast("success", response.message || "Saved"); setDirty(false); })
-      .catch(e => showToast("error", e.message))
+      .catch(e => showToast("error", friendlyError(e, e.message)))
       .finally(() => setSaving(false));
   };
 
-  const handleDiscard = () => {
-    if (dirty && !window.confirm("Discard unsaved changes?")) return;
+  const handleDiscard = async () => {
+    if (dirty && !(await confirm({
+      title: "Discard unsaved changes?",
+      message: "Your edits since the last save are lost.",
+      confirmLabel: "Discard changes",
+      cancelLabel: "Keep editing",
+      tone: "danger",
+    }))) return;
     loadData();
   };
 
@@ -467,9 +480,14 @@ export default function AdminPanel() {
     setRevealSelected(true);
   };
 
-  const removeItem = () => {
+  const removeItem = async () => {
     if (selectedIndex === null) return;
-    if (!window.confirm(`Delete ${labelOf(items[selectedIndex])}? It is removed when you save.`)) return;
+    if (!(await confirm({
+      title: `Delete ${labelOf(items[selectedIndex])}?`,
+      message: "It is removed when you save.",
+      confirmLabel: "Delete",
+      tone: "danger",
+    }))) return;
     const next = items.filter((_, i) => i !== selectedIndex);
     setData(next);
     setSelectedIndex(next.length > 0 ? Math.min(selectedIndex, next.length - 1) : null);
@@ -507,12 +525,11 @@ export default function AdminPanel() {
         <div className={`ad-toast is-${toast.type}${toast.leaving ? " is-leaving" : ""}`} role={toast.type === "error" ? "alert" : "status"}>{toast.msg}</div>
       )}
 
-      <header className="ad-head">
-        <div>
-          <h1>Admin</h1>
-          <p>Rules are written in plain English and checked before they run. Reference data is used by the rules. Users are the people who can sign in.</p>
-        </div>
-      </header>
+      <PageHeader
+        eyebrow="Administration"
+        title="System admin"
+        description="Rules are written in plain English and checked before they run. Reference data is used by the rules. Users are the people who can sign in."
+      />
 
       <nav className="ad-tabs" aria-label="What to manage">
         {FILES.map(f => (
@@ -521,9 +538,15 @@ export default function AdminPanel() {
             type="button"
             className="ad-tab"
             aria-pressed={activeFile === f.id}
-            onClick={() => {
+            onClick={async () => {
               if (f.id === activeFile) return;
-              if (dirty && !window.confirm("Switch? Unsaved changes will be lost.")) return;
+              if (dirty && !(await confirm({
+                title: "Switch without saving?",
+                message: "Unsaved changes on this list will be lost.",
+                confirmLabel: "Switch and discard",
+                cancelLabel: "Stay here",
+                tone: "danger",
+              }))) return;
               setActiveFile(f.id);
             }}
           >
@@ -582,7 +605,9 @@ export default function AdminPanel() {
               </>
             ) : (
               <div className="ad-blank" ref={editorRef}>
-                <p>{data ? "Select an entry to edit, or add a new one." : "Loading…"}</p>
+                {loadError
+                  ? <ErrorState compact title={`${fileLabel} unavailable`} message={loadError} onRetry={loadData} />
+                  : <p>{data ? "Select an entry to edit, or add a new one." : "Loading…"}</p>}
               </div>
             )}
             <footer className="ad-bar is-footer">

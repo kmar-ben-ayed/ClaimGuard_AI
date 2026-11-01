@@ -11,7 +11,7 @@ ENV VITE_API_BASE_URL=$VITE_API_BASE_URL
 RUN npm run build
 
 # nginx 1.30 (the stable line), running as an ordinary user on port 8080: no root process in the container.
-FROM nginxinc/nginx-unprivileged:1.30-alpine@sha256:f5116ed4606f3eb015dd4a8e28cb9b351476dc0ad4bc6e9f93b19cec130cdf03
+FROM nginxinc/nginx-unprivileged:1.31-alpine@sha256:b5047b9b76845eac124358373c6852377c52e4b05834a47647e955dd91cb8f1e
 # The published image can lag behind Alpine's security fixes: apply them at build time (the CI image
 # scan fails on any fixable high or critical issue), then go back to the unprivileged user.
 USER root

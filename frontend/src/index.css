@@ -1479,49 +1479,6 @@ div:has(> div > .data-table) {
 
 
 
-/* Single-column vertical flow throughout — no multi-column feature grids. */
-.landing-shell { position: relative; z-index: 0; overflow: clip; }
-.landing-shell h1 { letter-spacing: -0.03em !important; }
-.landing-shell h2 { letter-spacing: -0.02em !important; }
-.landing-shell h3 { letter-spacing: -0.01em !important; }
-.landing-shell section[id] { scroll-margin-top: 92px; }
-.landing-nav { padding: 0 clamp(18px, 4vw, 48px); }
-.landing-kpi-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
-.landing-pill-nav { display: inline-flex; }
-@media (max-width: 920px) { .landing-pill-nav { display: none !important; } }
-@media (max-width: 760px) {
-  .landing-nav-signin { display: none; }
-  .landing-shell footer { padding-left: 18px !important; padding-right: 18px !important; }
-}
-@media (max-width: 600px) { .sc-cta-chevrons { display: none; } .sc-cta { padding-right: 16px; } }
-@media (max-width: 520px) { .landing-kpi-grid { grid-template-columns: minmax(0, 1fr); } }
-.landing-hero { padding: 82px clamp(18px, 4vw, 48px) 72px; }
-.landing-hero-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 480px); gap: clamp(32px, 6vw, 72px); }
-@media (max-width: 1040px) {
-  .landing-hero-grid { grid-template-columns: minmax(0, 1fr); gap: 44px; }
-}
-.landing-feature-grid,
-.landing-workflow-grid,
-.landing-uncertainty-grid,
-.landing-state-grid,
-.landing-preview-grid { grid-template-columns: minmax(0, 1fr); max-width: 640px; margin-left: auto; margin-right: auto; }
-#review-example { scroll-margin-top: 76px; }
-
-@media (max-width: 760px) {
-  .landing-nav { padding: 0 18px; }
-  .landing-hero { padding-top: 56px; padding-bottom: 52px; }
-  .landing-hero-grid { grid-template-columns: minmax(0, 1fr); gap: 36px; }
-  .landing-hero h1 { font-size: 2.5rem !important; }
-  .landing-shell section { padding-left: 18px !important; padding-right: 18px !important; }
-  .landing-shell footer { gap: 18px; flex-wrap: wrap; }
-}
-
-@media (max-width: 520px) {
-  .landing-shell h2 { font-size: 1.75rem !important; }
-  .landing-shell footer { align-items: flex-start !important; }
-  .landing-shell footer > div:last-child { gap: 12px !important; flex-wrap: wrap; }
-}
-
 .claim-review-shell {
   display: flex;
   flex-direction: column;

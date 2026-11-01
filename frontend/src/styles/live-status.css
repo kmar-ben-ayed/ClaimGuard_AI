@@ -1,0 +1,25 @@
+/* The header's live-updates indicator (components/LiveStatus.tsx). */
+.live-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--text-secondary);
+  background: var(--card-bg);
+  border: 1px solid var(--border);
+}
+.live-status-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--text-tertiary); }
+.live-status-why { font-weight: 500; color: var(--text-tertiary); }
+.live-status.is-live { color: var(--status-pass-ink); }
+.live-status.is-live .live-status-dot { background: var(--status-pass); box-shadow: 0 0 0 3px var(--status-pass-bg); }
+.live-status.is-connecting .live-status-dot { background: var(--status-review); animation: live-status-blink 1.2s ease-in-out infinite; }
+.live-status.is-paused { color: var(--status-fail-ink); }
+.live-status.is-paused .live-status-dot { background: var(--status-fail); }
+@keyframes live-status-blink { 50% { opacity: 0.3; } }
+@media (prefers-reduced-motion: reduce) { .live-status-dot { animation: none !important; } }
+@media (max-width: 720px) { .live-status-why { display: none; } }

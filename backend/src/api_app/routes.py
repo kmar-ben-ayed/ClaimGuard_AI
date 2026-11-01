@@ -23,10 +23,11 @@ from api_app.schemas import (
     ClaimOverrideRequest,
     TextIngestRequest,
 )
-from api_app.security import acting_admin, bearer_token, require_admin, require_audit_reader, require_role
+from api_app.security import SESSION_COOKIE, acting_admin, bearer_token, csrf_token, principal_from_request, require_admin, require_audit_reader, require_role
 from api_app.services import ApiProblem, DATASET_SPLITS, load_claim_file
 from audit.logger import AuditWriteError
 from db.connection import DatabaseUnavailable
+from rule_authoring.service import AuthoringSettings
 from rule_engine.engine_core import with_current_confidence
 
 
@@ -328,6 +329,16 @@ def health(request: Request) -> dict[str, str]:
     return {"status": "ok", "service": "claimguard-api", "version": request.app.version}
 
 
+@v1_router.get("/support", tags=["system"])
+def support_contact(request: Request):
+    """Who to contact for help, for the Help menu: the technical contact the server is configured
+    with (CLAIMGUARD_TECH_CONTACT_EMAIL, the same address rule drafts are escalated to), or null."""
+    require_role(request, "auditor", "reviewer", "administrator")
+    authoring = getattr(request.app.state, "rule_authoring", None)
+    settings = authoring.settings if authoring is not None else AuthoringSettings.from_environment()
+    return {"contact_email": settings.technical_contact or None}
+
+
 @v1_router.get("/auth/me", tags=["authentication"])
 def authenticated_principal(request: Request):
     """Who is signed in. For an account session, also the account's own details;
@@ -337,7 +348,10 @@ def authenticated_principal(request: Request):
     user_store = getattr(request.app.state, "user_store", None)
     user = user_store.user_for_session(token) if token and user_store is not None else None
     account = {**user, "session_expires_at": user_store.session_expiry(token)} if user is not None else None
-    return {"actor": principal.actor, "role": principal.role, "account": account}
+    # The web app reads the CSRF token from here after a reload (its session cookie is HttpOnly).
+    cookie = request.cookies.get(SESSION_COOKIE)
+    return {"actor": principal.actor, "role": principal.role, "account": account,
+            **({"csrf_token": csrf_token(cookie)} if cookie and not request.headers.get("Authorization") else {})}
 
 
 @v1_router.get("/datasets/{split}", tags=["datasets"])
@@ -351,8 +365,13 @@ def get_quality(split: str, request: Request):
 
 
 @v1_router.get("/claims", tags=["claims"])
-def get_ingested_claims(request: Request, limit: int | None = Query(default=None, ge=1)):
-    return _current_confidence(request, _service(request, "ingestion_service").store.latest(limit))
+def get_ingested_claims(
+    request: Request,
+    limit: int = Query(default=100, ge=1, le=500),
+    cursor: str | None = Query(default=None, max_length=20, pattern=r"^[0-9]+$"),
+):
+    """One page of stored claims; next_cursor asks for the following page (null on the last)."""
+    return _current_confidence(request, _service(request, "ingestion_service").store.latest(limit, cursor))
 
 
 @v1_router.get("/claims/{claim_id}", tags=["claims"])
@@ -377,17 +396,17 @@ def evaluate_claims(payload: ClaimsBatchRequest, request: Request):
 
 @v1_router.post("/ingest/jsonl", tags=["ingestion"])
 def ingest_jsonl(payload: TextIngestRequest, request: Request):
-    return _service(request, "ingestion_service").ingest_jsonl(payload.text)
+    return _service(request, "ingestion_service").ingest_jsonl(payload.text, _uploader(request))
 
 
 @v1_router.post("/ingest/csv", tags=["ingestion"])
 def ingest_csv(payload: CsvIngestRequest, request: Request):
-    return _service(request, "ingestion_service").ingest_csv(payload.files)
+    return _service(request, "ingestion_service").ingest_csv(payload.files, _uploader(request))
 
 
 @v1_router.post("/ingest/fhir", tags=["ingestion"])
 def ingest_fhir(payload: FhirIngestRequest, request: Request):
-    return _service(request, "ingestion_service").ingest_fhir(payload.text, payload.sidecar_split)
+    return _service(request, "ingestion_service").ingest_fhir(payload.text, payload.sidecar_split, _uploader(request))
 
 
 @v1_router.post("/fhir/validate", tags=["fhir"])
@@ -417,10 +436,31 @@ def delete_claim(claim_id: str, request: Request, actor: str = Depends(acting_ad
     return {"status": "deleted", "claim_id": claim_id}
 
 
+def _server_claim(request: Request, claim: dict[str, Any]) -> dict[str, Any]:
+    """The claim as the server holds it (security plan P4.4). An explanation or evidence search
+    about a stored claim is about that claim as stored, or as a reviewer has since edited it,
+    never about a copy the client sends: it is recorded in the audit log under that claim's ID.
+    A claim that is not stored anywhere (an unsaved one) is used as sent."""
+    claim_id = claim.get("claim_id")
+    if not isinstance(claim_id, str) or not claim_id:
+        return claim
+    record = _service(request, "review_workflow_service").store.get(claim_id)
+    if "modified_claim" in record:
+        return record["modified_claim"]
+    try:
+        return _service(request, "ingestion_service").store.claim(claim_id)["claim"]
+    except ApiProblem as error:
+        if error.status_code != 404:
+            raise
+    backend_root = _service(request, "ingestion_service").backend_root
+    development = load_claim_file(backend_root / "data" / "development" / "claims.jsonl")
+    return next((item for item in development if item.get("claim_id") == claim_id), claim)
+
+
 @v1_router.post("/explanations", tags=["explanations"])
 def explain(payload: ExplanationRequest, request: Request):
     return _service(request, "explanation_service").explain(
-        payload.claim, payload.rule_id, payload.provider
+        _server_claim(request, payload.claim), payload.rule_id, payload.provider
     )
 
 
@@ -429,7 +469,12 @@ def record_review(payload: ReviewDecisionRequest, request: Request):
     decision = payload.model_dump(mode="json")
     decision["actor"] = _review_actor(request)
     decision["created_at"] = datetime.now(timezone.utc)
-    return _service(request, "audit_service").record_review(decision)
+    recorded = _service(request, "audit_service").record_review(decision)
+    # Counted for learning only once the audit log holds it (docs/LEARNING.md); never fails the review.
+    learning = getattr(request.app.state, "learning", None)
+    if learning is not None:
+        learning.record_review(decision, recorded["audit_index"])
+    return recorded
 
 
 @v1_router.post("/claims/{claim_id}/decision", status_code=201, tags=["reviews"])
@@ -447,6 +492,14 @@ def record_claim_decision(
 def _review_actor(request: Request) -> str:
     """The reviewer (or administrator) making a review decision, from their sign-in."""
     return require_role(request, "reviewer", "administrator").actor
+
+
+def _uploader(request: Request) -> str:
+    """Who uploaded claims, for the audit log: a signed-in reviewer or administrator. Only the
+    tests' compatibility mode lets an anonymous upload through, recorded as "anonymous"."""
+    if getattr(request.app.state, "compatibility_mode", False) and principal_from_request(request) is None:
+        return "anonymous"
+    return _review_actor(request)
 
 
 @v1_router.get("/claims/{claim_id}/workflow", tags=["reviews"])
@@ -490,6 +543,12 @@ def undo_claim_workflow_approval(claim_id: str, request: Request):
     return _current_confidence(request, _service(request, "review_workflow_service").undo_approval(claim_id, _review_actor(request)))
 
 
+@v1_router.post("/claims/{claim_id}/workflow/submission-check", tags=["reviews"])
+def claim_submission_check(claim_id: str, request: Request):
+    """Run before a claim is submitted or exported: 409 approval_stale when its approval no longer holds."""
+    return _service(request, "review_workflow_service").submission_check(claim_id, _review_actor(request))
+
+
 @v1_router.post("/claims/{claim_id}/workflow/undo", tags=["reviews"])
 def undo_claim_workflow_action(claim_id: str, request: Request):
     return _current_confidence(request, _service(request, "review_workflow_service").undo_last_action(claim_id, _review_actor(request)))
@@ -525,7 +584,7 @@ def _evidence_actor(request: Request) -> str:
 @v1_router.post("/claims/evidence", tags=["evidence"])
 def search_evidence(payload: EvidenceRequest, request: Request):
     actor = _evidence_actor(request)
-    return _service(request, "evidence_service").search(payload.claim, payload.rule_id, actor)
+    return _service(request, "evidence_service").search(_server_claim(request, payload.claim), payload.rule_id, actor)
 
 
 @v1_router.post("/claims/{claim_id}/documents", status_code=201, tags=["evidence"])
@@ -556,8 +615,10 @@ def delete_document(
 
 
 @v1_router.get("/audit/events", tags=["audit"])
-def audit_events(request: Request, limit: int = Query(default=100, ge=1, le=500), _reader: str = Depends(require_audit_reader)):
-    return _service(request, "audit_service").recent_events(limit)
+def audit_events(request: Request, limit: int = Query(default=100, ge=1, le=500),
+                 after: int | None = Query(default=None, ge=-1), _reader: str = Depends(require_audit_reader)):
+    # `after`: only events with a higher index (the Audit Trail page's live tail fetches with it).
+    return _service(request, "audit_service").recent_events(limit, after)
 
 
 @v1_router.get("/audit/verify", tags=["audit"])
@@ -625,7 +686,7 @@ async def legacy_validate_fhir(request: Request):
 
 @legacy_router.post("/api/fhir/ingest", include_in_schema=False)
 async def legacy_ingest_fhir(request: Request, sidecar: str | None = None):
-    return _service(request, "ingestion_service").ingest_fhir(await _legacy_text_body(request), sidecar)
+    return _service(request, "ingestion_service").ingest_fhir(await _legacy_text_body(request), sidecar, _uploader(request))
 
 
 @legacy_router.post("/api/fhir/export", include_in_schema=False)

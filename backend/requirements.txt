@@ -5,12 +5,20 @@ openai>=3.19,<4
 fastapi>=0.115,<1
 uvicorn[standard]>=0.30,<1
 httpx>=0.27,<1
-pytest>=8,<9
-pypdf>=4,<7
+# Keep the HTTP transport and its certificate bundle above their fixed releases.
+certifi>=2026.10.19,<2027
+urllib3>=2.8,<3
+# These packages can be present in the Python base image; keep them patched there too.
+msgpack>=1.2.3,<2
+setuptools>=84.1.0,<86
+# Parses uploaded PDFs (untrusted input): 6.21.4 fixes the parser advisories found on 2026-10-24.
+pypdf>=6.21.4,<7
 # PostgreSQL storage (used when DATABASE_URL is set; SQLite otherwise).
 psycopg[binary]>=3.2,<4
 psycopg-pool>=3.2,<4
-# Encrypts invitation links while they wait in the email outbox.
-cryptography>=42,<47
+# Encrypts invitation links while they wait in the email outbox. 48.0.1 bundles the patched OpenSSL.
+cryptography>=48.0.1,<51
+# The CA bundle httpx (and so the model client) trusts; 2026.10.19 drops a revoked authority.
 # Optional OCR for scanned PDFs: pytesseract + pdf2image (or pymupdf) and the Tesseract binary.
 # Dev only, to generate the demo PDFs: reportlab
+# Tests and audits: requirements-dev.txt. The image installs the pinned, hashed requirements.lock.

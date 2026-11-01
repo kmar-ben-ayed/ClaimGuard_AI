@@ -17,7 +17,7 @@ import json
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from db.sql import Sql
 
@@ -146,14 +146,22 @@ CREATE TABLE IF NOT EXISTS rule_drafts (
 class DraftStore:
     """Rule drafts in PostgreSQL (or a SQLite file, for offline tools)."""
 
-    def __init__(self, target: Path | str):
+    def __init__(self, target: Path | str, on_saved: Callable[[Any, dict[str, Any] | None, Draft], None] | None = None):
         self.sql = Sql(target)
         self.sql.create_sqlite_tables(DRAFTS_SQLITE_SCHEMA)
+        # Called inside the save's transaction with (db, the draft as it was stored, the draft
+        # now), so a state change and its live event commit together (api_app/realtime/drafting.py).
+        self.on_saved = on_saved
 
     def save(self, draft: Draft) -> Draft:
         draft.updated_at = now()
         record = json.dumps(draft.to_json(), ensure_ascii=False)
         with self.sql.transaction() as db:
+            before = None
+            if self.on_saved is not None and self.sql.postgres:
+                row = db.one("SELECT record FROM rule_drafts WHERE draft_id = ? FOR UPDATE", (draft.draft_id,))
+                before = json.loads(row[0]) if row is not None else None
+                self.on_saved(db, before, draft)
             db.execute(
                 "INSERT INTO rule_drafts (draft_id, rule_id, state, created_at, record) VALUES (?, ?, ?, ?, ?) "
                 "ON CONFLICT (draft_id) DO UPDATE SET state = excluded.state, record = excluded.record",

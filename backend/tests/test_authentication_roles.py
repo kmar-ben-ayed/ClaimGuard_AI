@@ -65,7 +65,6 @@ class AuthenticationRoleTests(unittest.TestCase):
                 "claim_id": "CG-TEST",
                 "rule_id": "R001",
                 "action": "request_information",
-                "actor": "forged",
                 "reason": "test",
                 "created_at": "2026-01-01T00:00:00Z",
                 "original_status": "FAIL",
@@ -83,7 +82,6 @@ class AuthenticationRoleTests(unittest.TestCase):
                 "claim_id": "CG-TEST",
                 "rule_id": "R001",
                 "action": "request_information",
-                "actor": "forged",
                 "reason": "test",
                 "created_at": "2026-01-01T00:00:00Z",
                 "original_status": "FAIL",
@@ -92,6 +90,11 @@ class AuthenticationRoleTests(unittest.TestCase):
         self.assertEqual(response.status_code, 201, response.text)
         events = self.client.get("/api/v1/audit/events", headers=self.headers(REVIEWER)).json()["events"]
         self.assertEqual(events[0]["actor"], "Reviewer One")
+        # The body cannot even name an actor (security plan P4.4): the field no longer exists.
+        forged = self.client.post("/api/v1/reviews", headers=self.headers(REVIEWER), json={
+            "claim_id": "CG-TEST", "rule_id": "R001", "action": "request_information", "actor": "forged",
+            "reason": "test", "created_at": "2026-01-01T00:00:00Z", "original_status": "FAIL"})
+        self.assertEqual(forged.status_code, 422)
 
     def test_administrator_can_access_admin_route_with_bearer_token(self):
         response = self.client.get("/api/v1/config/rules.json", headers=self.headers(ADMIN))

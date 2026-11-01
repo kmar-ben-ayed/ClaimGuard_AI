@@ -54,6 +54,9 @@ export interface DatasetResponse {
 export interface IngestedClaimsResponse extends DatasetResponse {
   batch_id: string;
   authorization_warning?: string | null;
+  /** Where the next page starts (null on the last page); total_count counts every stored claim. */
+  next_cursor?: string | null;
+  total_count?: number;
 }
 
 export interface IngestedClaimResponse {
@@ -147,9 +150,25 @@ export async function getDataset(split = 'development', limit = 500, signal?: Ab
   return apiFetch<DatasetResponse>(`/api/v1/datasets/${split}?limit=${limit}`, { signal });
 }
 
+/** Stored claims: the first `limit`, or every page when no limit is given (the API answers at most 500 per page). */
 export async function getIngestedClaims(limit?: number, signal?: AbortSignal): Promise<IngestedClaimsResponse> {
-  const query = limit === undefined ? '' : `?limit=${limit}`;
-  return apiFetch<IngestedClaimsResponse>(`/api/v1/claims${query}`, { signal });
+  const pageSize = limit === undefined ? 500 : Math.min(limit, 500);
+  let page = await apiFetch<IngestedClaimsResponse>(`/api/v1/claims?limit=${pageSize}`, { signal });
+  const all: IngestedClaimsResponse = { ...page, claims: [...page.claims], evaluations: { ...page.evaluations } };
+  while (limit === undefined && page.next_cursor) {
+    page = await apiFetch<IngestedClaimsResponse>(
+      `/api/v1/claims?limit=${pageSize}&cursor=${encodeURIComponent(page.next_cursor)}`, { signal });
+    all.claims.push(...page.claims);
+    Object.assign(all.evaluations, page.evaluations);
+  }
+  all.next_cursor = null;
+  return all;
+}
+
+/** One page of stored claims (security plan P1.2): the list shows the first page at once and fetches the rest behind it. */
+export async function getIngestedClaimsPage(limit: number, cursor: string | null, signal?: AbortSignal): Promise<IngestedClaimsResponse> {
+  const after = cursor ? `&cursor=${encodeURIComponent(cursor)}` : '';
+  return apiFetch<IngestedClaimsResponse>(`/api/v1/claims?limit=${Math.min(limit, 500)}${after}`, { signal });
 }
 
 export async function getIngestedClaim(claimId: string, signal?: AbortSignal): Promise<IngestedClaimResponse> {
@@ -193,6 +212,8 @@ export async function postReview(
   reason: string,
   originalStatus: Exclude<EvaluationStatus, 'NOT_IMPLEMENTED'>,
   signal?: AbortSignal,
+  // A dismissal's verdict: what the rule should have said and why (docs/LEARNING.md).
+  verdict?: { expected_status: string; reason_category: string },
 ): Promise<ReviewResponse> {
   return apiFetch<ReviewResponse>('/api/v1/reviews', {
     method: 'POST',
@@ -200,26 +221,15 @@ export async function postReview(
       claim_id: claimId,
       rule_id: ruleId,
       action,
-      actor: sessionStorage.getItem('claimguard-demo-actor') || 'unknown-reviewer',
       reason,
       created_at: new Date().toISOString(),
       original_status: originalStatus,
+      ...(verdict ?? {}),
     }),
     signal,
   });
 }
 
-export type ClaimDecision = 'approve' | 'reject' | 'reopen';
-
-/** Records a decision on the whole claim; "reopen" withdraws the previous one. */
-export async function postClaimDecision(claimId: string, decision: ClaimDecision, reason: string, signal?: AbortSignal): Promise<ReviewResponse> {
-  const actor = sessionStorage.getItem('claimguard-demo-actor') || 'unknown-reviewer';
-  return apiFetch<ReviewResponse>(`/api/v1/claims/${encodeURIComponent(claimId)}/decision`, {
-    method: 'POST',
-    body: JSON.stringify({ decision, actor, reason, created_at: new Date().toISOString() }),
-    signal,
-  });
-}
 
 function formatDate(value?: string): string {
   if (!value) return '—';

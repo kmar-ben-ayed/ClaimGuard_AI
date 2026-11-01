@@ -1,0 +1,94 @@
+/* The top bar's Help menu (components/HelpMenu.tsx). */
+.help-menu { position: relative; }
+.help-panel {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 1000;
+  width: 340px;
+  max-height: min(80vh, 640px);
+  overflow-y: auto;
+  background: var(--card-bg);
+  border: 1px solid var(--card-border);
+  border-radius: 12px;
+  box-shadow: var(--card-shadow-md);
+  color: var(--text-primary);
+}
+.help-title { margin: 0; padding: 14px 16px 6px; font-size: 0.9375rem; font-weight: 700; }
+.help-items { display: flex; flex-direction: column; padding: 0 8px 8px; }
+.help-items > button,
+.help-link,
+.help-note {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  width: 100%;
+  margin: 0;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  text-decoration: none;
+}
+.help-items > button, .help-link { cursor: pointer; }
+.help-items span, .help-link span, .help-note span { font-size: 0.875rem; font-weight: 600; }
+.help-items small, .help-link small, .help-note small { font-size: 0.75rem; color: var(--text-secondary); overflow-wrap: anywhere; }
+.help-items > button:hover, .help-link:hover { background: var(--accent-soft); }
+.help-items > button:focus-visible, .help-link:focus-visible, .help-how > button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.help-items > button[aria-expanded='true'] { background: var(--accent-soft); }
+.help-section { padding: 4px 10px 10px; }
+.help-subhead {
+  margin: 8px 0 6px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-tertiary);
+}
+.help-shortcuts dl { margin: 0; display: flex; flex-direction: column; gap: 6px; }
+.help-shortcuts dl > div { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.help-shortcuts dt { font-size: 0.8125rem; color: var(--text-secondary); }
+.help-shortcuts dd { margin: 0; flex: none; }
+.help-keys { display: inline-flex; gap: 4px; }
+.help-keys kbd {
+  min-width: 22px;
+  padding: 2px 6px;
+  border: 1px solid var(--border-strong);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  background: var(--surface);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  text-align: center;
+  color: var(--text-primary);
+}
+.help-how { border-top: 1px solid var(--card-border); padding: 10px 16px 14px; }
+.help-how > button {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  width: 100%;
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 0.875rem;
+  font-weight: 600;
+  cursor: pointer;
+  border-radius: 6px;
+}
+.help-how svg { transition: transform 0.2s ease; }
+.help-how svg.is-open { transform: rotate(180deg); }
+.help-how ol { margin: 10px 0 0; padding-left: 20px; display: flex; flex-direction: column; gap: 8px; }
+.help-how li::marker { color: var(--accent); font-weight: 700; font-size: 0.8125rem; }
+.help-how li b { display: block; font-size: 0.8125rem; }
+.help-how li span { display: block; font-size: 0.75rem; line-height: 1.5; color: var(--text-secondary); }
+@media (prefers-reduced-motion: reduce) { .help-how svg { transition: none; } }
+@media (max-width: 520px) { .help-panel { width: calc(100vw - 24px); right: -8px; } }

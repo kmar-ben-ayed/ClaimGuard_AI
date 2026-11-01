@@ -1,0 +1,111 @@
+name: Security checks
+
+# Secrets in the history, vulnerable npm packages, vulnerable images, and a software bill of
+# materials for each image (security plan Phase 7, review E8). The Python dependencies are
+# audited, and the security regression tests run, in postgres.yml. Every action is pinned to a
+# commit, so a moved tag cannot change what runs here.
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: "30 3 * * 1"  # weekly, for advisories published since the last change
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  secrets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0  # the whole history, not only the last commit
+      - uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e  # v3.0.0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install exactly the locked packages
+        run: npm ci --no-audit --no-fund
+      - name: Known vulnerabilities in the packages the app ships
+        run: npm audit --omit=dev --audit-level=high
+      - name: Type check
+        run: npx tsc --noEmit -p .
+      - name: Build
+        run: npm run build
+
+  images:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        image: [backend, frontend]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Build the image
+        run: docker build -t claimguard-${{ matrix.image }}:ci ./${{ matrix.image }}
+      - name: Scan it for known vulnerabilities (fixed ones fail the build)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
+        with:
+          image-ref: claimguard-${{ matrix.image }}:ci
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+      - name: Software bill of materials
+        uses: anchore/sbom-action@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c  # v0.24.3
+        with:
+          image: claimguard-${{ matrix.image }}:ci
+          format: spdx-json
+          artifact-name: sbom-${{ matrix.image }}.spdx.json
+
+  # On main only: push both images to GitHub's registry and sign them with Sigstore's keyless
+  # signing (review E8). The signature binds the image digest to this workflow run's identity, so
+  # a server can refuse any image this repository's CI did not build:
+  #   cosign verify ghcr.io/OWNER/REPO-backend@sha256:... \
+  #     --certificate-identity-regexp 'https://github.com/OWNER/REPO/.github/workflows/security.yml@refs/heads/main' \
+  #     --certificate-oidc-issuer https://token.actions.githubusercontent.com
+  publish:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [secrets, frontend, images]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write   # push to ghcr.io
+      id-token: write   # the OIDC token cosign signs with; no signing key is stored anywhere
+    strategy:
+      matrix:
+        image: [backend, frontend]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6  # v4.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6  # v4.1.2
+      - name: Build, push and sign by digest
+        env:
+          IMAGE: ghcr.io/${{ github.repository }}-${{ matrix.image }}
+        run: |
+          IMAGE=$(echo "$IMAGE" | tr '[:upper:]' '[:lower:]')
+          docker build -t "$IMAGE:${{ github.sha }}" ./${{ matrix.image }}
+          docker push "$IMAGE:${{ github.sha }}"
+          DIGEST=$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE:${{ github.sha }}")
+          cosign sign --yes "$DIGEST"
+          cosign verify "$DIGEST" \
+            --certificate-identity "https://github.com/${{ github.workflow_ref }}" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com > /dev/null
+          echo "Signed $DIGEST" >> "$GITHUB_STEP_SUMMARY"

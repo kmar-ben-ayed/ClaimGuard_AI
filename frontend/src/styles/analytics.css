@@ -3,7 +3,7 @@
    never colour alone. Colours come from tokens.css, so dark mode follows. */
 
 .an-page {
-  --an-heading: 'Manrope', var(--font-sans), sans-serif;
+  --an-heading: var(--font-heading);
   --an-radius: 12px;
   --an-inset: color-mix(in srgb, var(--ink) 3%, var(--surface));
   --an-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 10px 30px -14px rgba(15, 23, 42, 0.18);
@@ -355,7 +355,7 @@
 .an-axis {
   fill: var(--muted);
   font-family: var(--font-sans);
-  font-size: 11px;
+  font-size: 12px;
 }
 .an-bar {
   cursor: default;
@@ -583,3 +583,20 @@
     opacity: 0;
   }
 }
+
+/* Rule learning (docs/LEARNING.md) */
+.an-learning .an-muted { color: var(--muted); font-size: 12px; }
+.an-learning-why { display: flex; flex-wrap: wrap; gap: 4px; }
+.an-why { display: inline-flex; gap: 4px; align-items: baseline; padding: 2px 8px; border-radius: 999px; font-size: 12px; background: color-mix(in srgb, var(--unable, #f59e0b) 12%, transparent); color: var(--unable-text); }
+.an-why.is-rule { background: color-mix(in srgb, var(--fail) 12%, transparent); color: var(--fail-text); }
+.an-learning-grid { margin-top: 18px; }
+.an-steps, .an-fixes { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.an-steps li { display: flex; justify-content: space-between; gap: 12px; padding: 6px 10px; border-radius: 8px; background: color-mix(in srgb, var(--ink) 4%, transparent); }
+.an-row-button { all: unset; cursor: pointer; border-radius: 4px; }
+.an-row-button:hover { text-decoration: underline; }
+.an-row-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.an-versions { display: block; margin-top: 2px; font-size: 12px; font-weight: 400; color: var(--muted); }
+.an-versions .is-current { color: var(--ink); font-weight: 600; }
+.an-recent { white-space: nowrap; }
+.an-improvements { margin-top: 14px; }
+.an-improvements ul { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }

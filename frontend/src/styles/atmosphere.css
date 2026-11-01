@@ -1,0 +1,63 @@
+/* ══════════════════════════════════════════════════════════════════════
+   Atmosphere: the app-wide gradient
+   ──────────────────────────────────────────────────────────────────────
+   Soft, still teal, medical green and amber light behind every workspace
+   page, and nothing else: buttons, titles and the dock use solid colours.
+   Nothing here moves or resizes anything.
+   ══════════════════════════════════════════════════════════════════════ */
+
+:root {
+  --atmo-teal: rgba(34, 211, 238, 0.2);
+  --atmo-green: rgba(52, 211, 153, 0.15);
+  --atmo-amber: rgba(251, 191, 36, 0.12);
+}
+[data-theme='dark'] {
+  --atmo-teal: rgba(34, 211, 238, 0.13);
+  --atmo-green: rgba(52, 211, 153, 0.14);
+  --atmo-amber: rgba(251, 191, 36, 0.06);
+}
+
+/* The light behind every page. The shell keeps its own layering, so the light sits
+   above the shell's canvas and below everything on it (dock, pages, dialogs). */
+.workspace-shell { isolation: isolate; }
+.workspace-shell::before {
+  content: '';
+  position: fixed;
+  inset: -10%;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(40vw 32vw at 86% 8%, var(--atmo-teal), transparent 70%),
+    radial-gradient(34vw 30vw at 10% 40%, var(--atmo-green), transparent 70%),
+    radial-gradient(38vw 28vw at 66% 96%, var(--atmo-amber), transparent 70%);
+}
+
+/* The top bar's lower edge */
+.app-topbar::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 1px;
+  background: var(--line, rgba(148, 163, 184, 0.25));
+  pointer-events: none;
+}
+
+/* Primary buttons: one solid accent */
+.workspace-shell :is(.claims-page-primary, .rq-primary, .rn-primary, .btn-primary, .button-primary, .ad-btn.is-primary):not(:disabled) {
+  background: var(--accent);
+  border-color: transparent;
+}
+
+/* The selected filter and the current page in the dock */
+.workspace-shell .claims-page-filters button[aria-pressed='true'] { background: var(--ink); }
+.workspace-shell .rq-tab[aria-pressed='true'] { background: var(--accent-soft); }
+.workspace-shell .dock-item.is-active { background: var(--accent-soft); }
+/* Keep dock.css's hover rule: the selected tile steps aside while hovered. */
+@media (hover: hover) and (pointer: fine) {
+  .workspace-shell .dock-item.is-active:hover {
+    background: transparent;
+  }
+}
+.workspace-shell .dock-item.is-active::before { background: var(--accent); }

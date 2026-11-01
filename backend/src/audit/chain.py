@@ -21,8 +21,15 @@ def compute_hash(entry: AuditEntry) -> str:
 
 
 def verify_chain(entries: list[AuditEntry]) -> tuple[bool, int | None]:
-    expected_previous = GENESIS_HASH
-    for expected_index, entry in enumerate(entries):
+    """The whole chain, from the first event."""
+    return verify_segment(entries, 0, GENESIS_HASH)
+
+
+def verify_segment(entries: list[AuditEntry], first_index: int, previous_hash: str) -> tuple[bool, int | None]:
+    """Consecutive events that must start at first_index and link to previous_hash (the hash of
+    the event before them, or GENESIS_HASH). Returns the index of the first broken event."""
+    expected_previous = previous_hash
+    for expected_index, entry in enumerate(entries, first_index):
         if (
             type(entry.index) is not int
             or not isinstance(entry.timestamp, str)

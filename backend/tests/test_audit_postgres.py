@@ -1,6 +1,7 @@
 """The audit chain in PostgreSQL: one chain across writers, a signed head that catches
 tampering and truncation, and events that commit together with the head that covers them."""
 
+import secrets
 import tempfile
 import threading
 import unittest
@@ -13,7 +14,7 @@ from audit.logger import AuditIntegrityError, AuditLogger, AuditWriteError
 from audit.pg_store import PostgresAuditStore
 from tests import pg_support
 
-KEY = "a-checkpoint-key-of-at-least-32-characters"
+KEY = secrets.token_urlsafe(48)  # test-only, random like a real key (made per run: no key in the source)
 
 
 @pg_support.requires_postgres
@@ -66,15 +67,37 @@ class PostgresAuditTests(unittest.TestCase):
         self.assertEqual(len(entries), 40)
         self.assertEqual(verify_chain(entries), (True, None))
 
-    def test_a_rewritten_event_is_refused_on_the_next_write_and_on_restart(self):
+    def test_a_rewritten_event_is_caught_by_the_full_check_and_on_restart(self):
+        # Appends check only what is new (P0.3); a rewritten old event is caught by the full
+        # check (background, schedule, /audit/verify), which then refuses every write.
         logger = self.logger()
         logger.log("human_decision", "CLM-1", "reviewer@example.org", {"action": "confirm_issue"})
         with self.superuser() as connection:
             connection.execute("UPDATE audit.events SET payload_canonical = '{\"action\":\"dismiss\"}' WHERE idx = 0")
+        result = logger.verify_full()
+        self.assertIs(result["valid"], False)
+        self.assertEqual(result["first_broken_index"], 0)
         with self.assertRaises(AuditWriteError):
             logger.log("rule_execution", "CLM-1", "system", {})
         with self.assertRaises(AuditIntegrityError):
-            self.logger()
+            self.logger()  # within the tail a restart checks
+
+    def test_a_rewritten_event_beyond_the_tail_is_caught_by_the_full_check(self):
+        logger = self.logger()
+        logger.log_batch([("rule_execution", "CLM-1", "system", {"n": n}) for n in range(AuditLogger.TAIL_CHECK + 10)])
+        with self.superuser() as connection:
+            connection.execute("UPDATE audit.events SET payload_canonical = '{\"n\":-1}' WHERE idx = 3")
+        restarted = self.logger()  # the tail is intact, so it opens
+        self.assertIs(restarted.verify_full()["valid"], False)
+        with self.assertRaises(AuditIntegrityError):
+            restarted.log("rule_execution", "CLM-1", "system", {})
+
+    def test_events_another_process_appended_are_checked_before_extending_them(self):
+        first, second = self.logger(), self.logger()
+        first.log("rule_execution", "CLM-1", "system", {"by": "first"})
+        second.log("rule_execution", "CLM-1", "system", {"by": "second"})
+        first.log("rule_execution", "CLM-1", "system", {"by": "first again"})
+        self.assertEqual(verify_chain(PostgresAuditStore(self.url).all_entries()), (True, None))
 
     def test_a_cut_off_tail_is_caught_by_the_signed_head(self):
         logger = self.logger()
@@ -109,7 +132,7 @@ class PostgresAuditTests(unittest.TestCase):
         from audit.recover_checkpoint import preserve_and_reanchor_postgres
 
         self.logger().log("rule_execution", "CLM-1", "system", {})
-        with mock.patch.dict("os.environ", {"CLAIMGUARD_AUDIT_CHECKPOINT_KEY": "a-different-key-after-a-key-rotation!!"}):
+        with mock.patch.dict("os.environ", {"CLAIMGUARD_AUDIT_CHECKPOINT_KEY": secrets.token_urlsafe(48)}):  # a different key, after a rotation
             with self.assertRaises(AuditIntegrityError):
                 self.logger()  # the old head no longer verifies under the new key
             evidence = Path(self.temp_dir.name) / "evidence"

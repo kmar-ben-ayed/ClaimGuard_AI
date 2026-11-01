@@ -20,6 +20,8 @@ export interface WorkflowRecord {
   modified_claim?: BackendClaim;
   latest_evaluation?: RuleResult[];
   rejection?: { reason: string; notes?: string; reviewer: string; created_at: string };
+  /** What an approval covers, and whether the claim and the rules are still the ones approved. */
+  approval?: { claim_sha256: string | null; rules_version: string | null; claim_unchanged?: boolean; rules_unchanged?: boolean };
 }
 export interface WorkflowOverview { claims: Array<{ claim_id: string; workflow_state: WorkflowState; rule_result: 'PASSED' | 'FAILED' | 'UNABLE_TO_ASSESS' }>; counts: Record<WorkflowState, number>; total: number; }
 

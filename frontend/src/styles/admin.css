@@ -4,7 +4,7 @@
    their own, so the save and activate buttons never drift out of reach. */
 
 .ad-page {
-  --ad-heading: 'Manrope', var(--font-sans), sans-serif;
+  --ad-heading: var(--font-heading);
   --ad-inset: color-mix(in srgb, var(--ink) 3%, var(--surface));
   --ad-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 10px 30px -14px rgba(15, 23, 42, 0.18);
   display: grid;
@@ -633,3 +633,28 @@
     transition: opacity 150ms ease;
   }
 }
+
+/* Live updates on the Rules page (docs/REALTIME.md): the connection status, a draft's live
+   activity, and the notice when a draft waits for the admin. */
+.ad-live { font-size: 0.75rem; color: var(--muted); }
+.ad-live.is-live { color: var(--pass-text); font-weight: 600; }
+.ad-live.is-live::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 5px; border-radius: 50%; background: currentColor; vertical-align: middle; }
+.ad-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
+.ad-notice > span { flex: 1 1 220px; }
+.ad-timeline { list-style: none; margin: 8px 0 0; padding: 0; max-height: 220px; overflow-y: auto; font-size: 0.8125rem; }
+.ad-timeline li { padding: 3px 0 3px 10px; border-left: 2px solid var(--border, color-mix(in srgb, var(--muted) 30%, transparent)); }
+.ad-timeline li.is-pass { border-left-color: var(--pass-text); }
+.ad-timeline li.is-fail { border-left-color: var(--fail-text); }
+.ad-timeline li.is-review { border-left-color: var(--unable-text); }
+.ad-timeline time { color: var(--muted); font-variant-numeric: tabular-nums; margin-right: 6px; }
+
+/* Suggestions from reviewers (docs/LEARNING.md) */
+.ad-suggestions { margin: 0 0 8px; }
+.ad-proposals { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+.ad-proposal { display: flex; flex-direction: column; gap: 6px; padding: 14px 16px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface); }
+.ad-proposal.is-ready { border-color: color-mix(in srgb, var(--review-text) 40%, var(--border)); }
+.ad-proposal-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.ad-proposal-why { margin: 0; font-size: 0.875rem; }
+.ad-proposal-text { display: flex; flex-direction: column; gap: 8px; }
+.ad-proposal-text label { display: flex; flex-direction: column; gap: 4px; font-size: 0.8125rem; font-weight: 600; }
+.ad-proposal-text textarea { font: inherit; font-weight: 400; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); color: var(--ink); }

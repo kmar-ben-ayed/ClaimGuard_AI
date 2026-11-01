@@ -36,6 +36,14 @@
   min-height: 40px;
   border-radius: 10px !important;
 }
+/* One line at every width: "Ctrl K" (Windows) is wider than "⌘K", so the label gives way. */
+.topbar-search .search-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.topbar-search kbd { flex: none; white-space: nowrap; }
 .topbar-icon-button {
   width: 40px;
   height: 40px;

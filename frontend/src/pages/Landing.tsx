@@ -46,7 +46,7 @@ const FEATURES = [
       </svg>
     ),
     title: 'Human Oversight',
-    desc: 'Every claim passes through a structured human review step. Humans confirm, dismiss, or request additional information.',
+    desc: 'Findings that need a person go to structured human review. Reviewers confirm, dismiss with a reason, or request information.',
     tag: 'HUMAN-IN-LOOP',
     tone: 'uta' as const,
   },
@@ -75,23 +75,18 @@ const TONE = {
   na: { ink: 'var(--status-na-ink)', bg: 'var(--status-na-bg)', border: 'var(--status-na-border)', hue: 'var(--status-na)' },
 } as const;
 
-const RULE_EXAMPLES = [
-  { id: 'R001', name: 'Member eligibility', category: 'Eligibility' },
-  { id: 'R002', name: 'Provider enrollment', category: 'Provider' },
-  { id: 'R003', name: 'Service date validity', category: 'Temporal' },
-  { id: 'R004', name: 'Benefit coverage', category: 'Coverage' },
-  { id: 'R005', name: 'Duplicate claim check', category: 'Integrity' },
-  { id: 'R006', name: 'Diagnosis validity', category: 'Clinical' },
-  { id: 'R007', name: 'Service code validity', category: 'Clinical' },
-  { id: 'R008', name: 'Authorization reference', category: 'Authorization' },
-  { id: 'R009', name: 'Authorization validity', category: 'Authorization' },
-  { id: 'R010', name: 'Place of service', category: 'Facility' },
-  { id: 'R011', name: 'Billing provider NPI', category: 'Provider' },
-  { id: 'R012', name: 'Rendering provider NPI', category: 'Provider' },
-  { id: 'R013', name: 'Diagnosis-procedure alignment', category: 'Clinical' },
-  { id: 'R014', name: 'Age & gender appropriateness', category: 'Clinical' },
-  { id: 'R015', name: 'Coordination of benefits', category: 'Coverage' },
+/* This page is a showcase, shown before sign-in: it describes how ClaimGuard works and holds no
+   data (no rule list, counts, versions or claims). The live rules are on Policy & Rules. */
+
+/* An illustrative review, not a real claim: the kinds of checks and the four outcomes. */
+const EXAMPLE_CHECKS = [
+  { name: 'Required claim information', status: 'PASS', color: 'var(--status-pass-ink)', dot: 'var(--status-pass)' },
+  { name: 'Authorization reference', status: 'FAIL', color: 'var(--status-fail-ink)', dot: 'var(--status-fail)' },
+  { name: 'Authorization record', status: 'UNABLE TO ASSESS', color: 'var(--status-uta-ink)', dot: 'var(--status-uta)' },
+  { name: 'Supporting document', status: 'NOT APPLICABLE', color: 'var(--text-secondary)', dot: 'var(--text-tertiary)' },
 ];
+
+const REVIEW_ACTIONS = ['Confirm', 'Dismiss with reason', 'Request information', 'Correct and re-check'];
 
 const UNCERTAINTY_STATES = [
   {
@@ -128,8 +123,8 @@ const NAV_LINKS = [
   { id: 'top', label: 'Home' },
   { id: 'principles', label: 'Principles' },
   { id: 'workflow', label: 'Workflow' },
-  { id: 'rules', label: 'Rules' },
   { id: 'trust', label: 'Trust' },
+  { id: 'oversight', label: 'Oversight' },
 ];
 
 /* Reviewer avatars. Solid fills rather than gradients: white initials on the
@@ -143,20 +138,6 @@ const AVATARS = [
 export default function Landing({ onEnterApp }: LandingProps) {
   const [activeNav, setActiveNav] = useState('top');
   const activeStep = 2;
-
-  /* Categories map to a *tone*, not a raw colour: the pills need an ink for
-     the label plus a bg and border, and the old `${color}14` trick cannot
-     produce those from a token. */
-  const categoryTone: Record<string, keyof typeof TONE> = {
-    'Eligibility': 'review',
-    'Provider': 'uta',
-    'Temporal': 'na',
-    'Coverage': 'pass',
-    'Integrity': 'fail',
-    'Clinical': 'review',
-    'Authorization': 'uta',
-    'Facility': 'na',
-  };
 
   const scrollTo = (id: string) => {
     setActiveNav(id);
@@ -441,7 +422,7 @@ export default function Landing({ onEnterApp }: LandingProps) {
                 </svg>
               </span>
               <span style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--accent)' }}>
-                15 deterministic rules active · every outcome linked to evidence
+                Every outcome linked to the evidence behind it
               </span>
             </div>
 
@@ -505,7 +486,7 @@ export default function Landing({ onEnterApp }: LandingProps) {
 
             {/* KPI glass cards */}
             <div className="landing-kpi-grid" style={{ marginTop: 30 }}>
-              <div className="sc-glass-card sc-float-slow" style={{ padding: 20 }}>
+              <div className="sc-glass-card" style={{ padding: 20 }}>
                 <div style={{ display: 'flex', alignItems: 'flex-start', gap: 14 }}>
                   <div
                     style={{
@@ -527,14 +508,14 @@ export default function Landing({ onEnterApp }: LandingProps) {
                   </div>
                   <div>
                     <div style={{ fontSize: '0.875rem', fontWeight: 800, letterSpacing: '-0.02em' }}>
-                      15 Validation Rules
+                      Rules as data
                     </div>
                     <p style={{ fontSize: '0.6875rem', color: 'var(--text-secondary)', margin: '4px 0 0', lineHeight: 1.5 }}>
-                      Eligibility, coding, authorization and integrity checks — one authoritative engine.
+                      Payer rules run as versioned data in one authoritative engine, changed only with a person's confirmation.
                     </p>
                     <div style={{ marginTop: 10, display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                       <span className="sc-badge" style={{ fontSize: '0.5625rem', padding: '3px 9px' }}>
-                        v2.4.1 ACTIVE
+                        VERSIONED
                       </span>
                       <span
                         className="sc-badge"
@@ -553,7 +534,7 @@ export default function Landing({ onEnterApp }: LandingProps) {
                 </div>
               </div>
 
-              <div className="sc-glass-card sc-float-fast" style={{ padding: 20 }}>
+              <div className="sc-glass-card" style={{ padding: 20 }}>
                 <div style={{ display: 'flex', alignItems: 'flex-start', gap: 14 }}>
                   <div
                     style={{
@@ -575,7 +556,7 @@ export default function Landing({ onEnterApp }: LandingProps) {
                   </div>
                   <div>
                     <div style={{ fontSize: '0.875rem', fontWeight: 800, letterSpacing: '-0.02em' }}>
-                      4 Outcome States
+                      Explicit uncertainty
                     </div>
                     <p style={{ fontSize: '0.6875rem', color: 'var(--text-secondary)', margin: '4px 0 0', lineHeight: 1.5 }}>
                       Pass, fail, unable to assess, not applicable — no forced binary answers.
@@ -591,7 +572,7 @@ export default function Landing({ onEnterApp }: LandingProps) {
                         className="sc-badge"
                         style={{ fontSize: '0.5625rem', padding: '3px 9px', color: 'var(--status-uta-ink)', background: 'var(--status-uta-bg)', borderColor: 'var(--status-uta-border)' }}
                       >
-                        NEVER HALLUCINATES
+                        AI TEXT CHECKED
                       </span>
                     </div>
                   </div>
@@ -613,13 +594,13 @@ export default function Landing({ onEnterApp }: LandingProps) {
                   <Sentinel state="review" size={40} />
                   <div>
                     <div style={{ fontSize: '0.6875rem', color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 3 }}>
-                      Claim under review
+                      How a finding looks
                     </div>
-                    <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.875rem', fontWeight: 600, color: 'var(--text-primary)' }}>
-                      CLM-10482
+                    <div style={{ fontSize: '0.875rem', fontWeight: 700, color: 'var(--text-primary)' }}>
+                      Example finding
                     </div>
                     <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginTop: 3 }}>
-                      Meridian Health Group · Sep 15, 2026
+                      Illustration · synthetic data only
                     </div>
                   </div>
                 </div>
@@ -641,7 +622,7 @@ export default function Landing({ onEnterApp }: LandingProps) {
               <div style={{ padding: '18px 0' }}>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 8 }}>
                   <div style={{ fontSize: '0.8125rem', fontWeight: 700, color: 'var(--text-primary)' }}>
-                    R008 · Authorization reference
+                    Authorization reference
                   </div>
                   <span
                     style={{
@@ -673,7 +654,7 @@ export default function Landing({ onEnterApp }: LandingProps) {
                     overflowWrap: 'anywhere',
                   }}
                 >
-                  /lines/0/authorization_reference <span style={{ color: 'var(--text-tertiary)' }}>=</span>{' '}
+                  /lines/0/authorization_id <span style={{ color: 'var(--text-tertiary)' }}>=</span>{' '}
                   <span style={{ color: 'var(--status-fail-ink)' }}>null</span>
                 </div>
               </div>
@@ -694,7 +675,7 @@ export default function Landing({ onEnterApp }: LandingProps) {
                     cursor: 'pointer',
                   }}
                 >
-                  Review claim
+                  Open workspace
                 </button>
               </div>
             </div>
@@ -702,8 +683,8 @@ export default function Landing({ onEnterApp }: LandingProps) {
             {/* Stacked navigation */}
             <div className="sc-glass-card" style={{ padding: 8 }}>
               {[
-                { label: 'Review Queue', num: '01', dots: '• • •', active: false },
-                { label: 'Validation Rules', num: '02', dots: '● ● •', active: true },
+                { label: 'Claims', num: '01', dots: '• • •', active: false },
+                { label: 'Policy & Rules', num: '02', dots: '● ● •', active: true },
                 { label: 'Audit Trail', num: '03', dots: '• • •', active: false },
               ].map(row => (
                 <button
@@ -934,87 +915,6 @@ export default function Landing({ onEnterApp }: LandingProps) {
         </div>
       </section>
 
-      {/* ── Rules grid ───────────────────────────────────────────────────── */}
-      <section id="rules" style={{ padding: '80px 48px', borderTop: '1px solid var(--border)' }}>
-        <div style={{ maxWidth: 1200, margin: '0 auto' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', marginBottom: 40, gap: 16, flexWrap: 'wrap' }}>
-            <div>
-              <p style={{ fontSize: '0.75rem', fontWeight: 700, letterSpacing: '0.14em', color: 'var(--accent)', textTransform: 'uppercase', marginBottom: 12 }}>
-                Validation engine
-              </p>
-              <h2 style={{ fontSize: '2.25rem', fontWeight: 800, letterSpacing: '-0.02em', color: 'var(--text-primary)' }}>
-                15 validation rules
-              </h2>
-            </div>
-            <span
-              className="sc-badge"
-              style={{ color: 'var(--accent)', background: 'color-mix(in srgb, var(--accent) 8%, transparent)', borderColor: 'color-mix(in srgb, var(--accent) 22%, transparent)' }}
-            >
-              <span className="sc-dot" style={{ background: 'var(--accent)' }} />
-              v2.4.1 · ACTIVE
-            </span>
-          </div>
-
-          <div style={{ display: 'grid', gap: 10 }} className="landing-rule-grid">
-            {RULE_EXAMPLES.slice(0, 5).map(rule => {
-              const tone = TONE[categoryTone[rule.category] ?? 'na'];
-              return (
-                <div
-                  key={rule.id}
-                  className="sc-glass-card"
-                  style={{
-                    padding: '14px 16px',
-                    cursor: 'default',
-                    transition: 'all 0.15s ease',
-                    borderRadius: 16,
-                  }}
-                  onMouseEnter={e => {
-                    e.currentTarget.style.borderColor = tone.border;
-                    e.currentTarget.style.transform = 'translateX(4px)';
-                  }}
-                  onMouseLeave={e => {
-                    e.currentTarget.style.borderColor = '';
-                    e.currentTarget.style.transform = 'translateX(0)';
-                  }}
-                >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 8, gap: 10 }}>
-                    <span
-                      style={{
-                        fontFamily: 'var(--font-mono)',
-                        fontSize: '0.6875rem',
-                        fontWeight: 700,
-                        color: 'var(--accent)',
-                        letterSpacing: '0.04em',
-                      }}
-                    >
-                      {rule.id}
-                    </span>
-                    <span
-                      style={{
-                        fontSize: '0.625rem',
-                        fontWeight: 700,
-                        color: tone.ink,
-                        background: tone.bg,
-                        border: `1px solid ${tone.border}`,
-                        borderRadius: 999,
-                        padding: '3px 8px',
-                        letterSpacing: '0.06em',
-                        textTransform: 'uppercase',
-                      }}
-                    >
-                      {rule.category}
-                    </span>
-                  </div>
-                  <div style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--text-primary)', lineHeight: 1.4 }}>
-                    {rule.name}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      </section>
-
       {/* ── Uncertainty section ──────────────────────────────────────────── */}
       <section id="trust" style={{ padding: '80px 48px', borderTop: '1px solid var(--border)' }}>
         <div style={{ maxWidth: 1200, margin: '0 auto' }}>
@@ -1035,7 +935,7 @@ export default function Landing({ onEnterApp }: LandingProps) {
                 <strong style={{ color: 'var(--status-uta-ink)', fontFamily: 'var(--font-sans)', fontSize: '0.875rem' }}>
                   UNABLE TO ASSESS
                 </strong>{' '}
-                rather than forcing a binary outcome. The AI will never invent information to fill a gap.
+                rather than forcing a binary outcome. The AI cannot fill the gap: its text is checked against the evidence before it is shown.
               </p>
             </div>
 
@@ -1097,11 +997,11 @@ export default function Landing({ onEnterApp }: LandingProps) {
           <div className="sc-glass-card" style={{ padding: 24, maxWidth: 800, margin: '0 auto', textAlign: 'left' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20, paddingBottom: 16, borderBottom: '1px solid var(--border)', gap: 12, flexWrap: 'wrap' }}>
               <div>
-                <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.875rem', color: 'var(--accent)', fontWeight: 700 }}>
-                  CLM-10482
+                <div style={{ fontSize: '0.875rem', color: 'var(--accent)', fontWeight: 700 }}>
+                  Example claim review
                 </div>
                 <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginTop: 2 }}>
-                  Meridian Health Group · Dr. Sarah Chen
+                  Illustration · one check for each outcome
                 </div>
               </div>
               <div
@@ -1123,14 +1023,9 @@ export default function Landing({ onEnterApp }: LandingProps) {
             </div>
 
             <div style={{ display: 'grid', gap: 12 }} className="landing-preview-grid">
-              {[
-                { rule: 'R001', name: 'Member eligibility', status: 'PASS', color: 'var(--status-pass-ink)', dot: 'var(--status-pass)' },
-                { rule: 'R008', name: 'Authorization reference', status: 'FAIL', color: 'var(--status-fail-ink)', dot: 'var(--status-fail)' },
-                { rule: 'R009', name: 'Authorization validity', status: 'UNABLE TO ASSESS', color: 'var(--status-uta-ink)', dot: 'var(--status-uta)' },
-                { rule: 'R015', name: 'Coordination of benefits', status: 'NOT APPLICABLE', color: 'var(--text-secondary)', dot: 'var(--text-tertiary)' },
-              ].map(r => (
+              {EXAMPLE_CHECKS.map(r => (
                 <div
-                  key={r.rule}
+                  key={r.name}
                   style={{
                     display: 'flex',
                     alignItems: 'center',
@@ -1142,9 +1037,7 @@ export default function Landing({ onEnterApp }: LandingProps) {
                     padding: '11px 14px',
                   }}
                 >
-                  <span style={{ fontFamily: 'var(--font-mono)', fontSize: '0.6875rem', color: 'var(--accent)', fontWeight: 700, minWidth: 36 }}>
-                    {r.rule}
-                  </span>
+                  <span style={{ width: 7, height: 7, borderRadius: '50%', background: r.dot, flexShrink: 0 }} />
                   <span style={{ fontSize: '0.8125rem', color: 'var(--text-primary)', flex: 1 }}>{r.name}</span>
                   <span
                     style={{
@@ -1163,7 +1056,7 @@ export default function Landing({ onEnterApp }: LandingProps) {
             </div>
 
             <div style={{ display: 'flex', gap: 8, marginTop: 16, flexWrap: 'wrap' }}>
-              {['Confirm issue', 'Request info', 'Dismiss', 'Add note'].map((action, i) => (
+              {REVIEW_ACTIONS.map((action, i) => (
                 <button
                   key={action}
                   onClick={onEnterApp}
@@ -1202,13 +1095,6 @@ export default function Landing({ onEnterApp }: LandingProps) {
           <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
             <Sentinel state="idle" size={22} />
             <span style={{ fontSize: '0.875rem', fontWeight: 700, color: 'var(--text-primary)' }}>ClaimGuard AI</span>
-          </div>
-          <div style={{ display: 'flex', gap: 8 }}>
-            {['X', 'in', 'gh'].map(social => (
-              <button key={social} className="sc-ghost-btn" style={{ width: 34, height: 34, fontSize: '0.6875rem', fontWeight: 800 }} aria-label={social}>
-                {social}
-              </button>
-            ))}
           </div>
         </div>
 
@@ -1249,16 +1135,9 @@ export default function Landing({ onEnterApp }: LandingProps) {
           </span>
         </button>
 
-        <div style={{ display: 'flex', gap: 20, flexWrap: 'wrap', alignItems: 'center' }}>
-          {['Privacy', 'Terms', 'Security', 'Status'].map(link => (
-            <span key={link} style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', cursor: 'pointer' }}>
-              {link}
-            </span>
-          ))}
-          <span style={{ fontSize: '0.75rem', color: 'var(--text-tertiary)', fontWeight: 600 }}>
-            ClaimGuard AI • v1.0.2
-          </span>
-        </div>
+        <span style={{ fontSize: '0.75rem', color: 'var(--text-tertiary)', fontWeight: 600 }}>
+          Synthetic data only · no clinical or payment decisions
+        </span>
       </footer>
     </div>
   );

@@ -13,6 +13,7 @@ BACKEND_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BACKEND_ROOT / "src"))
 
 from api_app.main import create_app
+from db.connection import acting_as
 from api_app.security import Principal  # noqa: E402
 from rule_engine.engine_core import load_jsonl
 
@@ -65,9 +66,10 @@ class IngestAndWorkflowTests(unittest.TestCase):
         failing = {**copy.deepcopy(self.claim), "invoice_number": None}  # R001 (high severity) fails
         self.ingest(failing)
         service = self.app.state.review_workflow_service
-        record = service.store.get(failing["claim_id"])
         stale = [{**result, "status": "PASS"} for result in self.stored(failing["claim_id"])["evaluation"]]
-        service.store.save(failing["claim_id"], "PENDING_REVIEW", {**record, "latest_evaluation": stale})
+        with acting_as("system", "test"):  # written straight to the store, outside any request
+            record = service.store.get(failing["claim_id"])
+            service.store.save(failing["claim_id"], "PENDING_REVIEW", {**record, "latest_evaluation": stale})
         before = self.audit_count()
         response = self.client.post(f"/api/v1/claims/{failing['claim_id']}/workflow/decision", headers=REVIEWER,
                                     json={"decision": "approve", "reason": "Looks fine."})

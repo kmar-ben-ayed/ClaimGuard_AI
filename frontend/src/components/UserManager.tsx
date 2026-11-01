@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { setAuthToken } from '../api/client';
+import { clearSession } from '../api/client';
+import { ROLE_SUMMARY } from '../api/permissions';
 import {
-  createInvitation, createUser, listInvitations, listUsers, MIN_PASSWORD_LENGTH, resetPassword, resendInvitation,
+  createInvitation, createUser, listInvitations, listUsers, MIN_PASSWORD_LENGTH, resetPassword, resetTwoStep, resendInvitation,
   revokeInvitation, ROLE_LABELS, updateUser, type InvitableRole, type Invitation, type Role, type User,
 } from '../api/users';
 
@@ -30,15 +31,21 @@ function signedInEmail(): string {
   }
 }
 
+/** What the chosen role may do, in plain words, beside the role field (security plan Phase 5). */
+function RoleSummary({ role }: { role: Role }) {
+  return (
+    <div className="ad-field" aria-live="polite">
+      <span>What this role can do</span>
+      <ul className="ad-muted" style={{ margin: 0, paddingLeft: '1.1rem' }}>
+        {ROLE_SUMMARY[role].map(line => <li key={line}>{line}</li>)}
+      </ul>
+    </div>
+  );
+}
+
 /** The server has already ended this session; leave cleanly instead of failing on the next request. */
 function signOutHere() {
-  setAuthToken('');
-  try {
-    sessionStorage.removeItem('claimguard-demo-authenticated');
-    sessionStorage.removeItem('claimguard-role');
-  } catch {
-    // Storage unavailable: the reload below still drops the in-memory session.
-  }
+  clearSession();
   window.location.assign('/login');
 }
 
@@ -156,6 +163,12 @@ export default function UserManager() {
     run(() => resetPassword(current.user_id, newPassword), `New password set. ${current.email} was signed out everywhere.`);
   };
 
+  const clearTwoStep = () => {
+    if (!current) return;
+    if (!window.confirm(`Remove two-step sign-in for ${current.email}? They sign in with their password alone, then set it up again.`)) return;
+    run(() => resetTwoStep(current.user_id), `Two-step sign-in removed for ${current.email}; they were signed out everywhere.`);
+  };
+
   const dirty = current
     ? draft.display_name !== current.display_name || draft.role !== current.role || draft.active !== current.active
     : false;
@@ -261,6 +274,7 @@ export default function UserManager() {
                   {INVITABLE.map(role => <option key={role} value={role}>{ROLE_LABELS[role]}</option>)}
                 </select>
               </label>
+              <RoleSummary role={draft.role} />
             </div>
             <footer className="ad-bar is-footer">
               <span className="ad-muted">The link works once, for 24 hours.</span>
@@ -304,6 +318,7 @@ export default function UserManager() {
                   {ROLES.map(role => <option key={role} value={role}>{ROLE_LABELS[role]}</option>)}
                 </select>
               </label>
+              <RoleSummary role={draft.role} />
 
               {current ? (
                 <>
@@ -339,6 +354,9 @@ export default function UserManager() {
               {current ? (
                 <>
                   <span className={dirty ? 'ad-text-review' : 'ad-muted'}>{dirty ? 'Unsaved changes' : 'All changes saved'}</span>
+                  {current.two_step_enabled && (
+                    <button type="button" className="ad-btn" onClick={clearTwoStep} disabled={busy}>Reset two-step sign-in</button>
+                  )}
                   <button type="button" className="ad-btn" onClick={() => setDraft({ ...current, password: '' })} disabled={!dirty || busy}>Discard</button>
                   <button type="button" className="ad-btn is-primary" onClick={save} disabled={!dirty || busy}>{busy ? 'Saving…' : 'Save'}</button>
                 </>

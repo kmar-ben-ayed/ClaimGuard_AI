@@ -11,80 +11,61 @@ export class ApiError extends Error {
 }
 
 export const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000').replace(/\/$/, '');
-export const AUTH_TOKEN_KEY = 'claimguard-auth-token';
 
-export function setAuthToken(token: string): void {
-  if (token.trim()) sessionStorage.setItem(AUTH_TOKEN_KEY, token.trim());
-  else {
-    sessionStorage.removeItem(AUTH_TOKEN_KEY);
-    // Every way of signing out clears the token, so it also forgets a remembered sign-in.
-    forgetSession();
-  }
+// The session lives in an HttpOnly cookie the server sets at sign-in (security plan P4.2):
+// no script on this page can read it, and no token is ever kept in Web Storage. Requests that
+// change something carry the session's CSRF token, which the server hands out at sign-in and
+// on /auth/me (asked on every page load); it and a break-glass access token
+// (CLAIMGUARD_AUTH_TOKENS) are kept in memory only.
+let csrf = '';
+let breakGlassToken = '';
+
+function csrfToken(): string {
+  return csrf;
 }
 
-// "Remember me": the sign-in is also kept in localStorage, so it survives closing the
-// browser. The server still ends the session after 8 hours, and signing out forgets it.
-const REMEMBERED_SESSION_KEY = 'claimguard-remembered-session';
-
-interface RememberedSession {
-  token: string;
-  actor: string;
-  role: string;
+export function setCsrfToken(token: string | null | undefined): void {
+  csrf = token || '';
 }
 
-export function rememberSession(session: RememberedSession): void {
+export function setBreakGlassToken(token: string): void {
+  breakGlassToken = token.trim();
+}
+
+/** Forget everything this tab knows about the sign-in (the server clears its cookie at sign-out). */
+export function clearSession(): void {
+  breakGlassToken = '';
+  setCsrfToken(null);
   try {
-    localStorage.setItem(REMEMBERED_SESSION_KEY, JSON.stringify(session));
-  } catch {
-    // Storage unavailable (private mode): the sign-in lasts for this tab only.
-  }
-}
-
-export function forgetSession(): void {
-  try {
-    localStorage.removeItem(REMEMBERED_SESSION_KEY);
+    // claimguard-csrf: where builds before the in-memory CSRF token kept it.
+    for (const key of ['claimguard-demo-authenticated', 'claimguard-demo-actor', 'claimguard-role', 'claimguard-csrf']) {
+      sessionStorage.removeItem(key);
+    }
   } catch {
     // Nothing was stored.
   }
 }
 
-/** Copy a remembered sign-in into this tab when the tab has none. Returns whether it did. */
-export function restoreRememberedSession(): boolean {
-  try {
-    if (sessionStorage.getItem('claimguard-demo-authenticated') === 'true') return false;
-    const raw = localStorage.getItem(REMEMBERED_SESSION_KEY);
-    if (!raw) return false;
-    const session = JSON.parse(raw) as Partial<RememberedSession>;
-    if (typeof session.token !== 'string' || typeof session.actor !== 'string' || typeof session.role !== 'string') {
-      forgetSession();
-      return false;
-    }
-    sessionStorage.setItem(AUTH_TOKEN_KEY, session.token);
-    sessionStorage.setItem('claimguard-demo-authenticated', 'true');
-    sessionStorage.setItem('claimguard-demo-actor', session.actor);
-    sessionStorage.setItem('claimguard-role', session.role);
-    return true;
-  } catch {
-    forgetSession();
-    return false;
-  }
-}
-
-export function getAuthToken(): string {
-  return sessionStorage.getItem(AUTH_TOKEN_KEY) || '';
-}
+/** Fired when the server answers 401: the session ended (expired, revoked, signed out elsewhere). */
+export const SIGNED_OUT_EVENT = 'claimguard:signed-out';
 
 export async function apiFetch<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const token = getAuthToken();
+  const method = (options.method || 'GET').toUpperCase();
+  const csrf = method !== 'GET' && method !== 'HEAD' ? csrfToken() : '';
   const response = await fetch(`${API_BASE_URL}${path}`, {
     ...options,
+    credentials: 'include',
     headers: {
       Accept: 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(breakGlassToken ? { Authorization: `Bearer ${breakGlassToken}` } : {}),
+      ...(csrf ? { 'X-CSRF-Token': csrf } : {}),
       ...(options.body ? { 'Content-Type': 'application/json' } : {}),
       ...options.headers,
     },
   });
+  if (response.status === 401 && path !== '/api/v1/auth/login') {
+    window.dispatchEvent(new Event(SIGNED_OUT_EVENT));
+  }
 
   const contentType = response.headers.get('content-type') || '';
   const payload = contentType.includes('application/json') ? await response.json() : await response.text();
@@ -104,15 +85,25 @@ export async function apiFetch<T>(path: string, options: RequestInit = {}): Prom
     const code = typeof payload === 'object' && payload && 'code' in payload
       ? String(payload.code)
       : undefined;
+    if (response.status === 403 && code !== 'csrf_failed') {
+      const role = (() => { try { return sessionStorage.getItem('claimguard-role'); } catch { return null; } })();
+      throw new ApiError(
+        `Your role${role ? ` (${role})` : ''} cannot do this. Ask an administrator if you need it.`, 403, code);
+    }
+    if (response.status === 429) {
+      throw new ApiError('Too many requests of this kind for now. Wait a little and try again.', 429, code);
+    }
     throw new ApiError(message, response.status, code);
   }
 
   return payload as T;
 }
 
-export async function authenticate(token: string): Promise<{ actor: string; role: string }> {
+/** Who this browser is signed in as: by its session cookie, or by a break-glass token. */
+export async function authenticate(token?: string): Promise<{ actor: string; role: string; csrf_token?: string | null }> {
   const response = await fetch(`${API_BASE_URL}/api/v1/auth/me`, {
-    headers: { Accept: 'application/json', Authorization: `Bearer ${token.trim()}` },
+    credentials: 'include',
+    headers: { Accept: 'application/json', ...(token?.trim() ? { Authorization: `Bearer ${token.trim()}` } : {}) },
   });
   const payload = await response.json();
   if (!response.ok) {
@@ -122,28 +113,30 @@ export async function authenticate(token: string): Promise<{ actor: string; role
       typeof payload?.code === 'string' ? payload.code : undefined,
     );
   }
-  return payload as { actor: string; role: string };
+  return payload as { actor: string; role: string; csrf_token?: string | null };
 }
 
 export interface Session {
-  token: string;
   expires_at: string;
   actor: string;
   display_name: string;
   role: string;
+  csrf_token: string;
 }
 
-/** Sign in with an account an administrator created. Returns a session token for this tab. */
-export function login(email: string, password: string): Promise<Session> {
-  return apiFetch<Session>('/api/v1/auth/login', {
+/** Sign in with an account an administrator created. The server sets the session cookie;
+ * with `remember` it outlives closing the browser (until the session's 8 hours end). */
+export async function login(email: string, password: string, remember = false, code?: string): Promise<Session> {
+  const session = await apiFetch<Session>('/api/v1/auth/login', {
     method: 'POST',
-    body: JSON.stringify({ email: email.trim(), password }),
+    body: JSON.stringify({ email: email.trim(), password, remember, ...(code ? { code } : {}) }),
   });
+  setCsrfToken(session.csrf_token);
+  return session;
 }
 
-/** Ends the server session; the caller clears the tab's token either way. */
+/** Ends the server session and clears its cookie; the caller clears the tab either way. */
 export async function logout(): Promise<void> {
-  if (!getAuthToken()) return;
   try {
     await apiFetch('/api/v1/auth/logout', { method: 'POST' });
   } catch {
@@ -164,9 +157,40 @@ export interface Profile {
     created_at: string;
     updated_at: string;
     session_expires_at: string | null;
+    two_step_enabled?: boolean;
   } | null;
 }
 
 export function getProfile(signal?: AbortSignal): Promise<Profile> {
   return apiFetch<Profile>('/api/v1/auth/me', { signal });
+}
+
+// Sign-in security on the Profile page (review E3): one's own sessions and two-step sign-in.
+export interface SessionInfo {
+  session_id: string;
+  created_at: string;
+  last_seen_at: string;
+  expires_at: string;
+  current: boolean;
+}
+
+export function listSessions(signal?: AbortSignal): Promise<{ sessions: SessionInfo[] }> {
+  return apiFetch('/api/v1/auth/sessions', { signal });
+}
+
+/** Ends every session of this account, this browser's included. */
+export function revokeAllSessions(): Promise<{ sessions: number }> {
+  return apiFetch('/api/v1/auth/sessions/revoke-all', { method: 'POST' });
+}
+
+export function startTwoStep(): Promise<{ secret: string; otpauth_uri: string }> {
+  return apiFetch('/api/v1/auth/two-step/start', { method: 'POST' });
+}
+
+export function confirmTwoStep(code: string): Promise<{ recovery_codes: string[] }> {
+  return apiFetch('/api/v1/auth/two-step/confirm', { method: 'POST', body: JSON.stringify({ code }) });
+}
+
+export function disableTwoStep(code: string): Promise<{ status: string }> {
+  return apiFetch('/api/v1/auth/two-step/disable', { method: 'POST', body: JSON.stringify({ code }) });
 }

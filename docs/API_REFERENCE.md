@@ -8,6 +8,10 @@ Errors always have the shape `{"error": "...", "code": "..."}`. While PostgreSQL
 | POST | `/auth/login` | `{email, password}` -> `{token, expires_at, actor, display_name, role}`; the only `/api` route besides health that needs no token |
 | POST | `/auth/logout` | Revoke the caller's session |
 | GET | `/auth/me` | `{actor, role}` of the Bearer token |
+| POST | `/auth/ws-ticket` | A single-use ticket (30 s) for the live-updates socket: `{ticket, expires_at, url}`. Signed-in accounts only. See [REALTIME.md](REALTIME.md#signing-in) |
+| WebSocket | `/ws` | Live updates: first message `{"op": "auth", "ticket"}`, then `subscribe` / `unsubscribe` / `resume` / `ping`. Origin checked against `CLAIMGUARD_CORS_ORIGINS`. See [REALTIME.md](REALTIME.md#protocol) |
+| WebSocket | `/ws/validate` | Streaming claim validation for integrations: send `{"op": "validate", "claim"}`, receive one `rule` message per rule, then a `summary`; audited like `POST /claims/evaluate`. Reviewer, administrator; ticket sign-in. See [REALTIME.md](REALTIME.md#streaming-validation-integrations) |
+| GET | `/events/stream?topics=&ticket=` | The same events as Server-Sent Events (session or ticket); resumes from `Last-Event-ID` |
 | GET | `/users` | All accounts, no password data. **Administrator** |
 | POST | `/users` | Create an account `{email, display_name, role, password}` (201). **Administrator** |
 | PATCH | `/users/{user_id}` | Change `display_name`, `role` or `active`. **Administrator** |
@@ -28,6 +32,15 @@ Errors always have the shape `{"error": "...", "code": "..."}`. While PostgreSQL
 | POST | `/fhir/validate` | `{bundle}` or `{text}` |
 | POST | `/fhir/export` | `{claim}` -> FHIR Bundle |
 | POST | `/explanations` | `{claim, rule_id, provider: "mock"|"openai"}` |
+| POST | `/ingest/jobs` | `{format, text \| files, sidecar_split?}`: an upload as a background job (202 + `Location`). Reviewer, administrator. See [REALTIME.md](REALTIME.md#jobs) |
+| POST | `/explanations/jobs` | `{claim_ids}`: explain every FAIL / UNABLE finding in the background (202 + `Location`). Reviewer, administrator |
+| GET | `/jobs/{job_id}` | A job's state and counts; `?result=true` adds a finished upload's result. Its owner, administrators, auditors |
+| GET | `/jobs` | Jobs (`active`, `kind`, `mine` filters); reviewers see their own |
+| GET | `/claims/{claim_id}/explanations` | Stored explanations with their source (`fallback` or `llm`) |
+| GET | `/explanations/summary?claim_ids=` | Stored explanation sources per claim |
+| PUT | `/claims/{claim_id}/presence` | I have this claim open (advisory; reviewers, administrators). See [REALTIME.md](REALTIME.md#presence) |
+| DELETE | `/claims/{claim_id}/presence` | I closed it |
+| GET | `/claims/{claim_id}/presence` | Who has it open: display names and roles |
 | POST | `/claims/{claim_id}/documents` | Attach a PDF `{attachment_id, filename, content_base64}` (raw PDF up to 3 MB, 30 pages; 201, idempotent) |
 | GET | `/claims/{claim_id}/documents` | Attached documents, metadata only |
 | DELETE | `/claims/{claim_id}/documents/{document_id}` | Remove a document (audited) |
@@ -40,7 +53,7 @@ Errors always have the shape `{"error": "...", "code": "..."}`. While PostgreSQL
 | POST | `/claims/{claim_id}/overrides` | Persist a justified claim edit, rerun deterministic rules, and return the workflow to `PENDING_REVIEW` |
 | POST | `/claims/{claim_id}/revalidate` | Rerun rules on the current claim and return it to pending review |
 | POST | `/claims/{claim_id}/physician-responses` | Record an actually received response against the latest request and move the claim to `INFORMATION_RECEIVED`; sender is not externally authenticated |
-| GET | `/audit/events?limit=` | Recent audit events (allow-listed fields) |
+| GET | `/audit/events?limit=&after=` | Recent audit events (allow-listed fields), newest first; `after` returns only those with a higher index (the live audit tail) |
 | GET | `/audit/verify` | `{valid, first_broken_index}` |
 | GET | `/config/{file}` | Read a reference file (`rules.json`, `policies.json`, ...) |
 | POST | `/config/{file}` | Save a reference file. **Admin token required**; `rules.json` is read-only here (409) |

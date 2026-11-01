@@ -3,6 +3,7 @@ import hashlib
 import hmac
 import json
 import logging
+import os
 import re
 import secrets
 from pathlib import Path
@@ -153,9 +154,22 @@ def _has_prohibited_clinical_advice(text: str) -> bool:
     ))
 
 
+def _line_labels(finding: dict) -> dict[str, str]:
+    """How a reviewer names each service line in the evidence: /lines/0 is "line 1"."""
+    indexes = sorted({
+        int(match.group(1))
+        for item in finding.get("evidence", [])
+        if isinstance(item, dict) and isinstance(item.get("path"), str)
+        for match in [re.match(r"/lines/(\d+)(?:/|$)", item["path"])]
+        if match
+    })
+    return {f"/lines/{index}": f"line {index + 1}" for index in indexes}
+
+
 def _unsupported_factual_values(text: str, finding: dict) -> list[str]:
     """Find numeric or labelled identifiers asserted without supplied evidence support."""
-    support = _evidence_text(finding)
+    # A line's reviewer-facing number ("line 2" for /lines/1) is supported by its evidence path.
+    support = _evidence_text(finding) + " " + " ".join(_line_labels(finding).values())
     candidates = re.findall(r"\b\d+(?:\.\d+)?\b", text)
     candidates += re.findall(
         r"\b(?:patient|member|claim|invoice|authorization)(?:\s+id)?\s*[:#]?\s*"
@@ -216,6 +230,11 @@ class GroundedExplanationAgent:
         except Exception as error:
             logger.warning("LLM explanation rejected; using deterministic fallback: %s", type(error).__name__)
             return {**deterministic_fallback(finding, rule), "fallback_used": True}
+
+
+# The placeholders RequestPseudonymizer writes, and the role each stands for in reviewer text.
+_PLACEHOLDER = re.compile(r"\b(PATIENT|MEMBER|IDENTIFIER)_[0-9a-f]{16}\b")
+_PLACEHOLDER_ROLE = {"PATIENT": "the patient ID", "MEMBER": "the member ID", "IDENTIFIER": "the identifier"}
 
 
 class RequestPseudonymizer:
@@ -301,8 +320,22 @@ If the rule status is PASS or NOT_APPLICABLE:
 - State that the claim passed this rule check with no issues.
 - The recommendation must be exactly: "No correction required. Keep the current claim data."
 
-If the rule status is FAIL or UNABLE_TO_ASSESS:
-- Explain only the supported issue or uncertainty and suggest source verification.
+If the rule status is FAIL or UNABLE_TO_ASSESS, write for a claims reviewer, in plain, warm,
+professional English:
+- "explanation": two or three short sentences, at most 60 words. Start with what this claim
+  shows, quoting only the deciding values from the evidence (dates, quantities, amounts, codes),
+  then say in a few words why that breaks the requirement. For UNABLE_TO_ASSESS, say which value
+  is missing and why the check cannot be completed without it. Mention only the lines that cause
+  the issue, not the ones that are fine. Do not name the rule ID (the reviewer already sees it),
+  do not repeat or lightly reword "engine_explanation", and never start with "The claim failed"
+  or "This rule checks".
+- "recommendation": one concrete next step that fixes this specific issue, starting with a verb,
+  about the claim data or its source documents. It must follow from the explanation above.
+- Write numbers and dates exactly as they appear in the evidence, without thousands separators,
+  and never calculate new figures (sums, differences, day counts).
+- Refer to people and records by their role ("the member ID", "the provider"). Never write
+  identifier values or placeholder tokens such as MEMBER_..., PATIENT_... or IDENTIFIER_....
+- Name service lines by "line_labels" in the data (/lines/0 is "line 1"), never by their index.
 
 The cited_evidence_paths list may contain only these exact paths:
 {json.dumps(allowed_paths, ensure_ascii=False)}
@@ -338,6 +371,7 @@ Return only a JSON object with exactly these keys:
                 pseudonymizer.replace_known(str(finding.get("explanation") or ""))
             ),
             "evidence": safe_evidence,
+            "line_labels": _line_labels(finding),
             "rule": {
                 "rule_id": self._sanitise(rule.get("rule_id"), max_len=40),
                 "version": self._sanitise(rule.get("version"), max_len=80),
@@ -351,7 +385,29 @@ Return only a JSON object with exactly these keys:
             + "\n[END UNTRUSTED DATA]"
         )
 
-        response = self.client.chat.completions.create(
+        from api_app.monitoring import model_calls
+
+        if not model_calls.allow("explanation", self.model_name):
+            raise RuntimeError("the hourly AI call cap is reached")  # the caller falls back to the engine's text
+        try:
+            response = self._create(prompt, user_message)
+        except Exception:
+            model_calls.record("explanation", self.model_name, "error")
+            raise
+        model_calls.record("explanation", self.model_name)
+        raw = response.choices[0].message.content
+        output = json.loads(raw)
+        # The model only ever saw placeholders for identifiers; any it repeats would mean nothing
+        # to the reviewer, so they become the plain role ("the member ID").
+        for key in ("explanation", "recommendation"):
+            if isinstance(output, dict) and isinstance(output.get(key), str):
+                text = _PLACEHOLDER.sub(lambda match: _PLACEHOLDER_ROLE[match.group(1)], output[key])
+                # "member ID MEMBER_…" became "member ID the member ID": keep one.
+                output[key] = re.sub(r"\b((?:member|patient) ID) the \1\b", r"\1", text, flags=re.IGNORECASE)
+        return output
+
+    def _create(self, prompt: str, user_message: str):
+        return self.client.chat.completions.create(
             model=self.model_name,
             temperature=0,
             timeout=self.timeout_seconds,
@@ -360,10 +416,11 @@ Return only a JSON object with exactly these keys:
                 {"role": "system", "content": prompt},
                 {"role": "user", "content": user_message}
             ],
+            # A reasoning model (Nemotron 3.5, for one) thinks for many seconds before a short
+            # explanation; OPENAI_THINKING=off asks it to answer directly.
+            **({"extra_body": {"chat_template_kwargs": {"enable_thinking": False}}}
+               if os.environ.get("OPENAI_THINKING", "").strip().lower() == "off" else {}),
         )
-
-        raw = response.choices[0].message.content
-        return json.loads(raw)
 
 
 if __name__ == "__main__":

@@ -1,3 +1,4 @@
+import contextvars
 import hashlib
 import json
 import os
@@ -8,12 +9,13 @@ from functools import wraps
 from copy import deepcopy
 from json import JSONDecoder, JSONDecodeError
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 from uuid import uuid4
 
 from openai import OpenAI
 
 from AI_agent.confidence import assess
+from AI_agent.endpoint_policy import EndpointNotAllowed, check_base_url
 from AI_agent.llm_adapter import (
     MockExplanationProvider,
     OpenAIExplanationProvider,
@@ -21,7 +23,6 @@ from AI_agent.llm_adapter import (
     validate_explanation,
 )
 from api_app.quality import score_quality
-from audit.chain import verify_chain
 from audit.logger import AuditLogger, AuditWriteError
 from audit.store import AuditStore
 from normalisation.csv_to_jsonl import convert_files
@@ -36,9 +37,18 @@ from normalisation.schema_subset import validate as validate_claim_schema
 from rule_engine.engine_core import baseline, deciding_paths, load_jsonl, rules_version, validate_transport
 from db.connection import DatabaseUnavailable
 from db.sql import Sql
+from keys import seal_json, unseal_json
+from keys.hashing import keyed_hash
 
 
 BACKEND_ROOT = Path(__file__).resolve().parents[2]
+# Set by a background job while it runs an upload (api_app/jobs.py): called with ("total", None, n)
+# first, then ("rejected", index, reason) and ("accepted", claim_id, results) as each record is decided, so
+# the job can report progress claim by claim. Unset (the synchronous endpoints), nothing changes.
+ingest_progress: contextvars.ContextVar[Callable[..., None] | None] = contextvars.ContextVar("ingest_progress", default=None)
+PROGRESS_CHUNK = 25
+# How long one explanation request to the language model may take before the engine's text is used.
+EXPLANATION_TIMEOUT_SECONDS = 40.0
 DATASET_SPLITS = {
     "development": ("Development Suite", BACKEND_ROOT / "data" / "development" / "claims.jsonl"),
     "validation": ("Validation Suite", BACKEND_ROOT / "data" / "validation" / "claims.jsonl"),
@@ -57,36 +67,43 @@ class ApiProblem(Exception):
 INGESTION_SQLITE_SCHEMA = """
 CREATE TABLE IF NOT EXISTS ingestion_state (id INTEGER PRIMARY KEY CHECK (id = 1), response TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS ingestion_fingerprints (fingerprint TEXT PRIMARY KEY, seq INTEGER NOT NULL UNIQUE, response TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS claims (
+  claim_id TEXT PRIMARY KEY, seq INTEGER NOT NULL UNIQUE, payer_id TEXT, provider_id TEXT, policy_id TEXT,
+  claim TEXT NOT NULL, evaluation TEXT NOT NULL, fhir_findings TEXT, version INTEGER NOT NULL, batch_id TEXT NOT NULL
+);
 """
+
+# One upload's claims are evaluated and stored in one request: bounded so a single upload cannot
+# tie up the API or the database (finding 3 of the security review).
+MAX_CLAIMS_PER_UPLOAD = 1_000
+# The newest rejected records kept for the claims page; each upload's own response keeps all of its own.
+MAX_KEPT_REJECTIONS = 1_000
+CLAIM_COLUMNS = "claim_id, seq, claim, evaluation, fhir_findings"
 
 
 class IngestionStore:
-    """Accumulated read model for imported claims: PostgreSQL, or the SQLite read cache."""
+    """Imported claims, one row each (app.claims), plus the latest upload's batch id, recent
+    rejections and warning (app.ingestion_state): PostgreSQL, or the SQLite read cache."""
 
-    def __init__(self, target: Path | str | None = None):
+    def __init__(self, target: Path | str | None = None,
+                 on_saved: Callable[[Any, dict[str, Any]], None] | None = None):
         self.sql = Sql(target or BACKEND_ROOT / "outputs" / "ingestion.sqlite3")
         self.sql.create_sqlite_tables(INGESTION_SQLITE_SCHEMA)
+        # Called with (db, stored upload) in the upload's own transaction, on PostgreSQL: the
+        # queue's live events (api_app/realtime/queue.py) commit with the claims or not at all.
+        self.on_saved = on_saved
 
     def delete_claim(self, claim_id: str) -> bool:
         with self.sql.transaction() as db:
             db.advisory_lock("ingestion")
-            latest = self._load_latest(db)
-            if latest is None or not any(
-                claim.get("claim_id") == claim_id for claim in latest.get("claims", [])
-            ):
+            db.execute("DELETE FROM claims WHERE claim_id = ?", (claim_id,))
+            if not db.rowcount:
                 return False
-            latest["claims"] = [
-                claim for claim in latest["claims"] if claim.get("claim_id") != claim_id
-            ]
-            latest.get("evaluations", {}).pop(claim_id, None)
-            latest["fhir_findings"] = [
-                item for item in latest.get("fhir_findings", [])
-                if item.get("claim_id") != claim_id
-            ]
-            self._write_state(db, latest)
             rows = db.execute("SELECT fingerprint, response FROM ingestion_fingerprints")
             for fingerprint, raw_response in rows:
-                response = self._read_response(raw_response)
+                response = unseal_json(raw_response, f"fingerprints/{fingerprint}")
+                if not any(claim.get("claim_id") == claim_id for claim in response.get("claims", [])):
+                    continue
                 response["claims"] = [
                     claim for claim in response.get("claims", [])
                     if claim.get("claim_id") != claim_id
@@ -98,99 +115,143 @@ class IngestionStore:
                 ]
                 db.execute(
                     "UPDATE ingestion_fingerprints SET response = ? WHERE fingerprint = ?",
-                    (json.dumps(response, ensure_ascii=False), fingerprint),
+                    (seal_json(response, f"fingerprints/{fingerprint}"), fingerprint),
                 )
             return True
 
-    def _read_response(self, value: str) -> dict[str, Any]:
-        return json.loads(value)
+    # Every JSON column below is sealed (keys.vault) when a master key is configured: a database
+    # copy holds no claim content. aad names the row and column, so values cannot be swapped.
 
-    def _write_state(self, db, response: dict[str, Any]) -> None:
+    def _write_state(self, db, state: dict[str, Any]) -> None:
         db.execute(
             "INSERT INTO ingestion_state (id, response) VALUES (1, ?) "
             "ON CONFLICT (id) DO UPDATE SET response = excluded.response",
-            (json.dumps(response, ensure_ascii=False),),
+            (seal_json(state, "ingestion_state"),),
         )
 
-    def _load_latest(self, db) -> dict[str, Any] | None:
+    def _load_state(self, db) -> dict[str, Any] | None:
         row = db.one("SELECT response FROM ingestion_state WHERE id = 1")
-        return self._read_response(row[0]) if row else None
+        return unseal_json(row[0], "ingestion_state") if row else None
 
     def get_cached(self, fingerprint: str) -> dict[str, Any] | None:
         row = self.sql.query_one(
             "SELECT response FROM ingestion_fingerprints WHERE fingerprint = ?", (fingerprint,)
         )
-        return deepcopy(self._read_response(row[0])) if row else None
+        return unseal_json(row[0], f"fingerprints/{fingerprint}") if row else None
 
     def save(self, fingerprint: str, response: dict[str, Any]) -> dict[str, Any]:
         with self.sql.transaction() as db:
-            # One upload at a time merges into the accumulated state, across every API process.
+            # One upload at a time, across every API process.
             db.advisory_lock("ingestion")
             cached = db.one(
                 "SELECT response FROM ingestion_fingerprints WHERE fingerprint = ?", (fingerprint,)
             )
             if cached:
-                return deepcopy(self._read_response(cached[0]))
+                return unseal_json(cached[0], f"fingerprints/{fingerprint}")
 
             stored = deepcopy(response)
             stored["batch_id"] = uuid4().hex
-            stored["replaced_claims"] = []
-            latest = self._load_latest(db)
-            if latest is None:
-                accumulated = stored
-            else:
-                # A claim uploaded again replaces the stored one (a corrected resubmission,
-                # or the same claim evaluated under changed rules), with its new results.
-                position = {claim["claim_id"]: index for index, claim in enumerate(latest["claims"])}
-                replaced = []
-                for claim in stored["claims"]:
-                    if claim["claim_id"] in position:
-                        if latest["claims"][position[claim["claim_id"]]] != claim:
-                            replaced.append(claim["claim_id"])
-                        latest["claims"][position[claim["claim_id"]]] = claim
-                    else:
-                        latest["claims"].append(claim)
-                latest["evaluations"].update(stored["evaluations"])
-                stored["replaced_claims"] = replaced
-                latest["rejected"].extend(stored.get("rejected", []))
-                if "fhir_findings" in stored:
-                    latest.setdefault("fhir_findings", []).extend(stored["fhir_findings"])
-                if stored.get("authorization_warning"):
-                    latest["authorization_warning"] = stored["authorization_warning"]
-                latest["batch_id"] = stored["batch_id"]
-                accumulated = latest
+            findings = {item["claim_id"]: item.get("findings", []) for item in stored.get("fhir_findings", [])}
+            ids = [claim["claim_id"] for claim in stored["claims"]]
+            existing = self._claims_by_id(db, ids)
+            next_seq = (db.one("SELECT COALESCE(MAX(seq), 0) FROM claims")[0] or 0) + 1
+            replaced = []
+            for claim in stored["claims"]:
+                claim_id = claim["claim_id"]
+                values = (
+                    claim.get("payer_id"), claim.get("provider_id"), claim.get("policy_id"),
+                    seal_json(claim, f"claims/{claim_id}/claim"),
+                    seal_json(stored["evaluations"].get(claim_id, []), f"claims/{claim_id}/evaluation"),
+                    seal_json(findings[claim_id], f"claims/{claim_id}/fhir") if claim_id in findings else None,
+                    stored["batch_id"],
+                )
+                if claim_id in existing:
+                    # Uploaded again: a corrected resubmission, or the same claim evaluated under
+                    # changed rules. It keeps its place in the list and gets the new results.
+                    if existing[claim_id] != claim:
+                        replaced.append(claim_id)
+                    db.execute(
+                        "UPDATE claims SET payer_id = ?, provider_id = ?, policy_id = ?, claim = ?, evaluation = ?, "
+                        "fhir_findings = ?, batch_id = ?, version = version + 1 WHERE claim_id = ?",
+                        (*values, claim_id),
+                    )
+                else:
+                    db.execute(
+                        "INSERT INTO claims (claim_id, seq, payer_id, provider_id, policy_id, claim, evaluation, "
+                        "fhir_findings, batch_id, version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)",
+                        (claim_id, next_seq, *values),
+                    )
+                    next_seq += 1
+            stored["replaced_claims"] = replaced
 
-            self._write_state(db, accumulated)
-            encoded = json.dumps(stored, ensure_ascii=False)
+            state = self._load_state(db) or {}
+            state["batch_id"] = stored["batch_id"]
+            state["rejected"] = (state.get("rejected", []) + stored.get("rejected", []))[-MAX_KEPT_REJECTIONS:]
+            if stored.get("authorization_warning"):
+                state["authorization_warning"] = stored["authorization_warning"]
+            self._write_state(db, state)
+
+            encoded = seal_json(stored, f"fingerprints/{fingerprint}")
             if self.sql.postgres:
                 db.execute(
                     "INSERT INTO ingestion_fingerprints (fingerprint, response) VALUES (?, ?)",
                     (fingerprint, encoded),
                 )
+                if self.on_saved is not None:
+                    self.on_saved(db, stored)
             else:
                 db.execute(
                     "INSERT INTO ingestion_fingerprints (fingerprint, seq, response) VALUES "
                     "(?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM ingestion_fingerprints), ?)",
                     (fingerprint, encoded),
                 )
-            return deepcopy(stored)
+        return stored
 
-    def latest(self, limit: int | None = None) -> dict[str, Any]:
-        latest = self._load_latest_once()
-        if latest is None:
-            raise ApiProblem(404, "claims_not_found", "No ingested claims are available")
-        result = deepcopy(latest)
-        if limit is not None:
-            result["claims"] = result["claims"][:limit]
-            result["evaluations"] = {
-                claim["claim_id"]: result["evaluations"][claim["claim_id"]]
-                for claim in result["claims"]
-            }
-        return result
+    def _claims_by_id(self, db, claim_ids: list[str]) -> dict[str, dict[str, Any]]:
+        found = {}
+        for start in range(0, len(claim_ids), 500):
+            chunk = claim_ids[start:start + 500]
+            rows = db.execute(
+                f"SELECT claim_id, claim FROM claims WHERE claim_id IN ({', '.join('?' for _ in chunk)})", chunk
+            )
+            found.update({claim_id: unseal_json(claim, f"claims/{claim_id}/claim") for claim_id, claim in rows})
+        return found
 
-    def _load_latest_once(self) -> dict[str, Any] | None:
+    def stored_claims(self, claim_ids: list[str]) -> dict[str, dict[str, Any]]:
+        """The stored version of each of these claims that exists."""
         with self.sql.transaction() as db:
-            return self._load_latest(db)
+            return self._claims_by_id(db, claim_ids)
+
+    def latest(self, limit: int | None = None, cursor: str | None = None) -> dict[str, Any]:
+        """Stored claims in upload order with their results: one page of `limit` after `cursor`
+        (next_cursor names the following page), or all of them when no limit is given."""
+        after = 0
+        if cursor:
+            try:
+                after = int(cursor)
+            except ValueError:
+                raise ApiProblem(422, "invalid_cursor", "cursor must come from a previous page's next_cursor") from None
+        with self.sql.transaction() as db:
+            state = self._load_state(db)
+            query = f"SELECT {CLAIM_COLUMNS} FROM claims WHERE seq > ? ORDER BY seq"
+            rows = db.execute(query + (" LIMIT ?" if limit is not None else ""),
+                              (after, limit + 1) if limit is not None else (after,))
+            total = db.one("SELECT COUNT(*) FROM claims")[0]
+        if state is None and not total:
+            raise ApiProblem(404, "claims_not_found", "No ingested claims are available")
+        more = limit is not None and len(rows) > limit
+        rows = rows[:limit] if limit is not None else rows
+        result = {key: value for key, value in (state or {}).items() if key not in {"claims", "evaluations", "fhir_findings"}}
+        result.setdefault("batch_id", "")
+        result.setdefault("rejected", [])
+        result["claims"] = [unseal_json(row[2], f"claims/{row[0]}/claim") for row in rows]
+        result["evaluations"] = {row[0]: unseal_json(row[3], f"claims/{row[0]}/evaluation") for row in rows}
+        fhir = [{"claim_id": row[0], "findings": unseal_json(row[4], f"claims/{row[0]}/fhir")} for row in rows if row[4] is not None]
+        if fhir:
+            result["fhir_findings"] = fhir
+        result["total_count"] = total
+        result["next_cursor"] = str(rows[-1][1]) if more else None
+        return result
 
     def runs(self) -> list[dict[str, Any]]:
         rows = self.sql.query(
@@ -200,7 +261,7 @@ class IngestionStore:
         known = {"PASS", "FAIL", "UNABLE_TO_ASSESS", "NOT_APPLICABLE", "NOT_IMPLEMENTED"}
         # Rows come newest first; sequence numbers runs in the order they happened (1 = first).
         for position, (fingerprint, raw_response) in enumerate(rows):
-            response = self._read_response(raw_response)
+            response = unseal_json(raw_response, f"fingerprints/{fingerprint}")
             source = fingerprint.split(":", 1)[0].upper()
             accepted = len(response.get("claims", []))
             rejected = len(response.get("rejected", []))
@@ -238,15 +299,12 @@ class IngestionStore:
         return runs
 
     def claim(self, claim_id: str) -> dict[str, Any]:
-        result = self.latest()
-        for claim in result["claims"]:
-            if claim.get("claim_id") == claim_id:
-                return {
-                    "batch_id": result["batch_id"],
-                    "claim": claim,
-                    "evaluation": result["evaluations"].get(claim_id, []),
-                }
-        raise ApiProblem(404, "claim_not_found", "Claim not found in accumulated ingested claims")
+        with self.sql.transaction() as db:
+            row = db.one("SELECT claim, evaluation, batch_id FROM claims WHERE claim_id = ?", (claim_id,))
+        if row is None:
+            raise ApiProblem(404, "claim_not_found", "Claim not found in accumulated ingested claims")
+        return {"batch_id": row[2], "claim": unseal_json(row[0], f"claims/{claim_id}/claim"),
+                "evaluation": unseal_json(row[1], f"claims/{claim_id}/evaluation")}
 
 
 def load_claim_file(path: Path) -> list[dict[str, Any]]:
@@ -402,18 +460,25 @@ class WorkflowLock:
 class ReviewWorkflowStore:
     """Durable claim workflow state and request/response records."""
     STATES = {"PENDING_REVIEW", "WAITING_FOR_INFORMATION", "INFORMATION_RECEIVED", "READY_TO_SUBMIT", "REJECTED"}
+    # Claims a reviewer can act on now: not decided, not waiting for the clinic.
+    REVIEWABLE_STATES = frozenset({"PENDING_REVIEW", "INFORMATION_RECEIVED"})
     LEGACY_STATES = {"REVALIDATION_REQUIRED": "PENDING_REVIEW"}
 
-    def __init__(self, target: Path | str):
+    def __init__(self, target: Path | str,
+                 on_saved: Callable[[Any, str, str | None, str, dict[str, Any]], None] | None = None):
         self.sql = Sql(target)
         self.sql.create_sqlite_tables(WORKFLOW_SQLITE_SCHEMA)
         self.lock = WorkflowLock(self.sql)
+        # Called with (db, claim_id, previous state, state, record) in the save's own transaction,
+        # on PostgreSQL: the workflow's live events (api_app/realtime/queue.py).
+        self.on_saved = on_saved
 
     def get(self, claim_id: str) -> dict[str, Any]:
         row = self.sql.query_one("SELECT state, record FROM claim_workflow WHERE claim_id = ?", (claim_id,))
         if not row:
             return {"claim_id": claim_id, "workflow_state": "PENDING_REVIEW", "history": [], "requests": [], "responses": [], "evaluation_history": []}
-        record = json.loads(row[1])
+        # Sealed like the claims (keys.vault): reasons, notes, messages and edited claims are encrypted at rest.
+        record = unseal_json(row[1], f"workflow/{claim_id}")
         state = self.LEGACY_STATES.get(row[0], row[0])
         record.setdefault("history", [])
         record.setdefault("requests", [])
@@ -423,11 +488,16 @@ class ReviewWorkflowStore:
 
     def save(self, claim_id: str, state: str, record: dict[str, Any]) -> None:
         with self.sql.transaction() as db:
+            publishing = self.on_saved is not None and self.sql.postgres
+            before = db.one("SELECT state FROM claim_workflow WHERE claim_id = ?", (claim_id,)) if publishing else None
             db.execute(
                 "INSERT INTO claim_workflow (claim_id, state, record) VALUES (?, ?, ?) "
                 "ON CONFLICT (claim_id) DO UPDATE SET state = excluded.state, record = excluded.record",
-                (claim_id, state, json.dumps(record, ensure_ascii=False)),
+                (claim_id, state, seal_json(record, f"workflow/{claim_id}")),
             )
+            if publishing:
+                previous = self.LEGACY_STATES.get(before[0], before[0]) if before else "PENDING_REVIEW"
+                self.on_saved(db, claim_id, previous, state, record)
 
 
 def _serialize_workflow_update(method):
@@ -440,30 +510,142 @@ def _serialize_workflow_update(method):
 
 class ReviewWorkflowService:
     """Claim level state machine. Identity comes from a server configured bearer token."""
-    def __init__(self, store, audit_logger: AuditLogger, get_claim, evaluate_claim=None):
+    def __init__(self, store, audit_logger: AuditLogger, get_claim, evaluate_claim=None, current_rules_version=None):
         # A ready store (the app passes PostgreSQL with its read cache), or where to keep one.
         self.store = ReviewWorkflowStore(store) if isinstance(store, (str, Path)) else store
         self.audit_logger = audit_logger
         self.get_claim = get_claim
         self.evaluate_claim = evaluate_claim
+        self.current_rules_version = current_rules_version
+        # Counts edits that made a finding pass, and approvals of them (learning.service); set by the app.
+        self.learning = None
+
+    @staticmethod
+    def claim_sha256(claim: dict[str, Any]) -> str:
+        canonical = json.dumps(claim, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
     def state(self, claim_id: str) -> dict[str, Any]:
+        claim_pack = self.get_claim(claim_id)
+        record = self.store.get(claim_id)
+        approval = record.get("approval")
+        if record["workflow_state"] == "READY_TO_SUBMIT" and approval:
+            # An approval covers the exact claim and rules it was given under; say whether both still hold.
+            claim = record.get("modified_claim", claim_pack.get("claim"))
+            record["approval"] = {
+                **approval,
+                "claim_unchanged": claim is not None and self.claim_sha256(claim) == approval.get("claim_sha256"),
+                "rules_unchanged": self.current_rules_version is None
+                or self.current_rules_version() == approval.get("rules_version"),
+            }
+        return record
+
+    def _approval_stale_reason(self, claim_id: str, record: dict[str, Any]) -> str | None:
+        """Why an approval no longer covers this claim (review E1), or None while it still does."""
+        approval = record.get("approval")
+        if record["workflow_state"] != "READY_TO_SUBMIT" or not approval:
+            return None
+        claim = record.get("modified_claim")
+        if claim is None:
+            try:
+                claim = self.get_claim(claim_id).get("claim")
+            except ApiProblem as error:
+                if error.status_code != 404:
+                    raise
+        if claim is None or self.claim_sha256(claim) != approval.get("claim_sha256"):
+            return "claim_changed"
+        if self.current_rules_version is not None and self.current_rules_version() != approval.get("rules_version"):
+            return "rules_changed"
+        return None
+
+    def _refuse_stale_approval(self, claim_id: str, actor: str, record: dict[str, Any], reason: str):
+        """Move the claim back to review, audited, then refuse what was asked (409 approval_stale)."""
+        self._commit(claim_id, "PENDING_REVIEW", actor, "approval_stale", {"stale_because": reason}, record)
+        message = ("The claim changed after it was approved" if reason == "claim_changed"
+                   else "The rules changed after this claim was approved")
+        raise ApiProblem(409, "approval_stale", message + ". It is back in review: check it and approve it again.")
+
+    @_serialize_workflow_update
+    def submission_check(self, claim_id: str, actor: str) -> dict[str, Any]:
+        """The step before any submission or export: the claim must be approved, and the approval must
+        still cover this exact claim under these exact rules (review E1)."""
         self.get_claim(claim_id)
-        return self.store.get(claim_id)
+        record = self.store.get(claim_id)
+        if record["workflow_state"] != "READY_TO_SUBMIT":
+            raise ApiProblem(409, "not_approved", "Only an approved claim can be submitted.")
+        reason = self._approval_stale_reason(claim_id, record)
+        if reason:
+            self._refuse_stale_approval(claim_id, actor, record, reason)
+        return {"claim_id": claim_id, "ready": True, **{k: record["approval"].get(k) for k in ("claim_sha256", "rules_version")}}
+
+    def guard_upload(self, claims: list[dict[str, Any]], stored_claims: dict[str, dict[str, Any]], save, actor: str):
+        """Store an upload (save()) unless it changes a claim a reviewer has already acted on.
+
+        A changed claim is accepted only while it is pending review with no reviewer edits; its
+        stale re-evaluation is dropped and the replacement is audited under the uploader's name.
+        Runs under the workflow lock, so an approval and an upload cannot interleave."""
+        with self.store.lock:
+            changed, locked = [], []
+            for claim in claims:
+                claim_id = claim["claim_id"]
+                record = self.store.get(claim_id)
+                stored = stored_claims.get(claim_id)
+                if stored is None and record.get("history"):
+                    try:  # a workflow on a claim that was never uploaded (the development set)
+                        stored = self.get_claim(claim_id).get("claim")
+                    except ApiProblem as error:
+                        if error.status_code != 404:
+                            raise
+                if stored == claim or (stored is None and not record.get("history")):
+                    continue
+                if record["workflow_state"] != "PENDING_REVIEW" or "modified_claim" in record:
+                    locked.append(claim_id)
+                else:
+                    changed.append((claim_id, stored, claim, record))
+            if locked:
+                shown = ", ".join(locked[:20]) + (f" and {len(locked) - 20} more" if len(locked) > 20 else "")
+                raise ApiProblem(409, "claim_under_review",
+                                 "These claims were already reviewed or edited, so an upload cannot replace them: " + shown)
+            if changed:
+                entries = self.audit_logger.log_batch([
+                    ("claim_replaced", claim_id, actor, {
+                        "previous_state": record["workflow_state"],
+                        "before_sha256": self.claim_sha256(stored) if stored is not None else None,
+                        "after_sha256": self.claim_sha256(claim),
+                    })
+                    for claim_id, stored, claim, record in changed
+                ])
+            response = save()
+            for (claim_id, _stored, _claim, record), entry in zip(changed, entries if changed else []):
+                if not record.get("history") and "latest_evaluation" not in record:
+                    continue  # no workflow yet: nothing stale to clear
+                record.pop("latest_evaluation", None)
+                record.setdefault("history", []).append({
+                    "event_type": "claim_replaced", "actor": actor, "timestamp": entry.timestamp,
+                    "previous_state": record["workflow_state"], "new_state": "PENDING_REVIEW",
+                })
+                self.store.save(claim_id, "PENDING_REVIEW", record)
+            return response
 
     def _commit(self, claim_id: str, state: str, actor: str, event: str, payload: dict[str, Any], record: dict[str, Any]) -> dict[str, Any]:
         before = record.get("workflow_state", "PENDING_REVIEW")
+        withdrawn_fixes = []
+        if state != "READY_TO_SUBMIT":
+            record.pop("approval", None)
+            withdrawn_fixes = record.pop("approval_fixes", None) or []
         audit_payload = dict(payload)
         if audit_payload.get("reason"):
-            audit_payload["reason_hash"] = hashlib.sha256(str(audit_payload.pop("reason")).encode("utf-8")).hexdigest()
+            audit_payload["reason_hash"] = keyed_hash("reason", str(audit_payload.pop("reason")))
         if audit_payload.get("justification"):
-            audit_payload["justification_hash"] = hashlib.sha256(str(audit_payload.pop("justification")).encode("utf-8")).hexdigest()
+            audit_payload["justification_hash"] = keyed_hash("justification", str(audit_payload.pop("justification")))
         if audit_payload.get("notes"):
-            audit_payload["notes_hash"] = hashlib.sha256(str(audit_payload.pop("notes")).encode("utf-8")).hexdigest()
+            audit_payload["notes_hash"] = keyed_hash("notes", str(audit_payload.pop("notes")))
         timestamp_entry = self.audit_logger.log(event, claim_id, actor, {**audit_payload, "previous_state": before, "new_state": state})
         record["workflow_state"] = state
         record.setdefault("history", []).append({"event_type": event, "actor": actor, "timestamp": timestamp_entry.timestamp, "previous_state": before, "new_state": state, **payload})
         self.store.save(claim_id, state, record)
+        if withdrawn_fixes and self.learning is not None:  # the approval that confirmed these fixes is gone
+            self.learning.count_fixes(withdrawn_fixes, approved=-1)
         return {**record, "claim_id": claim_id, "workflow_state": state, "audit_index": timestamp_entry.index, "entry_hash": timestamp_entry.entry_hash}
 
     @_serialize_workflow_update
@@ -486,6 +668,9 @@ class ReviewWorkflowService:
             if blockers:
                 raise ApiProblem(409, "blocking_findings", "Approval is blocked by mandatory high severity findings: " + ", ".join(blockers))
             state, event = "READY_TO_SUBMIT", "reviewer_approval"
+            # What this approval covers: this exact claim, under these rules.
+            approval = {"claim_sha256": self.claim_sha256(current_claim) if current_claim else None,
+                        "rules_version": self.current_rules_version() if self.current_rules_version else None}
         elif decision == "reject":
             if before not in {"PENDING_REVIEW", "WAITING_FOR_INFORMATION", "INFORMATION_RECEIVED"}:
                 raise ApiProblem(409, "invalid_transition", "This claim cannot be rejected from its current state.")
@@ -501,12 +686,26 @@ class ReviewWorkflowService:
             }
         else:
             record.pop("rejection", None)
+            record["approval"] = approval
+            # Edits still in force that made a finding pass: this approval confirms them as fixes.
+            fixes = [fix for override in record.get("overrides", []) if not override.get("undone")
+                     for fix in override.get("fixes", [])]
+            if fixes:
+                record["approval_fixes"] = fixes
+            outcome = self._commit(claim_id, state, actor, event,
+                                   {"decision": decision, "reason": reason, "notes": notes, **approval}, record)
+            if fixes and self.learning is not None:
+                self.learning.count_fixes(fixes, approved=1)
+            return outcome
         return self._commit(claim_id, state, actor, event, {"decision": decision, "reason": reason, "notes": notes}, record)
 
     @_serialize_workflow_update
     def undo_last_action(self, claim_id: str, actor: str) -> dict[str, Any]:
         claim_pack = self.get_claim(claim_id)
         record = self.store.get(claim_id)
+        stale = self._approval_stale_reason(claim_id, record)
+        if stale:  # a later transition on an approval that no longer holds (E1)
+            self._refuse_stale_approval(claim_id, actor, record, stale)
         history = record.get("history", [])
         if not history:
             raise ApiProblem(409, "nothing_to_undo", "There is no workflow action to undo.")
@@ -561,6 +760,8 @@ class ReviewWorkflowService:
             record["evaluation_history"] = record.get("evaluation_history", [])[:override.get("previous_evaluation_history_count", 0)]
             override["undone"] = True
         outcome = self._commit(claim_id, previous_state, actor, "workflow_action_undone", {"undone_event": event, "undone_timestamp": action.get("timestamp")}, record)
+        if event == "claim_override" and self.learning is not None:
+            self.learning.count_fixes(override.get("fixes", []), fixed=-1)
         if event == "claim_override":
             outcome["modified_claim"] = record.get("modified_claim", claim_pack.get("claim"))
             outcome["latest_evaluation"] = record.get("latest_evaluation", claim_pack.get("evaluation", []))
@@ -580,7 +781,7 @@ class ReviewWorkflowService:
         record.setdefault("requests", []).append(item)
         record["latest_request"] = item
         # The request is durably recorded for the reviewer; no delivery integration is configured.
-        return self._commit(claim_id, "WAITING_FOR_INFORMATION", actor, "information_request_created", {"request_id": item["request_id"], "recipient_reference_hash": hashlib.sha256(item["recipient_reference"].encode()).hexdigest(), "message_hash": hashlib.sha256(item["message"].encode()).hexdigest(), "delivery_status": item["delivery_status"]}, record)
+        return self._commit(claim_id, "WAITING_FOR_INFORMATION", actor, "information_request_created", {"request_id": item["request_id"], "recipient_reference_hash": keyed_hash("recipient", item["recipient_reference"]), "message_hash": keyed_hash("message", item["message"]), "delivery_status": item["delivery_status"]}, record)
 
     @_serialize_workflow_update
     def receive_response(self, claim_id: str, actor: str, response: dict[str, Any]) -> dict[str, Any]:
@@ -594,11 +795,12 @@ class ReviewWorkflowService:
         response["intake_channel"] = "reviewer_recorded"
         response["request_id"] = record["latest_request"]["request_id"]
         record.setdefault("responses", []).append(response)
-        return self._commit(claim_id, "INFORMATION_RECEIVED", actor, "physician_response_recorded", {"request_id": response["request_id"], "sender_reference_hash": hashlib.sha256((response["sender"] or "").encode()).hexdigest(), "response_hash": hashlib.sha256(response["response"].encode()).hexdigest()}, record)
+        return self._commit(claim_id, "INFORMATION_RECEIVED", actor, "physician_response_recorded", {"request_id": response["request_id"], "sender_reference_hash": keyed_hash("sender", response["sender"] or ""), "response_hash": keyed_hash("response", response["response"])}, record)
 
     @_serialize_workflow_update
     def override(self, claim_id: str, actor: str, modified_claim: dict[str, Any], justification: str) -> dict[str, Any]:
-        source = self.get_claim(claim_id)["claim"]
+        claim_pack = self.get_claim(claim_id)
+        source = claim_pack["claim"]
         if modified_claim.get("claim_id") != claim_id:
             raise ApiProblem(422, "claim_id_immutable", "An override cannot change the claim ID.")
         record = self.store.get(claim_id)
@@ -617,6 +819,10 @@ class ReviewWorkflowService:
         if self.evaluate_claim is None:
             raise ApiProblem(503, "revalidation_unavailable", "Rule revalidation is not configured.")
         results = self.evaluate_claim(modified_claim)
+        # Which findings this edit made pass, with the field paths it changed (paths only, no values).
+        fixes = self.learning.fixes_from_edit(
+            before_claim, modified_claim, record.get("latest_evaluation", claim_pack.get("evaluation", [])), results,
+        ) if self.learning is not None else []
         record["overrides"] = [*record.get("overrides", []), {
             "before_after": changes,
             "justification": justification,
@@ -627,12 +833,15 @@ class ReviewWorkflowService:
             "had_latest_evaluation": "latest_evaluation" in record,
             "previous_latest_evaluation": deepcopy(record.get("latest_evaluation")),
             "previous_evaluation_history_count": len(record.get("evaluation_history", [])),
+            "fixes": fixes,
         }]
         record["modified_claim"] = modified_claim
         record["latest_evaluation"] = results
         record.pop("rejection", None)
         record.setdefault("evaluation_history", []).append({"created_at": datetime.now(timezone.utc).isoformat(), "actor": actor, "source": "override", "results": results})
-        outcome = self._commit(claim_id, "PENDING_REVIEW", actor, "claim_override", {"changed_fields": sorted(changes), "justification": justification, "before_after_hash": hashlib.sha256(json.dumps(changes, sort_keys=True, default=str).encode()).hexdigest(), "finding_count": len(results)}, record)
+        outcome = self._commit(claim_id, "PENDING_REVIEW", actor, "claim_override", {"changed_fields": sorted(changes), "justification": justification, "before_after_hash": keyed_hash("override", json.dumps(changes, sort_keys=True, default=str)), "finding_count": len(results)}, record)
+        if fixes:
+            self.learning.count_fixes(fixes, fixed=1)
         outcome["modified_claim"] = modified_claim
         outcome["evaluation"] = results
         return outcome
@@ -651,7 +860,7 @@ class ReviewWorkflowService:
         record["latest_evaluation"] = results
         record.setdefault("evaluation_history", []).append({"created_at": datetime.now(timezone.utc).isoformat(), "actor": actor, "source": "reviewer_revalidation", "results": results})
         state = "PENDING_REVIEW"
-        outcome = self._commit(claim_id, state, actor, "claim_revalidated", {"finding_count": len(results), "results_hash": hashlib.sha256(json.dumps(results, sort_keys=True, default=str).encode()).hexdigest()}, record)
+        outcome = self._commit(claim_id, state, actor, "claim_revalidated", {"finding_count": len(results), "results_hash": keyed_hash("results", json.dumps(results, sort_keys=True, default=str))}, record)
         outcome["evaluation"] = results
         outcome["modified_claim"] = expected
         return outcome
@@ -734,22 +943,49 @@ class IngestionService:
         self.claims_service = claims_service
         self.backend_root = Path(backend_root)
         self.store = store or IngestionStore()
+        # The review workflow, when the app has one: it refuses uploads that would change a
+        # claim a reviewer already acted on, and audits every replacement.
+        self.workflow: "ReviewWorkflowService | None" = None
 
-    def _cached_or_store(self, fingerprint: str, build_response):
+    def cache_key(self, fingerprint: str) -> str:
+        """The ingestion cache's key for an upload: its source, the rules version and its content hash."""
+        source, _, content = fingerprint.partition(":")
+        return f"{source}:{rules_version(self.claims_service.rules_config)}:{content}"
+
+    @staticmethod
+    def upload_fingerprint(kind: str, request: dict[str, Any]) -> str:
+        """The same content hash as the synchronous endpoints use, as "<kind>:<sha256>"."""
+        if kind == "csv":
+            content = json.dumps(request["files"], sort_keys=True)
+        elif kind == "fhir":
+            content = f"{request.get('sidecar_split') or ''}:{request['text']}"
+        else:
+            content = request["text"]
+        return f"{kind}:{hashlib.sha256(content.encode('utf-8')).hexdigest()}"
+
+    def _cached_or_store(self, fingerprint: str, build_response, actor: str = "system"):
         # An identical upload is answered from the cache only under the same rules: after a rule
         # or reference-data change it is evaluated again. "source:" stays first (runs() reads it).
-        source, _, content = fingerprint.partition(":")
-        fingerprint = f"{source}:{rules_version(self.claims_service.rules_config)}:{content}"
+        fingerprint = self.cache_key(fingerprint)
         cached = self.store.get_cached(fingerprint)
         if cached is not None:
             return cached
-        return self.store.save(fingerprint, build_response())
+        response = build_response()
+        if self.workflow is None:
+            return self.store.save(fingerprint, response)
+        return self.workflow.guard_upload(
+            response["claims"], self.store.stored_claims([claim["claim_id"] for claim in response["claims"]]),
+            lambda: self.store.save(fingerprint, response), actor
+        )
 
     def _evaluate_imports(
         self,
         records: list[Any],
         rejected: list[dict[str, Any]] | None = None,
     ) -> tuple[list[dict[str, Any]], dict[str, list[dict[str, Any]]], list[dict[str, Any]]]:
+        if len(records) > MAX_CLAIMS_PER_UPLOAD:
+            raise ApiProblem(413, "too_many_claims",
+                             f"One upload may hold at most {MAX_CLAIMS_PER_UPLOAD} claims; this one holds {len(records)}. Split it.")
         rejected = list(rejected or [])
         accepted = []
         seen_ids = set()
@@ -772,22 +1008,44 @@ class IngestionService:
             seen_ids.add(claim["claim_id"])
             accepted.append(claim)
 
-        evaluated = self.claims_service.evaluate_many(accepted) if accepted else []
+        progress = ingest_progress.get()
+        if progress is None:
+            evaluated = self.claims_service.evaluate_many(accepted) if accepted else []
+        else:
+            # A background job reports each record as it is decided: the same evaluation (each claim
+            # is evaluated on its own), audited chunk by chunk instead of in one batch.
+            progress("total", None, len(accepted) + len(rejected))
+            for item in rejected:
+                progress("rejected", item.get("index"), item.get("reason"))
+            evaluated = []
+            for start in range(0, len(accepted), PROGRESS_CHUNK):
+                chunk = self.claims_service.evaluate_many(accepted[start:start + PROGRESS_CHUNK])
+                evaluated.extend(chunk)
+                for row in chunk:
+                    progress("accepted", row["claim_id"], row["results"])
         results = {row["claim_id"]: row["results"] for row in evaluated}
         return accepted, results, rejected
 
-    def ingest_jsonl(self, text: str) -> dict[str, Any]:
+    def ingest(self, kind: str, request: dict[str, Any], actor: str = "system") -> dict[str, Any]:
+        """One upload of any kind, as its synchronous endpoint runs it (used by background jobs)."""
+        if kind == "csv":
+            return self.ingest_csv(request["files"], actor)
+        if kind == "fhir":
+            return self.ingest_fhir(request["text"], request.get("sidecar_split"), actor)
+        return self.ingest_jsonl(request["text"], actor)
+
+    def ingest_jsonl(self, text: str, actor: str = "system") -> dict[str, Any]:
         fingerprint = hashlib.sha256(text.encode("utf-8")).hexdigest()
-        return self._cached_or_store(f"jsonl:{fingerprint}", lambda: self._ingest_jsonl(text))
+        return self._cached_or_store(f"jsonl:{fingerprint}", lambda: self._ingest_jsonl(text), actor)
 
     def _ingest_jsonl(self, text: str) -> dict[str, Any]:
         records, rejected = _decode_records(text)
         claims, evaluations, rejected = self._evaluate_imports(records, rejected)
         return {"claims": claims, "evaluations": evaluations, "rejected": rejected}
 
-    def ingest_csv(self, files: dict[str, str]) -> dict[str, Any]:
+    def ingest_csv(self, files: dict[str, str], actor: str = "system") -> dict[str, Any]:
         fingerprint = hashlib.sha256(json.dumps(files, sort_keys=True).encode("utf-8")).hexdigest()
-        return self._cached_or_store(f"csv:{fingerprint}", lambda: self._ingest_csv(files))
+        return self._cached_or_store(f"csv:{fingerprint}", lambda: self._ingest_csv(files), actor)
 
     def _ingest_csv(self, files: dict[str, str]) -> dict[str, Any]:
         try:
@@ -808,10 +1066,10 @@ class IngestionService:
         return {"results": [{"index": i, "findings": safe(b)} for i, b in enumerate(bundles)],
                 "parse_errors": parse_errors}
 
-    def ingest_fhir(self, text: str, sidecar_split: str | None = None) -> dict[str, Any]:
+    def ingest_fhir(self, text: str, sidecar_split: str | None = None, actor: str = "system") -> dict[str, Any]:
         fingerprint = hashlib.sha256(f"{sidecar_split or ''}:{text}".encode("utf-8")).hexdigest()
         return self._cached_or_store(
-            f"fhir:{fingerprint}", lambda: self._ingest_fhir(text, sidecar_split)
+            f"fhir:{fingerprint}", lambda: self._ingest_fhir(text, sidecar_split), actor
         )
 
     def _ingest_fhir(self, text: str, sidecar_split: str | None = None) -> dict[str, Any]:
@@ -882,11 +1140,60 @@ class IngestionService:
         return self.store.delete_claim(claim_id)
 
 
+def _endpoint_allowed(base_url: str | None) -> bool:
+    """False for a model endpoint off the allowlist (review E6): the engine's own text is used."""
+    try:
+        check_base_url(base_url)
+        return True
+    except EndpointNotAllowed:
+        return False
+
+
 class ExplanationService:
-    def __init__(self, rules_config: dict[str, Any], claims_service: ClaimService, audit_logger: AuditLogger):
-        self.rules = {rule["rule_id"]: rule for rule in rules_config["rules"]}
+    def __init__(self, claims_service: ClaimService, audit_logger: AuditLogger):
         self.claims_service = claims_service
         self.audit_logger = audit_logger
+        # Tests put a scripted model here: (timeout_seconds) -> (provider, label). None: the
+        # configured OpenAI-compatible endpoint, when there is one and it is allowed.
+        self.provider_factory: Callable[[float], tuple[Any, str]] | None = None
+
+    @property
+    def rules(self) -> dict[str, dict[str, Any]]:
+        """The rules in force, read from the claim service so a reload, or the first load after
+        a start during a database outage, is seen here too."""
+        return {rule["rule_id"]: rule for rule in self.claims_service.rules_config["rules"]}
+
+    def model_provider(self, timeout_seconds: float = EXPLANATION_TIMEOUT_SECONDS) -> tuple[Any, str]:
+        """(provider, label) for the configured model, or (None, "engine") when there is none."""
+        if self.provider_factory is not None:
+            return self.provider_factory(timeout_seconds)
+        if os.environ.get("OPENAI_API_KEY") and _endpoint_allowed(os.environ.get("OPENAI_BASE_URL") or None):
+            model_name = os.environ.get("OPENAI_MODEL", "gpt-4o-mini")
+            provider = OpenAIExplanationProvider(
+                OpenAI(base_url=os.environ.get("OPENAI_BASE_URL") or None, timeout=timeout_seconds, max_retries=0),
+                model_name=model_name,
+                timeout_seconds=timeout_seconds,
+            )
+            return provider, model_name
+        return None, "engine"
+
+    def record(self, claim: dict[str, Any], rule_id: str, finding: dict[str, Any], explanation: dict[str, Any],
+               provider_label: str, source: str, fallback_used: bool) -> dict[str, Any]:
+        """Audit one explanation as explain() does (audit-before-apply: raises 503 when the audit
+        log cannot record it). Returns its quality assessment."""
+        finding_hash = keyed_hash(
+            "finding", json.dumps(finding, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        )
+        deciding = deciding_paths(claim, rule_id, self.claims_service.rules_config)
+        quality = assess({**finding, "decisive_evidence_paths": deciding} if deciding else finding, explanation, source)
+        try:
+            self.audit_logger.log_ai_decision(
+                claim["claim_id"], rule_id, provider_label, finding_hash, fallback_used,
+                explanation=explanation.get("explanation"), assessment=quality
+            )
+        except AuditWriteError as error:
+            raise ApiProblem(503, "audit_unavailable", "Could not safely record the explanation") from error
+        return quality
 
     def explain(self, claim: dict[str, Any], rule_id: str, provider_name: str) -> dict[str, Any]:
         self.claims_service.validate_claim(claim)
@@ -911,17 +1218,15 @@ class ExplanationService:
             provider = MockExplanationProvider()
             provider_label = "mock"
             source = "mock"
-        elif os.environ.get("OPENAI_API_KEY"):
-            model_name = os.environ.get("OPENAI_MODEL", "gpt-4o-mini")
-            base_url = os.environ.get("OPENAI_BASE_URL") or None
-            provider = OpenAIExplanationProvider(
-                OpenAI(base_url=base_url), model_name=model_name
-            )
-            provider_label = model_name
-            source = "llm" if needs_review else "skipped"
         else:
-            provider_label = "engine"  # no model configured: the engine's own text
-            source = "fallback" if needs_review else "skipped"
+            # One attempt, no retries. Hosted models can queue a request for half a minute before
+            # answering (measured 3 s to over 60 s), so the attempt gets 40 s before the engine's
+            # text is used instead; the page shows the engine's text meanwhile once it is slow.
+            provider, provider_label = self.model_provider(EXPLANATION_TIMEOUT_SECONDS)
+            if provider is not None:
+                source = "llm" if needs_review else "skipped"
+            else:  # no model configured: the engine's own text
+                source = "fallback" if needs_review else "skipped"
 
         explanation = None
         if provider is not None:
@@ -934,24 +1239,69 @@ class ExplanationService:
             explanation = deterministic_fallback(finding, rule)
             fallback_used = True
 
-        finding_hash = hashlib.sha256(
-            json.dumps(finding, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
-        ).hexdigest()
         # Grounding is measured on the values that decided the result, when the engine read any.
-        deciding = deciding_paths(claim, rule_id, self.claims_service.rules_config)
-        quality = assess({**finding, "decisive_evidence_paths": deciding} if deciding else finding, explanation, source)
-        try:
-            self.audit_logger.log_ai_decision(
-                claim["claim_id"], rule_id, provider_label, finding_hash, fallback_used,
-                explanation=explanation.get("explanation"), assessment=quality
-            )
-        except AuditWriteError as error:
-            raise ApiProblem(503, "audit_unavailable", "Could not safely record the explanation") from error
+        quality = self.record(claim, rule_id, finding, explanation, provider_label, source, fallback_used)
         # The result this explanation is about, from the rules running now: a page showing an
         # older stored result can tell that the rules changed since the claim was checked.
         explained = {"status": finding["status"], "evidence": finding["evidence"]}
         return {**explanation, "provider": provider_label, "fallback_used": fallback_used, "assessment": quality,
                 "finding": explained}
+
+
+# What GET /api/v1/audit/events shows of each event's payload: ids, statuses, counts and hashes, never
+# a reason, note, message or document text (those are stored as keyed hashes). The live audit tail
+# (api_app/realtime/audit_tail.py) announces events by index and the page fetches them here.
+AUDIT_PUBLIC_FIELDS = {
+    "rule_execution": ("evaluation_id", "rule_id", "rule_version", "status", "severity", "requires_human_review", "confidence", "confidence_kind", "method"),
+    "ai_decision": ("rule_id", "provider", "fallback_used", "explanation_recorded", "finding_hash", "assessment"),
+    "human_decision": ("rule_id", "action", "original_status", "decision_timestamp", "expected_status", "reason_category"),
+    "claim_decision": ("decision", "decision_timestamp"),
+    "reviewer_approval": ("decision", "reason_hash", "notes_hash", "previous_state", "new_state"),
+    "claim_rejection": ("decision", "reason_hash", "notes_hash", "previous_state", "new_state"),
+    "information_request_created": ("request_id", "recipient_reference_hash", "message_hash", "delivery_status", "previous_state", "new_state"),
+    "physician_response_recorded": ("request_id", "sender_reference_hash", "response_hash", "previous_state", "new_state"),
+    "claim_override": ("changed_fields", "justification_hash", "before_after_hash", "finding_count", "previous_state", "new_state"),
+    "claim_revalidated": ("finding_count", "results_hash", "previous_state", "new_state"),
+    # Rule authoring (claim_id is "rule:<RULE_ID>" for these events)
+    "rule_draft_submitted": ("draft_id", "kind", "logic_sha256"),
+    "rule_draft_question": ("draft_id", "question_id", "question_kind"),
+    "rule_draft_answered": ("draft_id", "question_id", "question_kind", "answer_sha256"),
+    "rule_draft_checked": ("draft_id", "passed", "spec_sha256", "report_sha256", "disagreements"),
+    "rule_draft_rejected": ("draft_id",),
+    "rule_draft_cancelled": ("draft_id",),
+    "rule_activated": ("draft_id", "spec_sha256", "logic_sha256", "version", "drafter_model", "oracle_model"),
+    "rule_deactivated": (),
+    # Learning from reviewer overrides (docs/LEARNING.md): ids, categories and counts
+    # Blobby's welcome tour finished or skipped (claim_id is "account"): a version and an outcome
+    "onboarding_tour_finished": ("tour_version", "outcome"),
+    "learning_proposal_created": ("proposal_id", "rule_version", "kind", "reason_category", "status_given",
+                                  "expected_status", "support", "reviewers", "lower_bound"),
+    "learning_proposal_drafting": ("proposal_id", "draft_id", "examples"),
+    "learning_proposal_accepted": ("proposal_id", "draft_id"),
+    "learning_proposal_rejected": ("proposal_id", "draft_id"),
+    "learning_proposal_superseded": ("proposal_id", "draft_id"),
+    # Supporting-evidence retrieval: ids and hashes only, never document text
+    "evidence_document_added": ("document_id", "attachment_id", "document_sha256", "page_count", "method"),
+    "evidence_document_removed": ("document_id", "attachment_id", "document_sha256", "page_count", "method"),
+    "evidence_retrieval": ("rule_id", "query_sha256", "retriever", "result_count", "passage_ids", "document_ids", "advisory"),
+}
+
+
+def project_audit_entry(entry) -> dict[str, Any]:
+    """One audit event as GET /api/v1/audit/events returns it: no prev_hash, an allowlisted payload."""
+    fields = AUDIT_PUBLIC_FIELDS.get(entry.event_type, ())
+    payload = {key: entry.payload[key] for key in fields if key in entry.payload}
+    if entry.event_type in ("human_decision", "claim_decision"):
+        payload["reason_recorded"] = bool(entry.payload.get("reason_hash"))
+    return {
+        "index": entry.index,
+        "timestamp": entry.timestamp,
+        "event_type": entry.event_type,
+        "claim_id": entry.claim_id,
+        "actor": entry.actor,
+        "payload": payload,
+        "entry_hash": entry.entry_hash,
+    }
 
 
 class AuditService:
@@ -960,26 +1310,38 @@ class AuditService:
         # standalone JSONL ledger.
         self.logger = audit_logger or AuditLogger(AuditStore(audit_path))
         self.store = self.logger.store
+        self.stamps_check = None  # set by the app when it signs epoch stamps (audit.epochs)
+        # Called with each verify() result (the live audit tail announces it); never fails a check.
+        self.verified_listeners: list[Callable[[dict[str, Any]], None]] = []
 
     def verify(self) -> dict[str, Any]:
+        result = self._verify()
+        for listener in self.verified_listeners:
+            try:
+                listener(result)
+            except Exception:  # a listener never changes what the check found
+                pass
+        return result
+
+    def _verify(self) -> dict[str, Any]:
+        # The logger's full check runs under the write lock, so an event written meanwhile is never
+        # mistaken for tampering; a real failure there also refuses every later write.
         try:
-            entries = self.store.all_entries()
+            result = self.logger.verify_full()
         except (OSError, DatabaseUnavailable):
             return {"status": "unavailable", "valid": None, "chain_valid": None, "first_broken_index": None}
-        except (ValueError, TypeError, KeyError):
-            return {"status": "invalid", "valid": False, "chain_valid": False, "first_broken_index": None}
-        valid, first_broken_index = verify_chain(entries)
-        if not valid:
-            return {"status": "invalid", "valid": False, "chain_valid": False, "first_broken_index": first_broken_index}
-        if self.logger is None or not self.logger.checkpoint.enabled:
-            return {"status": "unavailable", "valid": None, "chain_valid": True, "first_broken_index": None}
-        head_hash = entries[-1].entry_hash if entries else "0" * 64
-        anchored = self.logger.checkpoint.check(len(entries), head_hash)
-        if anchored == "invalid":
-            return {"status": "invalid", "valid": False, "chain_valid": True, "first_broken_index": None}
-        if anchored != "verified":
-            return {"status": "unavailable", "valid": None, "chain_valid": True, "first_broken_index": None}
-        return {"status": "verified", "valid": True, "chain_valid": True, "first_broken_index": None}
+        if result["valid"] is False:
+            chain_valid = result["events"] is not None and result["first_broken_index"] is None
+            return {"status": "invalid", "valid": False, "chain_valid": chain_valid,
+                    "first_broken_index": result["first_broken_index"]}
+        stamps = self.stamps_check() if self.stamps_check is not None else None
+        if stamps is not None and not stamps["valid"]:
+            self.logger.mark_untrusted("audit stamps do not verify: " + "; ".join(stamps["problems"][:3]))
+            return {"status": "invalid", "valid": False, "chain_valid": True, "first_broken_index": None, "stamps": stamps}
+        extra = {"stamps": stamps} if stamps is not None else {}
+        if result["valid"] is None or not self.logger.checkpoint.enabled:
+            return {"status": "unavailable", "valid": None, "chain_valid": True, "first_broken_index": None, **extra}
+        return {"status": "verified", "valid": True, "chain_valid": True, "first_broken_index": None, **extra}
 
     def record_review(self, decision: dict[str, Any]) -> dict[str, Any]:
         try:
@@ -995,51 +1357,15 @@ class AuditService:
             raise ApiProblem(503, "audit_unavailable", "Could not safely record the claim decision") from error
         return {"audit_index": entry.index, "entry_hash": entry.entry_hash}
 
-    def recent_events(self, limit: int) -> dict[str, Any]:
+    def recent_events(self, limit: int, after: int | None = None) -> dict[str, Any]:
+        """The newest `limit` events, newest first, as project_audit_entry shows them; with `after`,
+        only those with a higher index (the live audit tail fetches what an event announced)."""
         try:
             entries = self.store.last_entries(limit)
             # Indexes run 0, 1, 2... (checked when the log is opened): the newest index gives the total.
             total = entries[-1].index + 1 if entries else 0
         except (OSError, ValueError, TypeError, KeyError) as error:
             raise ApiProblem(503, "audit_integrity_error", "Audit history could not be read") from error
-        allowed_fields = {
-            "rule_execution": ("evaluation_id", "rule_id", "rule_version", "status", "severity", "requires_human_review", "confidence", "confidence_kind", "method"),
-            "ai_decision": ("rule_id", "provider", "fallback_used", "explanation_recorded", "finding_hash", "assessment"),
-            "human_decision": ("rule_id", "action", "original_status", "decision_timestamp"),
-            "claim_decision": ("decision", "decision_timestamp"),
-            "reviewer_approval": ("decision", "reason_hash", "notes_hash", "previous_state", "new_state"),
-            "claim_rejection": ("decision", "reason_hash", "notes_hash", "previous_state", "new_state"),
-            "information_request_created": ("request_id", "recipient_reference_hash", "message_hash", "delivery_status", "previous_state", "new_state"),
-            "physician_response_recorded": ("request_id", "sender_reference_hash", "response_hash", "previous_state", "new_state"),
-            "claim_override": ("changed_fields", "justification_hash", "before_after_hash", "finding_count", "previous_state", "new_state"),
-            "claim_revalidated": ("finding_count", "results_hash", "previous_state", "new_state"),
-            # Rule authoring (claim_id is "rule:<RULE_ID>" for these events)
-            "rule_draft_submitted": ("draft_id", "kind", "logic_sha256"),
-            "rule_draft_question": ("draft_id", "question_id", "question_kind"),
-            "rule_draft_answered": ("draft_id", "question_id", "question_kind", "answer_sha256"),
-            "rule_draft_checked": ("draft_id", "passed", "spec_sha256", "report_sha256", "disagreements"),
-            "rule_draft_rejected": ("draft_id",),
-            "rule_draft_cancelled": ("draft_id",),
-            "rule_activated": ("draft_id", "spec_sha256", "logic_sha256", "version", "drafter_model", "oracle_model"),
-            "rule_deactivated": (),
-            # Supporting-evidence retrieval: ids and hashes only, never document text
-            "evidence_document_added": ("document_id", "attachment_id", "document_sha256", "page_count", "method"),
-            "evidence_document_removed": ("document_id", "attachment_id", "document_sha256", "page_count", "method"),
-            "evidence_retrieval": ("rule_id", "query_sha256", "retriever", "result_count", "passage_ids", "document_ids", "advisory"),
-        }
-        recent = []
-        for entry in reversed(entries):
-            fields = allowed_fields.get(entry.event_type, ())
-            payload = {key: entry.payload[key] for key in fields if key in entry.payload}
-            if entry.event_type in ("human_decision", "claim_decision"):
-                payload["reason_recorded"] = bool(entry.payload.get("reason_hash"))
-            recent.append({
-                "index": entry.index,
-                "timestamp": entry.timestamp,
-                "event_type": entry.event_type,
-                "claim_id": entry.claim_id,
-                "actor": entry.actor,
-                "payload": payload,
-                "entry_hash": entry.entry_hash,  
-            })
+        recent = [project_audit_entry(entry) for entry in reversed(entries)
+                  if after is None or entry.index > after]
         return {"total_count": total, "events": recent}

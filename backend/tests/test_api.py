@@ -49,7 +49,9 @@ class ApiRouteTests(unittest.TestCase):
 
     def test_health_docs_and_legacy_frontend_routes(self):
         self.assertEqual(self.client.get("/api/v1/health").status_code, 200)
-        self.assertEqual(self.client.get("/docs").status_code, 200)
+        # The interactive docs are for development only (security plan P4.4).
+        self.assertEqual(self.client.get("/docs").status_code, 404)
+        self.assertEqual(self.client.get("/openapi.json").status_code, 404)
         current = self.client.get("/api/datasets/development?limit=1")
         self.assertEqual(current.status_code, 200)
         self.assertEqual(len(current.json()["claims"]), 1)
@@ -170,13 +172,15 @@ class ApiRouteTests(unittest.TestCase):
             second_claim["claim_id"],
         )
 
-    def test_ingested_claims_endpoint_accepts_limits_above_500(self):
-        response = self.client.get("/api/v1/claims?limit=501")
-        self.assertEqual(response.status_code, 404)
+    def test_ingested_claims_come_in_pages_of_at_most_500(self):
+        self.assertEqual(self.client.get("/api/v1/claims").status_code, 404)
 
         self.client.post("/api/v1/ingest/jsonl", json={"text": json.dumps(self.claim)})
-        response = self.client.get("/api/v1/claims?limit=501")
-        self.assertEqual(response.status_code, 200)
+        page = self.client.get("/api/v1/claims?limit=500")
+        self.assertEqual(page.status_code, 200)
+        self.assertIsNone(page.json()["next_cursor"])
+        self.assertEqual(page.json()["total_count"], 1)
+        self.assertEqual(self.client.get("/api/v1/claims?limit=501").status_code, 422)
 
     def test_ingested_claims_survive_app_restart(self):
         text = json.dumps(self.claim)
@@ -274,7 +278,6 @@ class ApiRouteTests(unittest.TestCase):
             "claim_id": "CG-TEST",
             "rule_id": "R001",
             "action": "confirm_issue",
-            "actor": "reviewer-1",
             "reason": "source record checked",
             "created_at": "2026-09-29T12:00:00Z",
             "original_status": "FAIL",
@@ -291,7 +294,6 @@ class ApiRouteTests(unittest.TestCase):
     def test_claim_decision_is_audited_and_reason_hashed(self):
         decision = {
             "decision": "approve",
-            "actor": "reviewer-1",
             "reason": "all findings resolved",
             "created_at": "2026-09-29T12:00:00Z",
         }
@@ -315,7 +317,6 @@ class ApiRouteTests(unittest.TestCase):
     def test_claim_decision_rejects_unknown_decision_and_blank_actor(self):
         decision = {
             "decision": "approve",
-            "actor": "reviewer-1",
             "reason": "checked",
             "created_at": "2026-09-29T12:00:00Z",
         }

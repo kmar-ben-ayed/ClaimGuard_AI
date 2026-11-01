@@ -78,9 +78,23 @@
   border: 1px solid var(--glass-line);
   border-radius: 14px;
   background: var(--glass-bg);
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
+  /* Plain blur, no saturation boost: the cards' status stripes would smear through as colour. */
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
   box-shadow: inset 0 1px 0 var(--glass-edge), var(--glass-shadow);
+}
+/* Glass across the 8px between the top bar (64px) and the panel, so cards do not show through it. */
+.claims-page-controls::before {
+  content: '';
+  position: absolute;
+  left: -1px;
+  right: -1px;
+  bottom: 100%;
+  height: 9px;
+  background: var(--glass-bg);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  pointer-events: none;
 }
 .claims-page-filters {
   display: flex;
@@ -169,6 +183,9 @@
   .claims-page-controls {
     position: static;
     margin: 0 0 18px;
+  }
+  .claims-page-controls::before {
+    display: none;
   }
 }
 

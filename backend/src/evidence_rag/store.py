@@ -6,6 +6,10 @@ from pathlib import Path
 
 from db.sql import Sql
 from evidence_rag.models import Document, Passage
+from keys import seal, unseal
+
+# File names and passage text are sealed at rest (keys.vault) when a master key is configured;
+# retrieval decrypts a claim's passages in memory, where its keyword ranking runs as before.
 
 EVIDENCE_SQLITE_SCHEMA = """
 CREATE TABLE IF NOT EXISTS evidence_documents (
@@ -30,7 +34,8 @@ class EvidenceStore:
     @staticmethod
     def _document(row) -> Document:
         return Document(
-            document_id=row[0], claim_id=row[1], attachment_id=row[2], filename=row[3], sha256=row[4],
+            document_id=row[0], claim_id=row[1], attachment_id=row[2],
+            filename=unseal(row[3], f"evidence/{row[0]}/filename"), sha256=row[4],
             size_bytes=row[5], page_count=row[6], method=row[7], warnings=json.loads(row[8]), created_at=row[9],
         )
 
@@ -57,14 +62,16 @@ class EvidenceStore:
                 return self._document(existing), False
             db.execute(
                 f"INSERT INTO evidence_documents ({self._DOCUMENT_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (document.document_id, document.claim_id, document.attachment_id, document.filename,
+                (document.document_id, document.claim_id, document.attachment_id,
+                 seal(document.filename, f"evidence/{document.document_id}/filename"),
                  document.sha256, document.size_bytes, document.page_count, document.method,
                  json.dumps(document.warnings), document.created_at),
             )
             db.executemany(
                 "INSERT INTO evidence_passages (passage_id, document_id, claim_id, page, start_offset, end_offset, text, ordinal) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (passage_id) DO NOTHING",
-                [(p.passage_id, document.document_id, document.claim_id, p.page, p.start, p.end, p.text, i)
+                [(p.passage_id, document.document_id, document.claim_id, p.page, p.start, p.end,
+                  seal(p.text, f"evidence/{p.passage_id}/text"), i)
                  for i, p in enumerate(passages)],
             )
         return document, True
@@ -97,7 +104,8 @@ class EvidenceStore:
             (claim_id, claim_id),
         )
         return [
-            Passage(passage_id=r[0], document_id=r[1], attachment_id=r[2], filename=r[3], page=r[4],
-                    start=r[5], end=r[6], text=r[7])
+            Passage(passage_id=r[0], document_id=r[1], attachment_id=r[2],
+                    filename=unseal(r[3], f"evidence/{r[1]}/filename"), page=r[4],
+                    start=r[5], end=r[6], text=unseal(r[7], f"evidence/{r[0]}/text"))
             for r in rows
         ]

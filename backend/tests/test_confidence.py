@@ -162,7 +162,9 @@ class ExplanationSourceTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.passing = load_jsonl(BACKEND_ROOT / "data" / "development" / "claims.jsonl")[0]
-        cls.failing = {**cls.passing, "invoice_number": None}  # R001 fails: a required field is missing
+        # R001 fails: a required field is missing. Its own id, stored nowhere: the server explains a
+        # stored claim as stored (security plan P4.4), and an unsaved one as sent.
+        cls.failing = {**cls.passing, "invoice_number": None, "claim_id": "CG-00000000F00D"}
 
     def explain(self, claim, provider, environment):
         with tempfile.TemporaryDirectory() as tmpdir, mock.patch.dict(os.environ, environment):

@@ -39,6 +39,30 @@ class CsvIngestRequest(StrictModel):
     files: dict[str, str]
 
 
+class IngestJobRequest(StrictModel):
+    """POST /api/v1/ingest/jobs: the same content as /ingest/jsonl, /ingest/csv or /ingest/fhir."""
+    format: Literal["jsonl", "csv", "fhir"]
+    text: str | None = Field(default=None, min_length=1)
+    files: dict[str, str] | None = None
+    sidecar_split: Literal["development", "validation", "stress"] | None = None
+
+    @model_validator(mode="after")
+    def content_matches_format(self):
+        if self.format == "csv":
+            if self.files is None or self.text is not None:
+                raise ValueError("format csv takes files (and no text)")
+        elif self.text is None or self.files is not None:
+            raise ValueError(f"format {self.format} takes text (and no files)")
+        if self.sidecar_split is not None and self.format != "fhir":
+            raise ValueError("sidecar_split is for format fhir only")
+        return self
+
+
+class ExplainJobRequest(StrictModel):
+    """POST /api/v1/explanations/jobs: explain every FAIL / UNABLE_TO_ASSESS finding of these claims."""
+    claim_ids: list[str] = Field(min_length=1, max_length=200)
+
+
 RULE_ID_PATTERN = r"^R\d{3,}$"
 
 
@@ -69,14 +93,24 @@ class ReviewDecisionRequest(StrictModel):
         "request_information",
         "mark_corrected_for_recheck",
     ]
-    actor: str = Field(min_length=1, max_length=128)
     reason: str = Field(min_length=1, max_length=2000)
     created_at: datetime
     original_status: Literal[
         "PASS", "FAIL", "UNABLE_TO_ASSESS", "NOT_APPLICABLE", "NOT_IMPLEMENTED"
     ]
+    # A dismissal can say what the rule should have given and why (docs/LEARNING.md). Optional,
+    # so older clients still work; only dismissals that give both are counted as disagreement.
+    expected_status: Literal["PASS", "FAIL", "UNABLE_TO_ASSESS", "NOT_APPLICABLE"] | None = None
+    reason_category: Literal[
+        "implementation_mismatch",
+        "rule_too_strict",
+        "missing_exception",
+        "data_entry_error",
+        "wrong_reference_data",
+        "other",
+    ] | None = None
 
-    @field_validator("actor", "reason")
+    @field_validator("reason")
     @classmethod
     def reject_whitespace_only(cls, value: str) -> str:
         value = value.strip()
@@ -84,16 +118,23 @@ class ReviewDecisionRequest(StrictModel):
             raise ValueError("must not be blank")
         return value
 
+    @model_validator(mode="after")
+    def disagreement_only_on_dismissal(self):
+        if self.action != "dismiss_with_reason" and (self.expected_status or self.reason_category):
+            raise ValueError("expected_status and reason_category belong to a dismissal")
+        if self.expected_status is not None and self.expected_status == self.original_status:
+            raise ValueError("expected_status must differ from the status the rule gave")
+        return self
+
 
 class ClaimDecisionRequest(StrictModel):
     """A reviewer's decision on a whole claim. "reopen" withdraws the previous one."""
 
     decision: Literal["approve", "reject", "reopen"]
-    actor: str = Field(min_length=1, max_length=128)
     reason: str = Field(min_length=1, max_length=2000)
     created_at: datetime
 
-    @field_validator("actor", "reason")
+    @field_validator("reason")
     @classmethod
     def reject_whitespace_only(cls, value: str) -> str:
         value = value.strip()
@@ -222,6 +263,14 @@ class DraftExamplesRequest(StrictModel):
 class LoginRequest(StrictModel):
     email: str = Field(min_length=3, max_length=254)
     password: str = Field(min_length=1, max_length=256)
+    # Keep the session cookie after the browser closes (until the session's 8 hours end).
+    remember: bool = False
+    # The second step, for accounts that use one: an authenticator code or a recovery code.
+    code: str | None = Field(default=None, max_length=32)
+
+
+class TwoStepCodeRequest(StrictModel):
+    code: str = Field(min_length=6, max_length=32)
 
 
 class UserCreateRequest(StrictModel):
@@ -259,3 +308,19 @@ class InvitationAcceptRequest(StrictModel):
     token: str = Field(min_length=32, max_length=256)
     display_name: str = Field(default="", max_length=120)
     password: str = Field(min_length=1, max_length=256)
+
+
+class LearningDraftRequest(StrictModel):
+    """Start a proposal's revision draft; a policy proposal needs the rule's new text."""
+
+    logic: str | None = Field(default=None, min_length=10, max_length=2000)
+
+    @field_validator("logic")
+    @classmethod
+    def nonblank_logic(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = value.strip()
+        if len(value) < 10:
+            raise ValueError("must be at least 10 characters")
+        return value

@@ -8,6 +8,16 @@ from pathlib import Path
 # always name their own temporary database explicitly.
 os.environ["CLAIMGUARD_RULES_DB"] = ":memory:"
 
+# Production password hashing costs about 128 MB and a few hundred milliseconds per hash; the
+# suite creates hundreds of accounts, so it hashes with the cheaper pre-P2.5 parameters.
+os.environ.setdefault("CLAIMGUARD_SCRYPT_N", str(2**14))
+# Request budgets stay on but a thousand times larger: the suite makes many requests per app.
+# tests/security/test_p4_rate_limits.py checks the real budgets.
+os.environ.setdefault("CLAIMGUARD_RATE_LIMIT_SCALE", "1000")
+# Administrators need two-step sign-in in a deployment; most tests sign in with a password alone.
+# tests/security/test_e3_sessions_and_two_step.py checks the requirement itself.
+os.environ.setdefault("CLAIMGUARD_REQUIRE_ADMIN_TWO_STEP", "false")
+
 # Nor on the developer's audit checkpoint. The app loads backend/.env without
 # overriding variables that are already set, so blanking them here keeps the real
 # key and checkpoint path away from the temporary ledgers tests create. Tests that
@@ -22,6 +32,10 @@ for _name in (
     "SMTP_USERNAME",
     "SMTP_PASSWORD",
     "INVITATION_OUTBOX_KEY",
+    # Nor encrypt with the developer's master key: tests that encrypt pass their own provider.
+    "CLAIMGUARD_MASTER_KEY",
+    "CLAIMGUARD_MASTER_KEY_PREVIOUS",
+    "CLAIMGUARD_AUDIT_ROOT_PUBLIC_KEY",
 ):
     os.environ[_name] = ""
 

@@ -1,0 +1,53 @@
+# The web app, served by an unprivileged nginx on port 8080 (security plan P4.1, Phase 6).
+# ${CG_API_ORIGIN} and ${CG_API_WS_ORIGIN} (its live-update WebSocket, docs/REALTIME.md) are filled
+# in when the container starts (the nginx image's template step):
+# the one server, besides this site, that the page may talk to.
+# Per client address (Phase 6): at most 20 open connections and 20 requests a second (bursts of
+# 60 pass), so one client cannot tie up the server. Behind the TLS proxy (and only from its fixed
+# address) the client's address is taken from X-Forwarded-For, so the limits stay per client.
+limit_conn_zone $binary_remote_addr zone=cg_conn:10m;
+limit_req_zone $binary_remote_addr zone=cg_req:10m rate=20r/s;
+
+server {
+    listen 8080;
+    root /usr/share/nginx/html;
+    server_tokens off;
+    set_real_ip_from 172.29.10.2;
+    real_ip_header X-Forwarded-For;
+    limit_conn cg_conn 20;
+    limit_req zone=cg_req burst=60 nodelay;
+    limit_conn_status 429;
+    limit_req_status 429;
+    client_max_body_size 16k;  # a static site: nothing is uploaded here
+    client_body_timeout 10s;
+    client_header_timeout 10s;
+    keepalive_timeout 15s;
+
+    # Nothing on this page comes from another server: scripts, fonts and styles are all this
+    # site's own; only the API is reached besides. Styles allow inline style attributes, which
+    # the app's components set; scripts allow none.
+    add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' ${CG_API_ORIGIN} ${CG_API_WS_ORIGIN}; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "DENY" always;
+    add_header Referrer-Policy "no-referrer" always;
+    add_header Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()" always;
+    add_header Cross-Origin-Opener-Policy "same-origin" always;
+
+    # Single-page app: every route (/app/..., /accept-invitation) loads index.html, never cached,
+    # so a new build reaches people at once. The hashed assets can be cached for good.
+    location / {
+        try_files $uri $uri/ /index.html;
+        add_header Cache-Control "no-cache" always;
+        add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' ${CG_API_ORIGIN} ${CG_API_WS_ORIGIN}; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header X-Frame-Options "DENY" always;
+        add_header Referrer-Policy "no-referrer" always;
+        add_header Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()" always;
+        add_header Cross-Origin-Opener-Policy "same-origin" always;
+    }
+    location /assets/ {
+        expires 1y;
+        add_header Cache-Control "public, immutable" always;
+        add_header X-Content-Type-Options "nosniff" always;
+    }
+}

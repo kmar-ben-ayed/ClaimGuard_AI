@@ -8,10 +8,12 @@
 :root {
   /* Typefaces: Geist for all UI text, Geist Mono for IDs, codes and dates,
      Newsreader only for large headings. */
-  --font-sans: 'Geist', 'Segoe UI', system-ui, sans-serif;
-  --font-display: var(--font-sans);
+  --font-sans: 'Inter', 'Segoe UI', system-ui, sans-serif;
+  --font-display: var(--font-heading);
   --font-mono: 'Geist Mono', ui-monospace, SFMono-Regular, Consolas, monospace;
-  --font-serif: 'Newsreader', Georgia, 'Times New Roman', serif;
+  --font-serif: var(--font-heading);
+  /* Headings: Outfit, a free (OFL) geometric face close to the one velodoc.ai uses. */
+  --font-heading: 'Outfit', var(--font-sans), sans-serif;
 
   --canvas: #f3f4f6;
   --ink: #0f172a;

@@ -45,7 +45,8 @@ class OutageTests(unittest.TestCase):
             shutil.copytree(BACKEND_ROOT / folder, self.root / folder)
         shutil.copytree(BACKEND_ROOT / "data" / "development", self.root / "data" / "development")
         self.audit_path = self.root / "outputs" / "audit.jsonl"
-        self.url = pg_support.app_database_url(self.audit_path)
+        # The connection the app itself uses (its login, not the superuser) is the one that goes down.
+        self.url = pg_support.app_login_url(pg_support.app_database_url(self.audit_path))
         self.client = self.start()
         self.claims = [json.loads(line) for line in
                        (BACKEND_ROOT / "data" / "development" / "claims.jsonl").read_text(encoding="utf-8").splitlines()[:2]]
@@ -190,7 +191,7 @@ class OutageTests(unittest.TestCase):
 
         with closing(sqlite3.connect(self.audit_path.parent / "read_cache.sqlite3")) as connection:
             tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
-        self.assertEqual(tables, {"ingestion_state", "ingestion_fingerprints", "claim_workflow",
+        self.assertEqual(tables, {"ingestion_state", "ingestion_fingerprints", "claims", "claim_workflow",
                                   "evidence_documents", "evidence_passages"})
 
 

@@ -23,16 +23,17 @@ docker compose up --build
 Open **http://localhost:8443** and sign in with `admin@example.org` / `ChangeMe-Admin-2026`.
 Run the test suite with `docker compose --profile test run --rm tests`.
 
-**AI features (optional).** The app runs fully without an LLM, using deterministic fallback explanations. To turn on model explanations and rule drafting, create a `.env` file next to `docker-compose.yml` (Git ignores it) with:
+**AI features (optional).** The app runs fully without an LLM, using deterministic fallback explanations. To turn on model explanations and rule drafting, add these lines to `backend/.env` (create it if needed; Git ignores it, and Docker Compose reads it):
 
 ```
 OPENAI_API_KEY=<your key>
 OPENAI_BASE_URL=https://integrate.api.nvidia.com/v1
-OPENAI_MODEL=meta/llama-3.2-11b-vision-instruct
+OPENAI_MODEL=nvidia/nemotron-3.5-lightning-30b-a3b
+OPENAI_THINKING=off
 ```
 
 then run `docker compose up --build` again. Rule drafting defaults to the tested setup (`RULE_DRAFTER_MODEL=nvidia/nemotron-3-super-120b-a12b`, `RULE_FULL_LANGUAGE_FALLBACK=false`). Any OpenAI-compatible endpoint works; with a provider other than NVIDIA, also set `RULE_DRAFTER_MODEL` to one of its models. Details: [docs/RUNNING.md](docs/RUNNING.md).
-Step-by-step guide (Windows PowerShell, manual setup, troubleshooting): [docs/RUNNING.md](docs/RUNNING.md).
+Step-by-step guide (Windows PowerShell, manual setup, troubleshooting): [docs/RUNNING.md](docs/RUNNING.md). Every command (accounts, keys, backups, audit, rules, tests): [docs/CLI.md](docs/CLI.md).
 
 > The built-in passwords and keys are for local testing only. Ports 8443 or 8000 taken? Set `CG_WEB_PORT` / `CG_API_PORT` first (see [docs/RUNNING.md](docs/RUNNING.md)).
 
@@ -68,6 +69,8 @@ Step-by-step guide (Windows PowerShell, manual setup, troubleshooting): [docs/RU
 | Bonus | Multi-format attachment parsing (OCR / RAG for PDFs) | ✅ Done |
 | Bonus | Dynamic payer-rule management GUI / API | ✅ Done |
 | Bonus | Cryptographic / local ledger audit log security | ✅ Done |
+| Bonus | Real-time async streaming (live queue, jobs, rule drafting, presence, audit tail) | ✅ Done (see [Real-time](#-real-time-async-streaming)) |
+| Bonus | Active learning feedback loop from human overrides | ✅ Done (see [Active learning](#-active-learning-feedback-loop-from-human-overrides)) |
 
 
 ```mermaid
@@ -87,6 +90,7 @@ mindmap
       Rule authoring in plain English
       HMAC checkpoint for the ledger
       Rule track record from author corrections
+      Active learning from reviewer overrides
 ```
 
 ---
@@ -242,7 +246,7 @@ python src/evaluate.py --gold data/validation/expected_results.jsonl --pred outp
 
 ### 2. Human-in-the-loop & escalation logic 
 
-Every `FAIL` or `UNABLE_TO_ASSESS` finding sets `requires_human_review`. On top of that, each finding gets **escalation reasons** and a **review priority** (severity × status × number of affected lines), so the review queue shows the riskiest claims first.
+Every `FAIL` or `UNABLE_TO_ASSESS` finding sets `requires_human_review`. On top of that, each finding gets **escalation reasons** and a **review priority** (severity × status × number of affected lines), so the riskiest claims come first. The Claims icon in the dock counts the claims that need a reviewer.
 
 ```mermaid
 flowchart TD
@@ -256,10 +260,12 @@ flowchart TD
     CHK -->|"AI reply refused"| E4["ai_explanation_failed"]
     CHK -->|"grounding < 0.5"| E5["weak_grounding"]
     CHK -->|"text contradicts status"| E6["explanation_contradicts_status"]
-    E1 & E2 & E3 & E4 & E5 & E6 --> Q["Review queue<br/>sorted by review_priority"]
+    E1 & E2 & E3 & E4 & E5 & E6 --> Q["Claims needing review<br/>sorted by review_priority"]
 ```
 
-The claim then follows a persisted workflow. Each step needs a signed-in reviewer and a reason, and is written to the audit chain (the reason is stored as a hash).
+On each finding the reviewer makes a call: **Confirm** in one click, or **Dismiss** by choosing what the rule should have said and why (one of six reason categories). No comment has to be typed: the recorded reason is written from those choices, so every decision still carries a reason, stored in the audit chain as a hash. These calls also feed the [active learning loop](#-active-learning-feedback-loop-from-human-overrides).
+
+The claim then follows a persisted workflow. Each step needs a signed-in reviewer and is written to the audit chain. Rejecting a claim, requesting information and editing it still ask for a written reason or justification (stored as a hash).
 
 ```mermaid
 stateDiagram-v2
@@ -280,7 +286,7 @@ stateDiagram-v2
 - **Approval guard**: approval re-runs the current rules and is refused while a mandatory high-severity finding fails.
 - **Feedback logging**: decisions, overrides, information requests and responses are kept in the claim's history and in the audit log.
 
-Code: `backend/src/api_app/services.py` (review workflow), `backend/src/AI_agent/confidence.py` · UI: **Review Queue** and **Claim Review** pages.
+Code: `backend/src/api_app/services.py` (review workflow), `backend/src/AI_agent/confidence.py` · UI: **Claims** and **Claim Review** pages.
 
 ### 3. Privacy, security & safety guards 
 
@@ -316,8 +322,8 @@ Docs: [docs/AI_GUARDS.md](docs/AI_GUARDS.md), [docs/AUDIT_LOG.md](docs/AUDIT_LOG
 | Deliverable | Where |
 |---|---|
 | Test evaluation report (detection metrics, F1, false-positive rate, latency, limitations) | [docs/EVALUATION_REPORT.md](docs/EVALUATION_REPORT.md), live **Analytics** page |
-| Privacy & security note (threat model, access control, least privilege, auditability) | [docs/SECURITY_NOTE.md](docs/SECURITY_NOTE.md), with details in [docs/AUDIT_LOG.md](docs/AUDIT_LOG.md) and [docs/AI_GUARDS.md](docs/AI_GUARDS.md) |
-| Automated tests | 518 backend tests in `backend/tests/`, run against PostgreSQL (no real model calls); CI on every push |
+| Privacy & security note (threat model, access control, encryption and keys, auditability, OWASP mapping) | [docs/SECURITY_NOTE.md](docs/SECURITY_NOTE.md), with details in [docs/AUDIT_LOG.md](docs/AUDIT_LOG.md), [docs/AI_GUARDS.md](docs/AI_GUARDS.md) and [docs/DEPLOYMENT_SECURITY.md](docs/DEPLOYMENT_SECURITY.md); attack tests in [backend/tests/security](backend/tests/security/README.md) |
+| Automated tests | 766 backend tests in `backend/tests/`, run against PostgreSQL (no real model calls); CI on every push |
 
 ---
 
@@ -372,7 +378,101 @@ API: `/api/v1/rules`, `/api/v1/rules/drafts/*` (admin only). Docs: [docs/RULE_PI
 
 Docs: [docs/AUDIT_LOG.md](docs/AUDIT_LOG.md)
 
+### ✅ Real-time async streaming
 
+Pages update as others work, without polling: one WebSocket per tab (an SSE stream for clients that
+cannot open one), fed by PostgreSQL. **Rules decide, AI explains, humans approve** still holds: the
+channel only *announces* changes; every detail is fetched over the authenticated REST API.
+
+- **Background jobs:** uploads and "explain all open findings" run as jobs (`202` + `Location`) with
+  live per-claim progress; they survive a reload, and a restart marks an interrupted job `failed`.
+- **Fallback first, then the upgrade:** each finding's deterministic explanation is announced at
+  once; the model's explanation replaces it only after the guards pass (shown as Fallback / AI-validated).
+- **Live review:** the queue updates in place in priority order; Claim review follows changes
+  made elsewhere and shows who else has the claim open (advisory: the server's `409` still decides).
+- **Rule drafting** streams each state, turn and check to the administrator.
+- **Audit tail:** new audit entries slide in on the Audit Trail, and a chain check run anywhere
+  updates its verification state (never "Verified" without the trusted checkpoint).
+- **Header status:** Live / Reconnecting / Paused (database outage); pages poll whenever not Live.
+- **Streaming validation for integrations:** `WebSocket /api/v1/ws/validate` returns each rule's
+  result as it completes, then a summary; audited like `POST /claims/evaluate`.
+
+```mermaid
+flowchart LR
+    subgraph Producers["Producers (in the API, same transaction as the change)"]
+        ING["Uploads / jobs<br/>job.*, claim.ingested"]
+        WF["Workflow<br/>workflow.changed"]
+        EXP["Explanations<br/>explanation.stage"]
+        DR["Rule drafting<br/>draft.*"]
+        PR["Presence<br/>presence.changed"]
+        AU["Audit log<br/>audit.* (own thread)"]
+    end
+    OUT[("PostgreSQL<br/>app.realtime_events<br/>(outbox: ids and counts only)")]
+    HUB["Realtime hub (one per API process)<br/>LISTEN cg_realtime, topics x roles,<br/>replay, limits, outage state"]
+    subgraph Clients
+        WS["Browser tab<br/>WebSocket /api/v1/ws<br/>(single-use ticket, Origin check)"]
+        SSE["Other clients<br/>SSE /api/v1/events/stream"]
+    end
+    REST["Authenticated REST<br/>(details: names, text, results)"]
+    ING & WF & EXP & DR & PR & AU -->|"insert + pg_notify"| OUT
+    OUT -->|"notify, then read new rows"| HUB
+    HUB -->|"events the role may see"| WS
+    HUB --> SSE
+    WS -.->|"refetch what changed"| REST
+```
+
+Events carry ids, statuses, counts and hashes only, checked by schema before they are stored; a
+test runs every producer and scans every event for personal data, text and secrets. Try it:
+`python src/realtime_demo_check.py` from `backend/` (a headless scenario, PASS/FAIL per step), or
+`python src/ws_demo.py` against a running server. Docs: [docs/REALTIME.md](docs/REALTIME.md)
+
+
+
+### ✅ Active learning feedback loop from human overrides
+
+Reviewers' calls on findings teach the system. When several reviewers keep dismissing the same
+rule's finding for the same reason, ClaimGuard proposes a better version of that rule; when an edit
+to a claim keeps resolving the same finding, it tells the next reviewer which field usually fixes
+it. Nothing changes on its own: **rules decide, AI explains, humans approve.**
+
+```mermaid
+flowchart LR
+    R["Reviewer: Confirm, or Dismiss<br/>should have said + why"] --> A[("Audit log (first)")]
+    A --> F[("learning_feedback")]
+    F --> S["Per rule revision: min claims,<br/>2+ reviewers, Wilson lower bound"]
+    S -->|"the rule's problem"| P["Proposal"]
+    P -->|"implementation mismatch"| D["Revision drafted at once<br/>(rule authoring checks + comparison)"]
+    P -->|"too strict / missing exception"| T["Administrator writes new text"] --> D
+    D --> C{"Administrator confirms?"}
+    C -->|yes| L["New audited rule revision"]
+    C -->|no| X["Rejected, recorded"]
+    S -->|"the data's problem"| H["No rule change"]
+    O["Edit that turned FAIL into PASS,<br/>then approved"] --> FP[("Fix patterns: field paths only")]
+```
+
+- **Your call** on each finding (Claim review): *Confirm finding* in one click, or *Dismiss…* with
+  what the rule should have said and why (six reason categories: the rule's implementation, too
+  strict, a missing exception, the claim's data, reference data, other).
+- **Proposals** open only with enough claims, from two or more reviewers, above a 95% Wilson lower
+  bound, on the rule's running revision. An implementation mismatch is redrafted at once through
+  rule authoring with the disputed claims (redacted) as examples; the 15 official rules only ever
+  get a new implementation, never new text. An administrator confirms or rejects in
+  **System admin › Rules › Suggestions from reviewers**.
+- **Often fixed by**: edits that resolved a finding are counted as field paths (no values) and
+  shown in the finding note; clicking one opens that field's edit.
+- **Analytics › Rule learning**: agreement per rule and per revision, the last 30 days, why
+  findings were dismissed (the rule's problem vs the data's), proposals by state, what a confirmed
+  revision changed (before → after), and the most common fixes.
+- **Blobby, the copilot**: on an account's first sign-in it gives a short welcome tour of the
+  main screens ([docs/ONBOARDING.md](docs/ONBOARDING.md)); afterwards it says what the system learned on each page (proposals for
+  administrators, dismissal patterns on the claim's rules, the claims to review first because
+  their results are least certain), each with one button. It never acts by itself.
+- Every threshold and weight is a setting; no rule ids in code. Live `learning.proposal` events
+  carry ids and states only.
+
+Code: `backend/src/learning/`, `backend/src/api_app/learning_routes.py`, migration
+`0014_learning_loop.sql` · Try it: `python src/learning_demo.py --check` (headless) or
+`--live` (seeds demo reviews) · Docs: [docs/LEARNING.md](docs/LEARNING.md)
 
 ---
 
@@ -393,7 +493,7 @@ Prerequisites: Python 3.12+, Node.js 20+, and a PostgreSQL 16 server (the reposi
 ```bash
 cd backend
 python -m venv .venv && source .venv/bin/activate     # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
+pip install -r requirements-dev.txt                   # the app's requirements plus test tools
 cp .env.example .env                                  # set the passwords and keys (see docs/RUNNING.md)
 docker compose -f docker-compose.db.yml up -d --wait
 PYTHONPATH=src python -m db.migrate                   # then create the cg_app login (docs/RUNNING.md, step 3c)
@@ -417,14 +517,16 @@ Without `OPENAI_API_KEY` the explanation layer uses the deterministic mock provi
 | `DATABASE_URL` | PostgreSQL URL of the application login (`cg_app`). Required |
 | `MIGRATION_DATABASE_URL` | PostgreSQL URL of the schema owner, used only by `python -m db.migrate` and admin tools |
 | `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_PORT` | Settings for the local database container |
-| `CLAIMGUARD_AUDIT_CHECKPOINT_KEY` | HMAC key (32+ characters) for the audit chain's signed head; required. See [docs/AUDIT_LOG.md](docs/AUDIT_LOG.md) |
+| `CLAIMGUARD_AUDIT_CHECKPOINT_KEY` | HMAC key for the audit chain's signed head: random, at least 32 bytes as base64 or hex (a phrase is refused); required. See [docs/AUDIT_LOG.md](docs/AUDIT_LOG.md) |
+| `CLAIMGUARD_MASTER_KEY` | Encryption at rest, keyed hashes, audit epoch stamps and backups: random, at least 32 bytes. Back it up first: [docs/DEPLOYMENT_SECURITY.md](docs/DEPLOYMENT_SECURITY.md) |
 | `CLAIMGUARD_AUDIT_CHECKPOINT_INITIALIZE` | `true` only for the very first start on an empty audit chain |
 | `INVITATION_OUTBOX_KEY` | Encrypts invitation links until they are emailed (Fernet key) |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM`, `SMTP_USERNAME`, `SMTP_PASSWORD` | Email delivery for invitations |
 | `FRONTEND_BASE_URL` | Where invitation links point (default `http://localhost:8443`) |
 | `CLAIMGUARD_CACHE_REFRESH_SECONDS` | How often the outage read cache is refreshed (default 60) |
 | `OPENAI_API_KEY`, `OPENAI_BASE_URL`, `OPENAI_MODEL` | LLM provider (optional) |
-| `CLAIMGUARD_CORS_ORIGINS` | Comma-separated allowed origins |
+| `CLAIMGUARD_CORS_ORIGINS` | Comma-separated allowed origins (also the WebSocket's Origin check) |
+| `CLAIMGUARD_REALTIME_*`, `CLAIMGUARD_JOBS_*`, `CLAIMGUARD_JOB_*`, `CLAIMGUARD_PRESENCE_TTL_SECONDS` | Live updates, background jobs and presence (all optional): [docs/REALTIME.md](docs/REALTIME.md#limits) |
 | `CLAIMGUARD_AUTH_TOKENS` | Optional break-glass Bearer tokens: JSON object of token (16+ characters) to `{actor, role}` |
 | `RULE_DRAFTER_MODEL`, `RULE_ORACLE_MODEL` | Models for rule drafting and the independent reading (default `OPENAI_MODEL`) |
 | `RULE_REQUIRE_AUTHOR_CONFIRMATION` | `true` (default): a checked rule waits for the author to confirm its readback |
@@ -440,11 +542,11 @@ Optional OCR for scanned PDFs: `pip install pytesseract pdf2image` (or `pymupdf`
 | Page | Purpose |
 |---|---|
 | Dashboard / Analytics | Workload, workflow states, live detection metrics per split |
-| Ingest | Upload FHIR / CSV / JSONL, see accepted and rejected records |
-| Review Queue | Claims needing review, ordered by priority |
+| Ingest | Upload FHIR / CSV / JSONL as a background job with live progress, see accepted and rejected records |
+| Claims | Claims needing review, ordered by priority; updates live; explain all open findings |
 | Claim Review | Findings, AI explanation, evidence passages, documents, decisions and overrides |
 | Rules | Rule catalogue and plain-English rule authoring (admin) |
-| Audit Trail | Event list and chain verification |
+| Audit Trail | Event list (new entries arrive live) and chain verification |
 | Admin | Users, roles and reference data |
 
 ### Command-line tools
@@ -530,7 +632,11 @@ samples/test-pdfs/         # sample PDFs for evidence retrieval
 | Rules | [RULES_CATALOGUE.md](docs/RULES_CATALOGUE.md), [RULE_ENGINE.md](docs/RULE_ENGINE.md), [RULE_PIPELINE.md](docs/RULE_PIPELINE.md) |
 | Findings and AI | [FINDINGS_SCHEMA.md](docs/FINDINGS_SCHEMA.md), [AI_GUARDS.md](docs/AI_GUARDS.md) |
 | Evidence retrieval | [EVIDENCE_RAG.md](docs/EVIDENCE_RAG.md) |
-| Audit and security | [AUDIT_LOG.md](docs/AUDIT_LOG.md), [CHANGELOG.md](docs/CHANGELOG.md) |
+| Learning from reviewer overrides | [LEARNING.md](docs/LEARNING.md) |
+| Blobby's welcome tour (first sign-in) | [ONBOARDING.md](docs/ONBOARDING.md) |
+| Known limitations | [LIMITATIONS.md](docs/LIMITATIONS.md) |
+| Real-time streaming | [REALTIME.md](docs/REALTIME.md) |
+| Audit and security | [AUDIT_LOG.md](docs/AUDIT_LOG.md), [SECURITY_NOTE.md](docs/SECURITY_NOTE.md), [DEPLOYMENT_SECURITY.md](docs/DEPLOYMENT_SECURITY.md), [CHANGELOG.md](docs/CHANGELOG.md) |
 | API | [API_REFERENCE.md](docs/API_REFERENCE.md) |
 | Running the project | [RUNNING.md](docs/RUNNING.md) |
 | Phase 2 reports | [EVALUATION_REPORT.md](docs/EVALUATION_REPORT.md), [SECURITY_NOTE.md](docs/SECURITY_NOTE.md) |

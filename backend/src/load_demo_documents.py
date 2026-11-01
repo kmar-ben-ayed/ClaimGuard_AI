@@ -96,7 +96,7 @@ def verify(manifest: dict) -> bool:
         return False
     with tempfile.TemporaryDirectory() as temp, scratch_database(owner_url, "demo_verify") as scratch_url:
         with patch.dict(os.environ, {
-            "CLAIMGUARD_AUDIT_CHECKPOINT_KEY": "isolated-demo-checkpoint-key-32-bytes",
+            "CLAIMGUARD_AUDIT_CHECKPOINT_KEY": secrets.token_urlsafe(48),  # a throwaway key for the scratch chain
             "CLAIMGUARD_AUDIT_CHECKPOINT_INITIALIZE": "true",
         }):
             app = create_app(audit_log_path=Path(temp) / "audit.jsonl", load_models_from_environment=False,

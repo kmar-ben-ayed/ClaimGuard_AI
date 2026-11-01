@@ -1,0 +1,6 @@
+/* Audit Trail: an entry the live tail just brought in slides down into place (pages/AuditTrail.tsx). */
+.audit-event-new { animation: audit-event-in 0.45s cubic-bezier(0.2, 0.8, 0.2, 1); }
+.audit-event-new > div:last-child { animation: audit-event-glow 1.8s ease-out; border-radius: 10px; }
+@keyframes audit-event-in { from { opacity: 0; transform: translateY(-10px); } to { opacity: 1; transform: none; } }
+@keyframes audit-event-glow { from { background: var(--accent-subtle); } to { background: transparent; } }
+@media (prefers-reduced-motion: reduce) { .audit-event-new, .audit-event-new > div:last-child { animation: none; } }

@@ -95,7 +95,7 @@ export default function Dock({
               index += 1;
               const i = index;
               const isActive = currentKey === item.key;
-              const badge = item.key === 'review-queue' && reviewCount > 0 ? reviewCount : null;
+              const badge = item.key === 'claims' && reviewCount > 0 ? reviewCount : null;
               const isHovered = hovered === i;
               return (
                 <div key={item.key} className="dock-slot">
@@ -103,6 +103,7 @@ export default function Dock({
                     <button
                       type="button"
                       className={`dock-item${isActive ? ' is-active' : ''}`}
+                      data-dock-key={item.key}
                       aria-current={isActive ? 'page' : undefined}
                       aria-label={badge ? `${item.label}, ${badge} claims need review` : item.label}
                       onMouseEnter={() => setHovered(i)}

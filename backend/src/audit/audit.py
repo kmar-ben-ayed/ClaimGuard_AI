@@ -6,6 +6,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from keys.hashing import keyed_hash
+
 from .chain import GENESIS_HASH, verify_chain
 from .logger import AuditLogger
 from .store import AuditStore
@@ -48,7 +50,7 @@ def append(path: str | Path, events: list[dict[str, Any]]) -> tuple[str, int]:
             "action": event["action"],
             "original_status": event.get("original_status", "UNKNOWN"),
             "decision_timestamp": event.get("created_at", datetime.now(timezone.utc).isoformat()),
-            "reason_hash": hashlib.sha256(reason.encode("utf-8")).hexdigest(),
+            "reason_hash": keyed_hash("reason", reason),
         }))
 
     store = AuditStore(Path(path))

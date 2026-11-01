@@ -7,11 +7,15 @@ from tests.pg_support import psycopg, requires_postgres, reset_schema
 GENESIS = "0" * 64
 EXPECTED_TABLES = {
     ("app", "users"), ("app", "sessions"), ("app", "login_failures"), ("app", "user_invitations"),
-    ("app", "invitation_email_outbox"), ("app", "ingestion_state"),
+    ("app", "invitation_email_outbox"), ("app", "ingestion_state"), ("app", "claims"), ("app", "rate_limits"),
     ("app", "ingestion_fingerprints"), ("app", "claim_workflow"),
     ("app", "rule_spec_revisions"), ("app", "active_rule_specs"), ("app", "rule_drafts"),
     ("app", "evidence_documents"), ("app", "evidence_passages"),
-    ("audit", "events"), ("audit", "anchors"),
+    ("app", "realtime_events"), ("app", "ws_tickets"),
+    ("app", "jobs"), ("app", "claim_explanations"), ("app", "claim_presence"),
+    ("app", "learning_feedback"), ("app", "learning_fix_patterns"), ("app", "learning_proposals"),
+    ("app", "user_onboarding"),
+    ("audit", "events"), ("audit", "anchors"), ("audit", "epoch_keys"), ("audit", "stamps"),
 }
 
 
@@ -111,6 +115,8 @@ class SchemaTest(unittest.TestCase):
             owner.execute("GRANT CONNECT ON DATABASE " + conninfo_to_dict(self.url)["dbname"] + " TO cg_app_test")
         app_url = make_conninfo(self.url, user="cg_app_test", password="cg_app_test")
         with psycopg.connect(app_url) as app:
+            # Row-level security (migration 0004): the app says who is acting, as db.connection does.
+            app.execute("SELECT set_config('claimguard.role', 'system', false)")
             app.execute(
                 "INSERT INTO app.users (user_id, email, display_name, role, password_hash) "
                 "VALUES (%s, 'reviewer@example.org', 'Reviewer', 'reviewer', 'x')",

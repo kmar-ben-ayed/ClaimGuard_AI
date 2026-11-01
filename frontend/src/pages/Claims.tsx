@@ -3,8 +3,8 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import ClaimCard, { ClaimCardGrid } from '../components/ClaimCard';
 import ShieldLoader from '../components/ShieldLoader';
 import { ApiError } from '../api/client';
-import { getDataset, getIngestedClaims, type DatasetResponse } from '../api/claims';
-import { loadCardContext, toClaimCardData, type ClaimCardData, type ClaimStatus } from '../api/claimCards';
+import { getDataset, getIngestedClaimsPage, type DatasetResponse } from '../api/claims';
+import { loadCardContext, toClaimCardData, type CardContext, type ClaimCardData, type ClaimStatus } from '../api/claimCards';
 import { getWorkflowOverview, undoWorkflowAction, type WorkflowState } from '../api/workflow';
 import { invalidateReviewQueue } from '../api/reviewQueue';
 import '../styles/claims-page.css';
@@ -31,11 +31,18 @@ interface LoadedClaims {
   workflowCounts: Record<WorkflowState, number>;
   /** Where the claims come from: the ingested batch, or the sample dataset. */
   source: string;
+  /** Pages still to fetch (P1.2): the first page shows at once, the rest arrive behind it. */
+  nextCursor: string | null;
+  total: number;
+  context: CardContext;
 }
+
+const FIRST_PAGE = 100;
+const NEXT_PAGES = 500;
 
 async function loadClaims(signal: AbortSignal): Promise<LoadedClaims> {
   const [dataset, context, workflow] = await Promise.all([
-    getIngestedClaims(undefined, signal).catch((cause: unknown) => {
+    getIngestedClaimsPage(FIRST_PAGE, null, signal).catch((cause: unknown) => {
       // Nothing ingested yet: show the development dataset instead.
       if (cause instanceof ApiError && cause.status === 404) return getDataset('development', 500, signal);
       throw cause;
@@ -43,8 +50,13 @@ async function loadClaims(signal: AbortSignal): Promise<LoadedClaims> {
     loadCardContext(signal),
     getWorkflowOverview(signal),
   ]);
-  const batch = (dataset as DatasetResponse & { batch_id?: string }).batch_id;
+  const { batch_id: batch, next_cursor: nextCursor, total_count: total } = dataset as DatasetResponse & {
+    batch_id?: string; next_cursor?: string | null; total_count?: number;
+  };
   return {
+    nextCursor: nextCursor ?? null,
+    total: total ?? dataset.claims.length,
+    context,
     cards: dataset.claims.map((claim) => toClaimCardData(claim, dataset.evaluations[claim.claim_id] ?? [], context)),
     workflowStates: Object.fromEntries(workflow.claims.map((claim) => [claim.claim_id, claim.workflow_state])),
     workflowCounts: workflow.counts,
@@ -66,14 +78,25 @@ export default function Claims({ onNavigate }: ClaimsProps) {
   const [loaded, setLoaded] = useState<LoadedClaims | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>('all');
-  const [workflowFilter, setWorkflowFilter] = useState<WorkflowState | null>(null);
+  // Opens on the claims a reviewer still has to decide; the chip again shows every claim.
+  const [workflowFilter, setWorkflowFilter] = useState<WorkflowState | null>('PENDING_REVIEW');
   const [search, setSearch] = useState('');
   const [provider, setProvider] = useState('');
 
   useEffect(() => {
     const controller = new AbortController();
+    const loadRest = async (first: LoadedClaims) => {
+      let cursor = first.nextCursor;
+      while (cursor && !controller.signal.aborted) {
+        const page = await getIngestedClaimsPage(NEXT_PAGES, cursor, controller.signal);
+        cursor = page.next_cursor ?? null;
+        const more = page.claims.map((claim) => toClaimCardData(claim, page.evaluations[claim.claim_id] ?? [], first.context));
+        const next = cursor;
+        setLoaded((current) => current ? { ...current, cards: [...current.cards, ...more], nextCursor: next } : current);
+      }
+    };
     loadClaims(controller.signal)
-      .then(setLoaded)
+      .then((first) => { setLoaded(first); return loadRest(first); })
       .catch((cause: unknown) => {
         if (cause instanceof DOMException && cause.name === 'AbortError') return;
         setError(cause instanceof ApiError ? cause.message : 'The claims service is unavailable.');
@@ -132,7 +155,9 @@ export default function Claims({ onNavigate }: ClaimsProps) {
           <h1>Claims</h1>
           <p>
             {loaded
-              ? `${visible.length} of ${cards.length} claims from ${loaded.source}`
+              ? loaded.nextCursor
+                ? `${visible.length} of ${cards.length} claims loaded so far (${loaded.total} in all) from ${loaded.source}…`
+                : `${visible.length} of ${cards.length} claims from ${loaded.source}`
               : error ? 'Claims could not be loaded' : 'Loading claims…'}
           </p>
         </div>
@@ -201,7 +226,12 @@ export default function Claims({ onNavigate }: ClaimsProps) {
       ) : (
         <ClaimCardGrid>
           {visible.map((card) => (
-            <ClaimCard key={card.claimId} claim={card} to={`/app/claims/${encodeURIComponent(card.claimId)}`} />
+            <ClaimCard
+              key={card.claimId}
+              claim={card}
+              to={`/app/claims/${encodeURIComponent(card.claimId)}`}
+              workflowState={loaded.workflowStates[card.claimId]}
+            />
           ))}
         </ClaimCardGrid>
       )}

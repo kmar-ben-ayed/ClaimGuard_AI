@@ -9,7 +9,10 @@ put to the rule's author as a concrete question.
 from __future__ import annotations
 
 import copy
+import hashlib
+import hmac
 import json
+import secrets
 from dataclasses import dataclass
 from typing import Any
 
@@ -87,9 +90,30 @@ class Oracle:
         }
 
 
+# Identifiers of people, replaced by pseudonyms before a claim is shown to a model (review E6).
+# The same value always gets the same pseudonym within this process, and different values
+# different ones, so a rule that compares them (R004: member against coverage) reads the same.
+_PSEUDONYM_KEY = secrets.token_bytes(32)
+_IDENTIFIER_PATHS = (("patient_id",), ("member_id",), ("coverage", "member_id"), ("coverage", "beneficiary_patient_id"))
+
+
+def _pseudonym(value: Any) -> Any:
+    if not isinstance(value, str) or not value:
+        return value
+    prefix = value.split("-", 1)[0] + "-" if "-" in value else ""
+    return prefix + hmac.new(_PSEUDONYM_KEY, value.encode("utf-8"), hashlib.sha256).hexdigest()[:10].upper()
+
+
 def redact(claim: dict[str, Any], fields_read: set[str]) -> dict[str, Any]:
-    """Hide free-text fields the rule does not read: they are the main injection surface."""
+    """Hide free-text fields the rule does not read (the main injection surface), and replace
+    people's identifiers with consistent pseudonyms: the model never sees a real one."""
     shown = copy.deepcopy(claim)
+    for path in _IDENTIFIER_PATHS:
+        holder = shown
+        for key in path[:-1]:
+            holder = holder.get(key) if isinstance(holder, dict) else None
+        if isinstance(holder, dict) and path[-1] in holder:
+            holder[path[-1]] = _pseudonym(holder[path[-1]])
     if "/notes" not in fields_read and "notes" in shown:
         shown["notes"] = REDACTED
     if "/attachments/*/text" not in fields_read:

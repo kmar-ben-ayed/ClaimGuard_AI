@@ -2,75 +2,287 @@
 #
 #   docker compose up --build              then open http://localhost:8443
 #   docker compose --profile test run --rm tests     run the backend test suite
+#   docker compose --profile backup up -d  also take an encrypted database backup every day
 #   docker compose down -v                 stop and delete all data
 #
 # Ports 8443 (web app) and 8000 (API) already taken? Set CG_WEB_PORT / CG_API_PORT first.
+# On a server, behind HTTPS: CG_DOMAIN=claims.example.org docker compose --profile tls up -d
+# (docs/DEPLOYMENT_SECURITY.md).
 #
-# LOCAL TESTING ONLY. The passwords and keys below are public defaults so a tester needs no
-# setup. Never use them on a shared or public server: override them with environment
-# variables (or a .env file next to this one) instead.
+# No passwords or keys live in this file. On the first start the one-shot `secrets` service
+# writes random ones into two volumes: `owner-secrets` (database superuser and schema owner,
+# mounted only by the database and the one-shot `migrate` service) and `app-secrets` (everything
+# the API needs). To set one yourself, put it in a .env file next to this one: CG_SUPERUSER_PASSWORD,
+# CG_OWNER_PASSWORD, CG_APP_PASSWORD, CG_CHECKPOINT_KEY, CG_MASTER_KEY, CG_INVITATION_KEY,
+# CG_ADMIN_PASSWORD. The first administrator's password:
+#   docker compose exec backend cat /run/claimguard/admin_password
+#
+# Every service runs with no Linux capabilities it does not need, cannot gain privileges, and has
+# memory and process limits (security plan Phase 6). The database sits on an internal network
+# with no route outside, accepts only TLS connections from the API and the schema owner on that
+# network (backend/docker/pg_hba.conf), and logs every connection and schema change (P3.1);
+# base images are pinned by digest.
+#
+# AI settings: defaults in backend/compose.env; your OPENAI_API_KEY and any changes go in
+# backend/.env, which overrides them. The API reads only its AI and app settings from that
+# file: database logins and keys always come from the secret volumes.
 
 name: claimguard
 
+x-hardened: &hardened
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: ["ALL"]
+
 services:
+  secrets:
+    <<: *hardened
+    build: ./backend
+    user: "0"  # writes the volumes once; nothing else runs as root
+    cap_add: ["CHOWN", "FOWNER", "DAC_OVERRIDE"]  # only to set the files' modes in the volumes
+    command: ["python", "docker/make_secrets.py", "/secrets/owner", "/secrets/app"]
+    environment:
+      CG_SUPERUSER_PASSWORD: ${CG_SUPERUSER_PASSWORD:-}
+      CG_OWNER_PASSWORD: ${CG_OWNER_PASSWORD:-}
+      CG_APP_PASSWORD: ${CG_APP_PASSWORD:-}
+      CG_CHECKPOINT_KEY: ${CG_CHECKPOINT_KEY:-}
+      CG_MASTER_KEY: ${CG_MASTER_KEY:-}
+      CG_INVITATION_KEY: ${CG_INVITATION_KEY:-}
+      CG_ADMIN_PASSWORD: ${CG_ADMIN_PASSWORD:-}
+    volumes:
+      - owner-secrets:/secrets/owner
+      - app-secrets:/secrets/app
+    network_mode: none
+    read_only: true
+    restart: "no"
+
   db:
-    image: postgres:16
+    <<: *hardened
+    image: postgres:16@sha256:9e2cf6287f25c3151f4c9421ccce2b17f3e60061c111a29165e0d2cdd9ff0a97
+    # The entrypoint prepares the data folder as root, then runs PostgreSQL as its own user.
+    cap_add: ["CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID"]
+    depends_on:
+      secrets:
+        condition: service_completed_successfully
     environment:
       POSTGRES_DB: claimguard
-      POSTGRES_USER: cg_owner
-      POSTGRES_PASSWORD: ${CG_OWNER_PASSWORD:-local-owner-password}
+      # The bootstrap superuser only creates the database and the schema owner on the first
+      # start (backend/docker/db-init); migrations run as cg_owner, which is not a superuser.
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD_FILE: /run/claimguard-owner/superuser_password
+    # TLS with the certificate the `secrets` service made, our own pg_hba.conf, and a log of who
+    # connected and every schema change (pgaudit, where the image has it, adds a full statement
+    # audit: docs/DEPLOYMENT_SECURITY.md).
+    command:
+      - postgres
+      - -c
+      - ssl=on
+      - -c
+      - ssl_cert_file=/run/claimguard-owner/server.crt
+      - -c
+      - ssl_key_file=/run/claimguard-owner/server.key
+      - -c
+      - ssl_min_protocol_version=TLSv1.2
+      - -c
+      - hba_file=/etc/claimguard/pg_hba.conf
+      - -c
+      - password_encryption=scram-sha-256
+      - -c
+      - log_connections=on
+      - -c
+      - log_disconnections=on
+      - -c
+      - log_statement=ddl
+      - -c
+      - max_connections=60
     volumes:
       - db-data:/var/lib/postgresql/data
+      - owner-secrets:/run/claimguard-owner:ro
+      - ./backend/docker/db-init:/docker-entrypoint-initdb.d:ro
+      - ./backend/docker/pg_hba.conf:/etc/claimguard/pg_hba.conf:ro
+    networks: [backend-net]
+    mem_limit: 1g
+    pids_limit: 200
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U cg_owner -d claimguard"]
+      test: ["CMD-SHELL", "pg_isready -U postgres -d claimguard"]
       interval: 3s
       timeout: 3s
       retries: 20
 
-  backend:
+  migrate:
+    <<: *hardened
     build: ./backend
+    command: ["python", "docker/start.py", "migrate"]
     depends_on:
       db:
         condition: service_healthy
     environment:
-      MIGRATION_DATABASE_URL: postgresql://cg_owner:${CG_OWNER_PASSWORD:-local-owner-password}@db:5432/claimguard
-      DATABASE_URL: postgresql://cg_app:${CG_APP_PASSWORD:-local-app-password}@db:5432/claimguard
-      CLAIMGUARD_AUDIT_CHECKPOINT_KEY: ${CG_CHECKPOINT_KEY:-local-testing-checkpoint-key-not-for-production}
-      INVITATION_OUTBOX_KEY: ${CG_INVITATION_KEY:-ArccFXLIX98Rvg6kraS0u9WHaKzuFn16CIV37HYlrTw=}
+      CLAIMGUARD_SECRETS_DIR: /run/claimguard
+      CLAIMGUARD_OWNER_SECRETS_DIR: /run/claimguard-owner
+      MIGRATION_DATABASE_URL: postgresql://cg_owner@db:5432/claimguard?sslmode=require
+      DATABASE_URL: postgresql://cg_app@db:5432/claimguard?sslmode=require
       ADMIN_EMAIL: ${CG_ADMIN_EMAIL:-admin@example.org}
-      ADMIN_PASSWORD: ${CG_ADMIN_PASSWORD:-ChangeMe-Admin-2026}
       ADMIN_NAME: Admin
-      FRONTEND_BASE_URL: http://localhost:${CG_WEB_PORT:-8443}
-      CLAIMGUARD_CORS_ORIGINS: http://localhost:${CG_WEB_PORT:-8443},http://127.0.0.1:${CG_WEB_PORT:-8443}
-      # Optional: AI explanations and rule drafting (the app works without them).
-      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
-      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://integrate.api.nvidia.com/v1}
-      OPENAI_MODEL: ${OPENAI_MODEL:-meta/llama-3.2-11b-vision-instruct}
-      # Rule drafting, with the tested settings (backend/.env.example). The default drafter is on NVIDIA's endpoint.
-      RULE_DRAFTER_MODEL: ${RULE_DRAFTER_MODEL:-nvidia/nemotron-3-super-120b-a12b}
-      RULE_FULL_LANGUAGE_FALLBACK: ${RULE_FULL_LANGUAGE_FALLBACK:-false}
+    volumes:
+      - owner-secrets:/run/claimguard-owner:ro
+      - app-secrets:/run/claimguard:ro
+    networks: [backend-net]
+    read_only: true
+    tmpfs: ["/tmp"]
+    mem_limit: 512m
+    pids_limit: 100
+    restart: "no"
+
+  backend:
+    <<: *hardened
+    build: ./backend
+    command: ["python", "docker/start.py", "serve"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    # Optional: AI explanations and rule drafting (the app works without them). Defaults in
+    # backend/compose.env; your key and any changes go in backend/.env, which overrides them.
+    env_file:
+      - path: ./backend/compose.env
+      - path: ./backend/.env
+        required: false
+    environment:
+      # Keys and the app login's password come from /run/claimguard (docker/start.py fills them in).
+      CLAIMGUARD_SECRETS_DIR: /run/claimguard
+      DATABASE_URL: postgresql://cg_app@db:5432/claimguard?sslmode=require
+      FRONTEND_BASE_URL: ${CG_PUBLIC_URL:-http://localhost:${CG_WEB_PORT:-8443}}
+      CLAIMGUARD_CORS_ORIGINS: ${CG_PUBLIC_URL:-http://localhost:${CG_WEB_PORT:-8443}},http://127.0.0.1:${CG_WEB_PORT:-8443}
+      # Administrators need two-step sign-in before admin actions. Off here so testers without an
+      # authenticator app can try everything; keep it on (true, the app's default) on a server.
+      CLAIMGUARD_REQUIRE_ADMIN_TWO_STEP: ${CG_REQUIRE_ADMIN_TWO_STEP:-false}
+      # Only the TLS proxy (profile "tls") may set X-Forwarded-For / -Proto.
+      CLAIMGUARD_TRUSTED_PROXIES: ${CG_TRUSTED_PROXIES:-127.0.0.1,172.29.10.2}
+      # backend/.env is also a local-development file: whatever it says about database logins and
+      # keys is blanked here, so the API never sees the schema owner's password and always uses the
+      # keys in /run/claimguard (docker/start.py fills these in from the secret volume).
+      MIGRATION_DATABASE_URL: ""
+      POSTGRES_PASSWORD: ""
+      CLAIMGUARD_MASTER_KEY: ""
+      CLAIMGUARD_MASTER_KEY_PREVIOUS: ""
+      CLAIMGUARD_MASTER_KEY_FILE: ""
+      CLAIMGUARD_AUDIT_CHECKPOINT_KEY: ""
+      CLAIMGUARD_AUDIT_CHECKPOINT_INITIALIZE: ""
+      INVITATION_OUTBOX_KEY: ""
+      ADMIN_PASSWORD: ""
+      CLAIMGUARD_AUTH_TOKENS: ""  # break-glass tokens are never picked up from a development .env
+      # Requests handled at once before new ones get 503 (Phase 6).
+      CLAIMGUARD_MAX_CONCURRENCY: ${CG_MAX_CONCURRENCY:-100}
+      # A hard cap on AI model calls per hour (review E6); 0 = no cap.
+      CLAIMGUARD_AI_MAX_CALLS_PER_HOUR: ${CG_AI_MAX_CALLS_PER_HOUR:-500}
+      # Daily audit digests are written here and, if set, posted to this URL off the server (review G1).
+      CLAIMGUARD_AUDIT_DIGEST_DIR: /app/audit-digests
+      CLAIMGUARD_AUDIT_DIGEST_WEBHOOK: ${CG_AUDIT_DIGEST_WEBHOOK:-}
+      # Alerts (Phase 7): audit failures, break-glass use, sign-in floods, failed backups.
+      CLAIMGUARD_ALERT_WEBHOOK: ${CG_ALERT_WEBHOOK:-}
+      # Optional malware scan of uploaded PDFs (review E7), e.g. a clamav/clamav container: host:3310.
+      CLAIMGUARD_CLAMAV_HOST: ${CG_CLAMAV_HOST:-}
+    volumes:
+      - app-secrets:/run/claimguard:ro
+      - audit-digests:/app/audit-digests
+    # backend-net reaches the database; frontend-net publishes the port and reaches the model provider.
+    networks: [backend-net, frontend-net]
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /app/outputs:mode=1777  # the local read cache, rebuilt from PostgreSQL at each start
+    mem_limit: 1g
+    memswap_limit: 1g  # = mem_limit: no swap, so the in-memory audit epoch keys never reach the disk (review G2)
+    pids_limit: 200
     ports:
       - "127.0.0.1:${CG_API_PORT:-8000}:8000"
 
+  # --- an encrypted, checked database backup every day: docker compose --profile backup up -d
+  # The dump is encrypted with the backup key (from the master key) before it touches the disk.
+  # Copy the db-backups volume off this machine, or set CG_BACKUP_OFFSITE_DIR to a mounted folder.
+  backup:
+    <<: *hardened
+    profiles: ["backup"]
+    build:
+      context: ./backend
+      args:
+        INSTALL_PG_CLIENT: "true"
+    command: ["python", "docker/start.py", "backup"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      CLAIMGUARD_SECRETS_DIR: /run/claimguard
+      CLAIMGUARD_OWNER_SECRETS_DIR: /run/claimguard-owner
+      MIGRATION_DATABASE_URL: postgresql://cg_owner@db:5432/claimguard?sslmode=require
+      DATABASE_URL: postgresql://cg_app@db:5432/claimguard?sslmode=require
+      CLAIMGUARD_BACKUP_EVERY_HOURS: ${CG_BACKUP_EVERY_HOURS:-24}
+      CLAIMGUARD_BACKUP_KEEP_DAYS: ${CG_BACKUP_KEEP_DAYS:-30}
+      CLAIMGUARD_ALERT_WEBHOOK: ${CG_ALERT_WEBHOOK:-}
+    volumes:
+      - owner-secrets:/run/claimguard-owner:ro
+      - app-secrets:/run/claimguard:ro
+      - db-backups:/backups
+    networks: [backend-net]
+    read_only: true
+    tmpfs: ["/tmp"]
+    mem_limit: 512m
+    pids_limit: 50
+
   frontend:
+    <<: *hardened
     build:
       context: ./frontend
       args:
-        VITE_API_BASE_URL: http://localhost:${CG_API_PORT:-8000}
+        VITE_API_BASE_URL: ${CG_PUBLIC_API_URL:-http://localhost:${CG_API_PORT:-8000}}
+    environment:
+      CG_API_ORIGIN: ${CG_PUBLIC_API_URL:-http://localhost:${CG_API_PORT:-8000}}
+      # The live-update WebSocket's origin (wss://<domain> behind the HTTPS proxy): allowed by the page's CSP.
+      CG_API_WS_ORIGIN: ${CG_PUBLIC_WS_URL:-ws://localhost:${CG_API_PORT:-8000}}
     depends_on:
       - backend
+    networks: [frontend-net]
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /etc/nginx/conf.d:mode=1777  # the config written from its template at start
+    mem_limit: 128m
+    pids_limit: 50
     ports:
-      - "127.0.0.1:${CG_WEB_PORT:-8443}:80"
+      - "127.0.0.1:${CG_WEB_PORT:-8443}:8080"
+
+  # --- HTTPS in front of both, for a server: CG_DOMAIN=... docker compose --profile tls up -d
+  proxy:
+    <<: *hardened
+    profiles: ["tls"]
+    image: caddy:2.10-alpine@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d
+    cap_add: ["NET_BIND_SERVICE"]  # ports 80 and 443
+    environment:
+      CG_DOMAIN: ${CG_DOMAIN:-localhost}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks:
+      frontend-net:
+        ipv4_address: 172.29.10.2  # the one address the API takes forwarded headers from
+    depends_on: [frontend, backend]
+    mem_limit: 256m
+    pids_limit: 100
+    ports:
+      - "80:80"
+      - "443:443"
 
   # --- the test suite: docker compose --profile test run --rm tests
   test-db:
     profiles: ["test"]
-    image: postgres:16
+    image: postgres:16@sha256:9e2cf6287f25c3151f4c9421ccce2b17f3e60061c111a29165e0d2cdd9ff0a97
     environment:
       POSTGRES_DB: claimguard_test
       POSTGRES_PASSWORD: testpw
     tmpfs:
       - /var/lib/postgresql/data
+    # The data lives in memory: cap the write-ahead log, or the suite's many throwaway databases fill
+    # the tmpfs (DiskFull) long before a checkpoint would recycle it.
+    command: ["postgres", "-c", "max_wal_size=256MB", "-c", "min_wal_size=32MB", "-c", "checkpoint_timeout=30s"]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d claimguard_test"]
       interval: 3s
@@ -79,7 +291,10 @@ services:
 
   tests:
     profiles: ["test"]
-    build: ./backend
+    build:
+      context: ./backend
+      args:
+        INSTALL_DEV: "true"
     depends_on:
       test-db:
         condition: service_healthy
@@ -87,5 +302,22 @@ services:
       TEST_DATABASE_URL: postgresql://postgres:testpw@test-db:5432/claimguard_test
     command: ["python", "-m", "pytest", "-q"]
 
+networks:
+  backend-net:
+    internal: true  # the database: no route to the outside world
+    ipam:
+      config:
+        - subnet: 172.29.20.0/24  # the only addresses pg_hba.conf lets in
+  frontend-net:
+    ipam:
+      config:
+        - subnet: 172.29.10.0/24
+
 volumes:
   db-data:
+  db-backups:
+  audit-digests:
+  owner-secrets:
+  app-secrets:
+  caddy-data:
+  caddy-config:

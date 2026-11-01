@@ -1,13 +1,21 @@
-import { lazy, Suspense, useState, useEffect, useRef } from 'react';
+import { canOpenPage, currentRole, PAGE_PERMISSION } from './api/permissions';
+import SignInSecurity from './components/SignInSecurity';
+import { type ReactNode, Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
-  ApiError, authenticate, forgetSession, getAuthToken, getProfile, login, logout,
-  rememberSession, restoreRememberedSession, setAuthToken, type Profile,
+  ApiError, authenticate, clearSession, getProfile, login, logout,
+  setBreakGlassToken, setCsrfToken, SIGNED_OUT_EVENT, type Profile,
 } from './api/client';
 import SearchModal from './components/SearchModal';
 import Dock, { DockIcons, type DockItem } from './components/Dock';
 import ClaimGuardCursor from './components/ClaimGuardCursor';
 import NotificationsMenu from './components/NotificationsMenu';
+import LiveStatus from './components/LiveStatus';
+import BlobBuddy from './components/BlobBuddy';
+import BlobbyTour from './components/BlobbyTour';
+import HelpMenu from './components/HelpMenu';
+import { MOD_LABEL } from './shortcuts';
+import { startTour } from './api/onboarding';
 import ShieldLoader from './components/ShieldLoader';
 import { useTheme, type ThemeMode } from './hooks/useTheme';
 import { getIngestedClaims } from './api/claims';
@@ -17,7 +25,6 @@ const AcceptInvitation = lazy(() => import('./pages/AcceptInvitation'));
 const Landing = lazy(() => import('./pages/Landing'));
 const Dashboard = lazy(() => import('./pages/Dashboard'));
 const Claims = lazy(() => import('./pages/Claims'));
-const ReviewQueue = lazy(() => import('./pages/ReviewQueue'));
 const ClaimReview = lazy(() => import('./pages/ClaimReview'));
 const Runs = lazy(() => import('./pages/Runs'));
 const AuditTrail = lazy(() => import('./pages/AuditTrail'));
@@ -39,7 +46,6 @@ type Page =
   | 'dashboard'
   | 'claims'
   | 'claim-review'
-  | 'review-queue'
   | 'runs'
   | 'audit'
   | 'ingest'
@@ -53,7 +59,6 @@ const DOCK_GROUPS: DockItem[][] = [
   [
     { key: 'dashboard', label: 'Overview', icon: DockIcons.home },
     { key: 'claims', label: 'Claims', icon: DockIcons.file },
-    { key: 'review-queue', label: 'Review Queue', icon: DockIcons.task },
   ],
   [
     { key: 'runs', label: 'Runs', icon: DockIcons.play },
@@ -72,7 +77,6 @@ const BREADCRUMB_ROOTS: Partial<Record<Page, string>> = {
   dashboard: 'Workspace',
   claims: 'Workspace',
   'claim-review': 'Workspace',
-  'review-queue': 'Workspace',
   runs: 'Workflow',
   audit: 'Workflow',
   ingest: 'Workflow',
@@ -86,7 +90,6 @@ const BREADCRUMB_LABELS: Partial<Record<Page, string>> = {
   dashboard: 'Overview',
   claims: 'Claims',
   'claim-review': 'Claim review',
-  'review-queue': 'Review queue',
   runs: 'Runs',
   audit: 'Audit trail',
   ingest: 'Ingest data',
@@ -108,33 +111,11 @@ function TopBar({
   onNavigate: (p: Page) => void;
   onSearchOpen: () => void;
 }) {
-  const [helpOpen, setHelpOpen] = useState(false);
-  const [helpExpanded, setHelpExpanded] = useState<string | null>(null);
-  const helpRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const handler = (e: MouseEvent) => {
-      if (helpRef.current && !helpRef.current.contains(e.target as Node)) setHelpOpen(false);
-    };
-    document.addEventListener('mousedown', handler);
-    return () => document.removeEventListener('mousedown', handler);
-  }, []);
-
   const crumbs: Array<{ label: string; page: Page }> = (() => {
     if (page === 'claim-review') return [{ label: 'Claims', page: 'claims' }, { label: claimId || 'Review', page: 'claim-review' }];
     const label = BREADCRUMB_LABELS[page];
     return label ? [{ label, page }] : [{ label: 'Overview', page: 'dashboard' }];
   })();
-
-  const HOW_IT_WORKS = [
-    { num: '01', title: 'Claim ingestion', desc: 'CSV, JSON, or FHIR files are uploaded and normalized into structured records.' },
-    { num: '02', title: 'Deterministic validation', desc: 'Each claim is evaluated against the active rules; each returns pass, fail, unable to assess or not applicable.' },
-    { num: '03', title: 'Evidence inspection', desc: 'Rule findings link to exact evidence paths in the claim payload.' },
-    { num: '04', title: 'AI-assisted explanation', desc: 'The AI model provides an explanation for each finding, grounded in retrieved evidence.' },
-    { num: '05', title: 'Human review', desc: 'Reviewers confirm, override, or request information via the Review Queue.' },
-    { num: '06', title: 'Re-check', desc: 'Corrected claims are re-validated in a new run, preserving the prior findings.' },
-    { num: '07', title: 'Audit trail', desc: 'Every action is recorded with actor identity, timestamp, and hash-chain integrity.' },
-  ];
 
   return (
     <header
@@ -184,122 +165,15 @@ function TopBar({
           <path d="M9 9l2.5 2.5" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
         </svg>
         <span className="search-label" style={{ flex: 1, textAlign: 'left' }}>Search claims, rules, runs…</span>
-        <kbd>⌘K</kbd>
+        <kbd>{MOD_LABEL === '⌘' ? '⌘K' : 'Ctrl K'}</kbd>
       </button>
 
       {/* Right actions */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <LiveStatus />
         <NotificationsMenu onOpenAudit={() => onNavigate('audit')} />
 
-        {/* Help */}
-        <div ref={helpRef} style={{ position: 'relative' }}>
-          <button
-            type="button"
-            className="topbar-icon-button"
-            aria-label="Help"
-            aria-expanded={helpOpen}
-            onClick={() => setHelpOpen(!helpOpen)}
-          >
-            <svg width="18" height="18" viewBox="0 0 18 18" fill="none">
-              <circle cx="9" cy="9" r="7" stroke="currentColor" strokeWidth="1.3" />
-              <path d="M7 7.5a2 2 0 014 0c0 1.5-2 2-2 3.5" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
-              <circle cx="9" cy="13" r=".75" fill="currentColor" />
-            </svg>
-          </button>
-
-          {helpOpen && (
-            <div
-              className="popover-panel"
-              style={{
-                position: 'absolute',
-                top: 'calc(100% + 8px)',
-                right: 0,
-                width: 300,
-                background: 'var(--card-bg)',
-                border: '1px solid var(--card-border)',
-                borderRadius: 12,
-                boxShadow: 'var(--card-shadow-md)',
-                zIndex: 1000,
-                overflow: 'hidden',
-              }}
-            >
-              <div style={{ padding: '14px 16px 10px' }}>
-                <div style={{ fontSize: '0.9375rem', fontWeight: 700, color: 'var(--text-primary)', marginBottom: 10 }}>Help</div>
-                {[
-                  { label: 'Help & Documentation', action: null },
-                  { label: 'Keyboard shortcuts', action: null },
-                  { label: 'Contact / Support', action: null },
-                ].map((item) => (
-                  <button
-                    key={item.label}
-                    style={{
-                      width: '100%',
-                      background: 'none',
-                      border: 'none',
-                      cursor: 'pointer',
-                      fontFamily: 'inherit',
-                      fontSize: '0.875rem',
-                      color: 'var(--text-primary)',
-                      padding: '8px 10px',
-                      textAlign: 'left',
-                      borderRadius: 7,
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 10,
-                      transition: 'background 0.1s ease',
-                    }}
-                    onMouseEnter={(e) => (e.currentTarget.style.background = 'var(--canvas-bg)')}
-                    onMouseLeave={(e) => (e.currentTarget.style.background = 'none')}
-                  >
-                    {item.label}
-                  </button>
-                ))}
-              </div>
-
-              <div style={{ borderTop: '1px solid var(--card-border)', padding: '10px 16px 14px' }}>
-                <button
-                  onClick={() => setHelpExpanded(helpExpanded === 'how' ? null : 'how')}
-                  style={{
-                    width: '100%',
-                    background: 'none',
-                    border: 'none',
-                    cursor: 'pointer',
-                    fontFamily: 'inherit',
-                    fontSize: '0.875rem',
-                    fontWeight: 600,
-                    color: 'var(--text-primary)',
-                    padding: '0 0 8px',
-                    textAlign: 'left',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                  }}
-                >
-                  How ClaimGuard works
-                  <svg width="12" height="12" viewBox="0 0 12 12" fill="none" style={{ transform: helpExpanded === 'how' ? 'rotate(180deg)' : 'none', transition: 'transform 0.2s' }}>
-                    <path d="M2 4l4 4 4-4" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" />
-                  </svg>
-                </button>
-                {helpExpanded === 'how' && (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                    {HOW_IT_WORKS.map((step) => (
-                      <div key={step.num} style={{ display: 'flex', gap: 10 }}>
-                        <div style={{ fontFamily: "var(--font-sans)", fontSize: '0.6875rem', fontWeight: 700, color: 'var(--accent)', marginTop: 2, flexShrink: 0 }}>
-                          {step.num}
-                        </div>
-                        <div>
-                          <div style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--text-primary)', marginBottom: 2 }}>{step.title}</div>
-                          <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', lineHeight: 1.5 }}>{step.desc}</div>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-        </div>
-
+        <HelpMenu />
       </div>
     </header>
   );
@@ -404,6 +278,28 @@ function ProfilePage({ theme, onSetTheme }: { theme: ThemeMode; onSetTheme: (m: 
         </div>
       </div>
 
+      {account && <SignInSecurity twoStepEnabled={Boolean(account.two_step_enabled)} />}
+
+      {/* Blobby's welcome tour, again */}
+      {account && (
+        <div style={profileCardStyle}>
+          <div style={profileCardHeadStyle}>Welcome tour</div>
+          {/* Laid out like the cards above (text left, action right) with the same button style. */}
+          <div style={{ padding: 20, display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center', fontSize: '0.875rem', color: 'var(--text-secondary)' }}>
+            <span style={{ flex: 1, minWidth: 220 }}>
+              Blobby shows you the main screens in about a minute. Nothing is recorded or changed.
+            </span>
+            <button
+              type="button"
+              onClick={startTour}
+              style={{ background: 'var(--accent)', color: 'var(--card-bg)', border: 'none', borderRadius: 8, padding: '8px 14px', fontWeight: 600, fontFamily: 'inherit', fontSize: '0.875rem', cursor: 'pointer' }}
+            >
+              Show me around
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Appearance */}
       <div style={{ background: 'var(--card-bg)', border: '1px solid var(--card-border)', borderRadius: 10, overflow: 'hidden', boxShadow: 'var(--card-shadow)' }}>
         <div style={{ padding: '16px 20px', borderBottom: '1px solid var(--card-border)', fontWeight: 600, fontSize: '0.875rem', color: 'var(--text-primary)' }}>
@@ -453,7 +349,6 @@ function ProfilePage({ theme, onSetTheme }: { theme: ThemeMode; onSetTheme: (m: 
 const PAGE_PATHS: Partial<Record<Page, string>> = {
   dashboard: '/app/dashboard',
   claims: '/app/claims',
-  'review-queue': '/app/review-queue',
   runs: '/app/runs',
   audit: '/app/audit',
   ingest: '/app/ingest',
@@ -534,12 +429,15 @@ function WorkspaceLayout({
   return (
     <>
       <SearchModal open={searchOpen} onClose={() => setSearchOpen(false)} onNavigate={onNavigate} />
+      <BlobBuddy page={currentPage} onSearch={() => setSearchOpen(true)} onNavigate={(page, claimId) => onNavigate(page, claimId)} />
+      {/* Blobby's welcome tour: once per account on first sign-in, and on request. */}
+      <BlobbyTour currentPage={currentPage} onNavigate={onNavigate} />
       <div
         className={currentPage === 'claim-review' ? 'workspace-shell claim-review-workspace' : 'workspace-shell'}
         style={{ height: '100vh', overflow: 'hidden', fontFamily: 'var(--font-sans)', background: 'var(--canvas-atmosphere)' }}
       >
         <Dock
-          groups={DOCK_GROUPS}
+          groups={DOCK_GROUPS.map(group => group.filter(item => canOpenPage(item.key))).filter(group => group.length > 0)}
           currentKey={currentPage === 'claim-review' ? 'claims' : currentPage}
           onNavigate={(key) => onNavigate(key)}
           reviewCount={reviewCount}
@@ -569,6 +467,19 @@ function WorkspaceLayout({
   );
 }
 
+/** Shown instead of a page this role may not open (the server would refuse its actions anyway). */
+function RoleRequired({ page, children }: { page: string; children: ReactNode }) {
+  if (canOpenPage(page)) return <>{children}</>;
+  const who = PAGE_PERMISSION[page] === 'administer' ? 'administrators' : 'reviewers and administrators';
+  return (
+    <main className="page-shell">
+      <h1>Not available for your role</h1>
+      <p>This page is for {who}. Signed in as {currentRole() ?? 'an unknown role'}, you can read claims, findings and the audit trail.</p>
+      <p>Ask an administrator if you need more access.</p>
+    </main>
+  );
+}
+
 function NotFound({ onHome }: { onHome: () => void }) {
   return (
     <main className="page-shell">
@@ -582,56 +493,60 @@ function NotFound({ onHome }: { onHome: () => void }) {
 function AppRoutes() {
   const navigate = useNavigate();
   const location = useLocation();
-  const [isAuthenticated, setIsAuthenticated] = useState(() => {
-    restoreRememberedSession();
-    return sessionStorage.getItem('claimguard-demo-authenticated') === 'true';
-  });
+  const [isAuthenticated, setIsAuthenticated] = useState(
+    () => sessionStorage.getItem('claimguard-demo-authenticated') === 'true',
+  );
   const { mode: theme, setMode: setTheme } = useTheme();
   const navigatePage = (page: string, claimId?: string) => navigate(pagePath(page, claimId));
   const requestedPath = (location.state as { from?: { pathname?: string } } | null)?.from?.pathname;
 
-  const handleLogin = async (email: string, password: string, remember: boolean) => {
-    let token: string;
-    let principal: { actor: string; role: string };
-    let isAccountSession = true;
-    try {
-      const session = await login(email, password);
-      token = session.token;
-      principal = session;
-    } catch (error) {
-      // A server-configured access token (CLAIMGUARD_AUTH_TOKENS) still signs in, for break-glass access.
-      if (!(error instanceof ApiError) || error.status !== 401) throw error;
-      principal = await authenticate(password).catch(() => { throw error; });
-      token = password;
-      isAccountSession = false;
-    }
-    setAuthToken(token);
+  const signedIn = (principal: { actor: string; role: string }) => {
     sessionStorage.setItem('claimguard-demo-authenticated', 'true');
     sessionStorage.setItem('claimguard-demo-actor', principal.actor);
     sessionStorage.setItem('claimguard-role', principal.role);
-    // Only account sessions are remembered: they expire on the server. A break-glass token never does.
-    if (remember && isAccountSession) rememberSession({ token, actor: principal.actor, role: principal.role });
-    else forgetSession();
     setIsAuthenticated(true);
+  };
+
+  const handleLogin = async (email: string, password: string, remember: boolean, code?: string) => {
+    let principal: { actor: string; role: string };
+    try {
+      // The server sets an HttpOnly session cookie; "remember" keeps it after the browser closes.
+      principal = await login(email, password, remember, code);
+    } catch (error) {
+      // A server-configured access token (CLAIMGUARD_AUTH_TOKENS) still signs in, for break-glass
+      // access. It is kept in memory only, so a reload asks for it again.
+      if (!(error instanceof ApiError) || error.status !== 401 || error.code?.startsWith('two_step')) throw error;
+      principal = await authenticate(password).catch(() => { throw error; });
+      setBreakGlassToken(password);
+    }
+    signedIn(principal);
     navigate(requestedPath || '/app/dashboard', { replace: true });
   };
 
   const handleSignOut = () => {
     void logout();
-    sessionStorage.removeItem('claimguard-demo-authenticated');
-    setAuthToken('');
-    sessionStorage.removeItem('claimguard-role');
+    clearSession();
     setIsAuthenticated(false);
     navigate('/login', { replace: true });
   };
 
-  // A remembered (or long-open) sign-in may have expired on the server: check it once and
-  // send the person to the sign-in page instead of leaving every request failing.
+  // On load, ask the server who this browser is: a remembered session cookie signs straight in,
+  // an expired one sends the person to the sign-in page instead of leaving every request failing.
   useEffect(() => {
-    if (!isAuthenticated) return;
-    authenticate(getAuthToken()).catch(error => {
-      if (error instanceof ApiError && error.status === 401) handleSignOut();
-    });
+    authenticate()
+      .then(principal => {
+        setCsrfToken(principal.csrf_token);
+        signedIn(principal);
+      })
+      .catch(error => {
+        if (isAuthenticated && error instanceof ApiError && error.status === 401) handleSignOut();
+      });
+    // Any request answered 401 later means the session ended on the server.
+    const onSignedOut = () => {
+      if (sessionStorage.getItem('claimguard-demo-authenticated') === 'true') handleSignOut();
+    };
+    window.addEventListener(SIGNED_OUT_EVENT, onSignedOut);
+    return () => window.removeEventListener(SIGNED_OUT_EVENT, onSignedOut);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -663,12 +578,13 @@ function AppRoutes() {
         <Route path="dashboard" element={<LazyPage><Dashboard onNavigate={navigatePage} /></LazyPage>} />
         <Route path="claims" element={<LazyPage><Claims onNavigate={navigatePage} /></LazyPage>} />
         <Route path="claims/:claimId" element={<LazyPage><ClaimReviewRoute onNavigate={navigatePage} /></LazyPage>} />
-        <Route path="review-queue" element={<LazyPage><ReviewQueue onNavigate={navigatePage} /></LazyPage>} />
+        {/* The review queue was folded into Claims; old links land there. */}
+        <Route path="review-queue" element={<Navigate to="/app/claims" replace />} />
         <Route path="runs" element={<LazyPage><Runs /></LazyPage>} />
         <Route path="audit" element={<LazyPage><AuditTrail /></LazyPage>} />
-        <Route path="ingest" element={<LazyPage><Ingest onNavigate={navigatePage} /></LazyPage>} />
+        <Route path="ingest" element={<RoleRequired page="ingest"><LazyPage><Ingest onNavigate={navigatePage} /></LazyPage></RoleRequired>} />
         <Route path="rules" element={<LazyPage><Rules onNavigate={navigatePage} /></LazyPage>} />
-        <Route path="admin" element={<LazyPage><AdminPanel /></LazyPage>} />
+        <Route path="admin" element={<RoleRequired page="admin"><LazyPage><AdminPanel /></LazyPage></RoleRequired>} />
         <Route path="analytics" element={<LazyPage><Analytics onNavigate={navigatePage} /></LazyPage>} />
         <Route path="profile" element={<ProfilePage theme={theme} onSetTheme={setTheme} />} />
         <Route path="*" element={<NotFound onHome={() => navigate('/app/dashboard')} />} />

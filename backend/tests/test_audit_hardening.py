@@ -1,5 +1,6 @@
 import json
 import os
+import secrets
 import sys
 import tempfile
 import unittest
@@ -22,7 +23,7 @@ from audit.store import AuditStore
 
 REVIEW_TOKEN = "hardening-reviewer-token-0000001"
 ADMIN_TOKEN = "hardening-admin-token-000000001"
-CHECKPOINT_KEY = "test-only-key-material-32-bytes!!"
+CHECKPOINT_KEY = secrets.token_urlsafe(48)  # test-only, random like a real key (made per run: no key in the source)
 
 
 class AuditCheckpointTests(unittest.TestCase):

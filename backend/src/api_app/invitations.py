@@ -25,7 +25,7 @@ from urllib.parse import quote, urlsplit
 
 from api_app.accounts import EMAIL_PATTERN, AccountError, UserStore, check_password_rules, normalize_email
 from audit.logger import AuditLogger, AuditWriteError
-from db.connection import DatabaseUnavailable
+from db.connection import DatabaseUnavailable, acting_as
 from db.sql import Sql
 
 logger = logging.getLogger(__name__)
@@ -216,6 +216,10 @@ class InvitationService:
         return _public(row, now)
 
     def accept(self, token: str, display_name: str, password: str) -> dict[str, Any]:
+        with acting_as("system", "invitation-accept"):  # before sign-in (row-level security)
+            return self._accept(token, display_name, password)
+
+    def _accept(self, token: str, display_name: str, password: str) -> dict[str, Any]:
         """Create the account the invitation describes. Every invalid token gets the same answer."""
         check_password_rules(password)
         now = _now()
@@ -371,7 +375,8 @@ class InvitationOutboxWorker:
         def loop() -> None:
             while not self._stop.wait(self.interval):
                 try:
-                    self.dispatch()
+                    with acting_as("system", "invitation-outbox"):
+                        self.dispatch()
                 except DatabaseUnavailable:
                     pass  # emails wait in the outbox until PostgreSQL is back
                 except Exception:

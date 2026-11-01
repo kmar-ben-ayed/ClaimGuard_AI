@@ -3,6 +3,8 @@
 The key must be supplied outside the repository and the checkpoint should be
 placed on storage with permissions separate from the JSONL ledger.
 """
+import base64
+import binascii
 import hashlib
 import hmac
 import json
@@ -16,14 +18,49 @@ class CheckpointError(RuntimeError):
     pass
 
 
+MIN_KEY_BYTES = 32
+KEY_HELP = 'generate one with: python -c "import secrets; print(secrets.token_urlsafe(48))"'
+
+
+def checkpoint_key(raw: str, name: str = "CLAIMGUARD_AUDIT_CHECKPOINT_KEY") -> bytes | None:
+    """The signing key from its environment value, or None when unset.
+
+    A key must be random bytes written as hex or base64 (standard or URL-safe): at least 32
+    bytes once decoded. A readable phrase is refused even when its letters happen to be valid
+    base64: random base64 of that length always mixes upper case, lower case and digits. The
+    HMAC uses the text as given, so signatures made with an existing key still verify."""
+    text = raw.strip()
+    if not text:
+        return None
+    decoded = _decode_key(text)
+    if decoded is None or len(decoded) < MIN_KEY_BYTES or len(set(decoded)) < 16:
+        raise CheckpointError(f"{name} is not a random key of at least {MIN_KEY_BYTES} bytes; {KEY_HELP}")
+    return text.encode("utf-8")
+
+
+def _decode_key(text: str) -> bytes | None:
+    if len(text) % 2 == 0 and all(c in "0123456789abcdefABCDEF" for c in text):
+        return bytes.fromhex(text)
+    # Random base64 mixes all three character kinds and repeats few characters (32 random bytes
+    # use about 31 different ones); a phrase does neither. A heuristic: it cannot prove randomness.
+    if not (any(c.isupper() for c in text) and any(c.islower() for c in text) and any(c.isdigit() for c in text)):
+        return None
+    if len(set(text)) < 22:
+        return None
+    padded = (text + "=" * (-len(text) % 4)).replace("-", "+").replace("_", "/")  # URL-safe to standard
+    try:
+        return base64.b64decode(padded, validate=True)
+    except (ValueError, binascii.Error):
+        return None
+
+
 class AuditCheckpoint:
     KEY_ENV = "CLAIMGUARD_AUDIT_CHECKPOINT_KEY"
     PATH_ENV = "CLAIMGUARD_AUDIT_CHECKPOINT_PATH"
     INIT_ENV = "CLAIMGUARD_AUDIT_CHECKPOINT_INITIALIZE"
 
     def __init__(self, ledger_path: Path):
-        raw_key = os.getenv(self.KEY_ENV, "")
-        self.key = raw_key.encode("utf-8") if len(raw_key) >= 32 else None
+        self.key = checkpoint_key(os.getenv(self.KEY_ENV, ""))
         configured_path = os.getenv(self.PATH_ENV)
         self.path = Path(configured_path) if configured_path else Path(ledger_path).with_name(Path(ledger_path).name + ".checkpoint")
         ledger = Path(ledger_path).resolve()

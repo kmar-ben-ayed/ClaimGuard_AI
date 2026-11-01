@@ -66,6 +66,15 @@ const TRIAD: { label: string; desc: string; tone: Tone; icon: (c: string) => Rea
   { label: 'Humans approve', desc: 'Every decision audited', tone: 'uta', icon: Icon.human },
 ];
 
+/* The bonus capabilities, in the README's words, so the first page shows what is beyond the core MVP. */
+const BONUS = [
+  { label: 'PDF & scanned evidence', desc: 'OCR and search over attachments' },
+  { label: 'Rules in plain English', desc: 'Drafted by AI, confirmed by a person' },
+  { label: 'Signed audit ledger', desc: 'Hash chain with an HMAC-signed head' },
+  { label: 'Live review queue', desc: 'Real-time jobs, presence and audit tail' },
+  { label: 'Learns from overrides', desc: 'Reviewer corrections tune rule confidence' },
+];
+
 const FEATURES: { title: string; desc: string; tag: string; tone: Tone; icon: (c: string) => ReactNode }[] = [
   {
     title: 'Deterministic rules',
@@ -236,9 +245,25 @@ export default function Landing({ onEnterApp }: LandingProps) {
               </h1>
 
               <p className="landing-lede">
-                ClaimGuard checks each claim against your payer rules before submission, links every
-                outcome to the evidence behind it, and leaves the decision with your reviewers.
+                ClaimGuard pre-validates healthcare claims before they are submitted. It reads FHIR, CSV
+                and JSONL claim packages, runs them against your payer rules, and shows exactly which
+                field, document or rule caused each finding, so a reviewer can see why and decide.
               </p>
+
+              <div className="landing-bonus">
+                <span className="landing-kicker">Also built in</span>
+                <ul aria-label="Additional capabilities">
+                  {BONUS.map(b => (
+                    <li key={b.label} title={b.desc}>
+                      <span className="landing-bonus-dot" aria-hidden="true" />
+                      <span>
+                        <strong>{b.label}</strong>
+                        <span className="landing-bonus-desc">{b.desc}</span>
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
 
               <ul className="landing-triad" aria-label="How decisions are made">
                 {TRIAD.map(t => (

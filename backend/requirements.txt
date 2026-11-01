@@ -5,8 +5,12 @@ openai>=3.19,<4
 fastapi>=0.115,<1
 uvicorn[standard]>=0.30,<1
 httpx>=0.27,<1
-# Keep the HTTP transport above the fixed release for CVE-2026-97689.
+# Keep the HTTP transport and its certificate bundle above their fixed releases.
+certifi>=2026.10.18,<2027
 urllib3>=2.8,<3
+# These packages can be present in the Python base image; keep them patched there too.
+msgpack>=1.2.3,<2
+setuptools>=84.1.0,<86
 # Parses uploaded PDFs (untrusted input): 6.21.4 fixes the parser advisories found on 2026-10-24.
 pypdf>=6.21.4,<7
 # PostgreSQL storage (used when DATABASE_URL is set; SQLite otherwise).

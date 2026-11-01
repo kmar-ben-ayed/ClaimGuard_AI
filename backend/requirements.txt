@@ -5,8 +5,8 @@ openai>=3.19,<4
 fastapi>=0.115,<1
 uvicorn[standard]>=0.30,<1
 httpx>=0.27,<1
-# Parses uploaded PDFs (untrusted input): 6.21.2 fixes the parser advisories found on 2026-10-24.
-pypdf>=6.21.2,<7
+# Parses uploaded PDFs (untrusted input): 6.21.4 fixes the parser advisories found on 2026-10-24.
+pypdf>=6.21.4,<7
 # PostgreSQL storage (used when DATABASE_URL is set; SQLite otherwise).
 psycopg[binary]>=3.2,<4
 psycopg-pool>=3.2,<4

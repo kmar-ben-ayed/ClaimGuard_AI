@@ -17,7 +17,7 @@ pypdf>=6.21.4,<7
 psycopg[binary]>=3.2,<4
 psycopg-pool>=3.2,<4
 # Encrypts invitation links while they wait in the email outbox. 48.0.1 bundles the patched OpenSSL.
-cryptography>=48.0.1,<51
+cryptography>=50.0.2,<51
 # The CA bundle httpx (and so the model client) trusts; 2026.10.19 drops a revoked authority.
 # Optional OCR for scanned PDFs: pytesseract + pdf2image (or pymupdf) and the Tesseract binary.
 # Dev only, to generate the demo PDFs: reportlab

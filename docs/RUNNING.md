@@ -47,7 +47,7 @@ Rule drafting uses its own model, set by two more optional lines. Their defaults
 settings, so with NVIDIA you can leave them out:
 
 ```
-RULE_DRAFTER_MODEL=nvidia/nemotron-3-super-120b-a12b
+RULE_DRAFTER_MODEL=nvidia/nemotron-3.5-super-vl-120b-a12b
 RULE_FULL_LANGUAGE_FALLBACK=false
 ```
 

@@ -115,7 +115,7 @@ writes from the rulebook's English text, exactly as for an admin's new rule:
 
 ```bash
 cd backend
-python src/regenerate_official_rules.py --model nvidia/nemotron-3-super-120b-a12b   # backend server stopped
+python src/regenerate_official_rules.py --model nvidia/nemotron-3.5-super-vl-120b-a12b   # backend server stopped
 python src/score_drafted_rules.py --drafts      # official F1 of the drafts, before confirming
 ```
 

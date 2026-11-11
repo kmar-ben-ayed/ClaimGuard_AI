@@ -20,7 +20,7 @@ stress claims, which the decision never looks at, is printed beside it.
 Uses the real rule database and audit log, like the running app, so the backend server
 must be stopped while it runs. rules/rules.json and the rule database are backed up first.
 
-    python src/regenerate_official_rules.py --model nvidia/nemotron-3-super-120b-a12b
+    python src/regenerate_official_rules.py --model nvidia/nemotron-3.5-super-vl-120b-a12b
     python src/regenerate_official_rules.py --rules R006,R009 --answers panel
     python src/regenerate_official_rules.py --rules R001,R002 --confirm
 """

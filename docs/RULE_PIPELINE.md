@@ -253,7 +253,7 @@ full list.
 
 | Setting | Default | Effect |
 |---|---|---|
-| `RULE_DRAFTER_MODEL` | `OPENAI_MODEL` | The drafting model; tested with `nvidia/nemotron-3-super-120b-a12b` |
+| `RULE_DRAFTER_MODEL` | `OPENAI_MODEL` | The drafting model; tested with `nvidia/nemotron-3.5-super-vl-120b-a12b` |
 | `RULE_DRAFTING_FORMAT` | `sheet` | Rule sheets compiled by code |
 | `RULE_FULL_LANGUAGE_FALLBACK` | `true` | `false`: sheets only, a shorter prompt (the tested setting) |
 | `RULE_MAX_DRAFTING_MINUTES` | `10` | How long the admin waits after each input before choosing what to do |

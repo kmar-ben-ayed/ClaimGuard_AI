@@ -210,7 +210,7 @@ python src/run_rule_benchmark.py --only R001,R003 --repeat 3 --max-turns 16
 python src/score_drafted_rules.py --report outputs/rule_benchmark.json       # score drafted rules with the official scorer
 python src/score_drafted_rules.py --report outputs/full_run.json outputs/rerun_of_failures.json --splits validation,stress
 python src/score_drafted_rules.py --drafts                                   # score the drafts in the rule database
-python src/regenerate_official_rules.py --model nvidia/nemotron-3-super-120b-a12b   # redraft R001-R015 (stop the API first)
+python src/regenerate_official_rules.py --model nvidia/nemotron-3.5-super-vl-120b-a12b   # redraft R001-R015 (stop the API first)
 python src/regenerate_official_rules.py --rules R006,R009 --answers panel    # leave the questions to an admin in the app
 python src/regenerate_official_rules.py --rules R001,R002 --confirm          # confirm drafts that clear the gate
 python src/check_drafting_log.py outputs/regenerate_X.replies.jsonl --rule R008   # what happened while a rule was drafted

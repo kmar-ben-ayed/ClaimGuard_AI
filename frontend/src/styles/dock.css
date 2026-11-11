@@ -70,11 +70,6 @@
   width: 52%;
   height: 52%;
 }
-/* The brand mark (BrandLogo) keeps its own proportions inside the logo button. */
-.dock-logo .cg-brand-mark svg {
-  width: 61%;
-  height: 61%;
-}
 /* No fill on hover: the item only grows (see Dock.tsx). */
 .dock-item:hover {
   color: #ffffff;

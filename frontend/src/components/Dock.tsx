@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import BrandLogo from './BrandLogo';
 import { revealTheme } from './ThemeToggle';
 import '../styles/dock.css';
 
@@ -87,7 +86,7 @@ export default function Dock({
     <>
       <nav className="dock" aria-label="Workspace" onMouseLeave={() => setHovered(null)}>
         <button type="button" className="dock-logo" onClick={() => onNavigate('dashboard')} aria-label="ClaimGuard AI home">
-          <BrandLogo size={40} onDark showName={false} />
+          <LogoMark />
         </button>
 
         {groups.map((group, groupIndex) => (
@@ -373,6 +372,15 @@ export const DockIcons = {
     </Icon>
   ),
 };
+
+function LogoMark() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path d="M12 3 5 6v5c0 4.6 3 8.4 7 10 4-1.6 7-5.4 7-10V6z" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
+      <circle cx="12" cy="11.5" r="1.8" fill="currentColor" />
+    </svg>
+  );
+}
 
 function SunIcon() {
   return (

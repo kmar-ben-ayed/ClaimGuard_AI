@@ -57,7 +57,7 @@ services:
 
   db:
     <<: *hardened
-    image: postgres:16@sha256:9e2cf6287f25c3151f4c9421ccce2b17f3e60061c111a29165e0d2cdd9ff0a97
+    image: postgres:19@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e
     # The entrypoint prepares the data folder as root, then runs PostgreSQL as its own user.
     cap_add: ["CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID"]
     depends_on:
@@ -274,7 +274,7 @@ services:
   # --- the test suite: docker compose --profile test run --rm tests
   test-db:
     profiles: ["test"]
-    image: postgres:16@sha256:9e2cf6287f25c3151f4c9421ccce2b17f3e60061c111a29165e0d2cdd9ff0a97
+    image: postgres:19@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e
     environment:
       POSTGRES_DB: claimguard_test
       POSTGRES_PASSWORD: testpw
